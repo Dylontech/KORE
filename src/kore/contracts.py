@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 
 class StrictModel(BaseModel):
@@ -11,7 +11,11 @@ class ChatRequest(StrictModel):
     session_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     request_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     message: str = Field(min_length=1, max_length=4000)
-    external_approved: bool = False
+    # An edit resumes after the preceding reply. Empty means the first turn.
+    resume_after: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{0,64}$")
+    external_approved: StrictBool = False
+    approval_id: str | None = Field(None, min_length=1, max_length=128)
+    decision: Literal["send", "apply", "cancel"] | None = None
 
 
 class ClearRequest(StrictModel):
@@ -29,6 +33,8 @@ class ChatResponse(StrictModel):
     requires_approval: bool = False
     approval_reason: str | None = None
     approval_scope: str | None = None
+    approval_id: str | None = None
+    approval_kind: Literal["send", "apply"] | None = None
 
 
 class HealthResponse(StrictModel):
@@ -38,10 +44,15 @@ class HealthResponse(StrictModel):
 
 
 class SettingsResponse(StrictModel):
+    ok: Literal[True] = True
     provider: Literal["fake", "ollama", "deepseek", "gemini", "gpt", "grok"]
     model: str | None = None
     endpoint: str | None = None
     api_key_set: bool = False
+    advanced_provider: str | None = None
+    advanced_model: str | None = None
+    advanced_endpoint: str | None = None
+    advanced_key_set: bool = False
 
 
 class SettingsUpdate(StrictModel):
@@ -49,6 +60,20 @@ class SettingsUpdate(StrictModel):
     model: str | None = None
     endpoint: str | None = None
     api_key: str | None = None
+    advanced_only: StrictBool = False
+
+
+class ModelsRequest(StrictModel):
+    provider: Literal["fake", "ollama", "deepseek", "gemini", "gpt", "grok"]
+    model: str | None = None
+    endpoint: str | None = None
+    api_key: str | None = None
+
+
+class ModelsResponse(StrictModel):
+    ok: Literal[True] = True
+    provider: Literal["fake", "ollama", "deepseek", "gemini", "gpt", "grok"]
+    models: list[str]
 
 
 class ClearResponse(StrictModel):

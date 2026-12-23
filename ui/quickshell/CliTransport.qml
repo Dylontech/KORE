@@ -1,73 +1,139 @@
 import QtQuick
-import Quickshell
 import Quickshell.Io
 
 Item {
+    id: bridge
     signal healthFinished(bool available, string provider)
     signal chatFinished(string sessionId, string requestId, string reply, string provider)
     signal chatFailed(string requestId, string message)
-    signal approvalRequired(string sessionId, string requestId, string reason, string scope)
+    signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
-    signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet)
+    signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced)
+    signal modelsFinished(string provider, var models)
 
     property string pendingSessionId: ""
     property string pendingRequestId: ""
     property string operation: ""
+    property bool responseReceived: false
+    property string inputLine: ""
+    readonly property bool busy: operation !== "" || process.running
+
+    function fail(message) {
+        if (responseReceived || !operation) return
+        responseReceived = true
+        operationFailed(operation, pendingRequestId, message)
+    }
+
+    Timer {
+        id: deadline
+        onTriggered: {
+            bridge.fail(interval === 3000 ? "No se pudo iniciar korectl. Revisa el entorno de Kore."
+                                   : "Se agotó el tiempo de espera. Inténtalo de nuevo.")
+            bridge.inputLine = ""
+            process.running = false
+            bridge.operation = ""
+        }
+    }
 
     Process {
         id: process
-        command: ["korectl", operation]
+        command: ["korectl", bridge.operation]
         stdinEnabled: true
+        onStarted: {
+            // Allow korectl's 185 s chat deadline to report the underlying error first.
+            deadline.interval = bridge.operation === "chat" ? 187000 : 67000
+            deadline.restart()
+            if (bridge.inputLine) write(bridge.inputLine)
+            bridge.inputLine = ""
+        }
         stdout: SplitParser {
             onRead: function(line) {
+                if (bridge.responseReceived || !bridge.operation) return
                 let data
                 try {
                     data = JSON.parse(line)
                 } catch (error) {
-                    operationFailed(operation, pendingRequestId, "El puente devolvió JSON inválido.")
+                    bridge.fail("El puente devolvió JSON inválido.")
                     return
                 }
+                if (!data || typeof data.ok !== "boolean") {
+                    bridge.fail("Respuesta incompatible de korectl.")
+                    return
+                }
+                if (data.ok && ((bridge.operation === "health" && data.api_version !== 1)
+                    || (bridge.pendingSessionId && data.session_id !== bridge.pendingSessionId)
+                    || (bridge.operation === "chat" && (data.request_id !== bridge.pendingRequestId || typeof data.reply !== "string"))
+                    || (bridge.operation === "clear" && data.cleared !== true))) {
+                    bridge.fail("La respuesta no corresponde a la solicitud.")
+                    return
+                }
+                bridge.responseReceived = true
                 if (data.ok === true) {
-                    if (operation === "health") healthFinished(true, data.provider)
-                    else if (operation === "settings" || operation === "save-settings") settingsFinished(data.provider, data.model || "", data.endpoint || "", data.api_key_set === true)
-                    else if (operation === "chat") {
-                        if (data.requires_approval === true)
-                            approvalRequired(data.session_id, data.request_id, data.approval_reason || data.reply, data.approval_scope || "")
-                        else
-                            chatFinished(data.session_id, data.request_id, data.reply, data.provider)
+                    if (bridge.operation === "health") bridge.healthFinished(true, data.provider)
+                    else if (bridge.operation === "settings" || bridge.operation === "save-settings") bridge.settingsFinished(data.provider, data.model || "", data.endpoint || "", data.api_key_set === true, {
+                        provider: data.advanced_provider || "", model: data.advanced_model || "",
+                        endpoint: data.advanced_endpoint || "", keySet: data.advanced_key_set === true
+                    })
+                    else if (bridge.operation === "models") bridge.modelsFinished(data.provider, data.models || [])
+                    else if (bridge.operation === "chat") {
+                        if (data.requires_approval === true) {
+                            if (!["send", "apply"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
+                                bridge.operationFailed("chat", data.request_id, "Solicitud de autorización incompleta. Actualiza kored.")
+                                return
+                            }
+                            bridge.approvalRequired(data.session_id, data.request_id, data.approval_reason || data.reply,
+                                                    data.approval_scope, data.approval_kind, data.approval_id)
+                        } else
+                            bridge.chatFinished(data.session_id, data.request_id, data.reply, data.provider)
                     }
-                    else clearFinished(data.session_id)
+                    else bridge.clearFinished(data.session_id)
                 } else {
-                    operationFailed(operation, data.request_id || pendingRequestId, data.error?.message || "Error del servicio.")
+                    bridge.operationFailed(bridge.operation, bridge.pendingRequestId, data.error?.message || "Error del servicio.")
                 }
             }
         }
         onExited: function(exitCode, _exitStatus) {
-            if (exitCode !== 0) operationFailed(operation, pendingRequestId, "korectl terminó con código " + exitCode + ".")
-            operation = ""
+            deadline.stop()
+            bridge.fail("korectl terminó sin respuesta (código " + exitCode + ").")
+            bridge.inputLine = ""
+            bridge.operation = ""
         }
     }
 
     function call(name, payload) {
+        if (busy) {
+            operationFailed(name, payload?.request_id || "", "Espera a que termine la operación actual.")
+            return
+        }
         operation = name
+        responseReceived = false
         pendingSessionId = payload?.session_id || ""
         pendingRequestId = payload?.request_id || ""
-        if (process.running) process.running = false
-        Qt.callLater(function() {
-            process.running = true
-            if (payload) process.write(JSON.stringify(payload) + "\n")
-        })
+        inputLine = payload ? JSON.stringify(payload) + "\n" : ""
+        deadline.interval = 3000
+        deadline.restart()
+        process.running = true
     }
 
     function health() { call("health", null) }
-    function chat(sessionId, requestId, message, externalApproved) {
-        call("chat", {session_id: sessionId, request_id: requestId, message: message, external_approved: externalApproved === true})
+    function chat(sessionId, requestId, message, decision, token, resumeAfter) {
+        if (typeof decision === "boolean" || (decision && !token)) {
+            operationFailed("chat", requestId, "El panel y el puente tienen versiones distintas. Reinicia el panel de Kore.")
+            return
+        }
+        const payload = {session_id: sessionId, request_id: requestId, message: message,
+                         decision: decision || null, approval_id: token || null}
+        if (typeof resumeAfter === "string") payload.resume_after = resumeAfter
+        call("chat", payload)
     }
     function clear(sessionId) { call("clear", {session_id: sessionId}) }
     function settings() { call("settings", null) }
-    function saveSettings(provider, model, endpoint, apiKey) {
-        call("save-settings", {provider: provider, model: model, endpoint: endpoint, api_key: apiKey === "" ? null : apiKey})
+    function saveSettings(provider, model, endpoint, apiKey, advancedOnly) {
+        call("save-settings", {provider: provider, model: model, endpoint: endpoint, advanced_only: advancedOnly === true, api_key: apiKey === "" ? null : apiKey})
+    }
+    function models(provider, model, endpoint, apiKey) {
+        call("models", {provider: provider, model: model === "" ? null : model, endpoint: endpoint === "" ? null : endpoint, api_key: apiKey === "" ? null : apiKey})
     }
 }
 

@@ -49,3 +49,4 @@ La actividad espontánea nace de eventos permitidos, como una prueba terminada o
 ## Decisiones de alcance
 
 La base técnica y el reparto de agentes son propuestas de arranque. El producto deseado es 3D con alternativa 2D. La entrega 0.1 usa un marcador gráfico local y chat de texto para validar primero el recorrido completo. Se pospone la modificación real de end-4 a 0.3. No hay permiso implícito para capturar, escuchar, consultar internet, instalar paquetes o manipular el sistema.
+![alt text](image.png)

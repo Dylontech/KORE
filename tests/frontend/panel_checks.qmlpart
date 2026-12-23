@@ -1,0 +1,204 @@
+    Timer {
+        interval: 80
+        running: true
+        repeat: true
+        property int step: 0
+        function findEdit(item) {
+            if (!item) return null
+            if (item.text === "Editar" && item.visible) return item
+            for (const child of item.children) {
+                const button = findEdit(child)
+                if (button) return button
+            }
+            return null
+        }
+        function check(condition) {
+            if (!condition) {
+                console.error("Fallo en paso", step - 1, approvalReason, approvalKind, errorMessage,
+                              approvalDialog.standardButton(Dialog.Ok).text)
+                running = false
+                Qt.quit()
+                throw Error("Comprobación fallida")
+            }
+        }
+        onTriggered: {
+            if (window.busy || (editDialog.visible && !editDialog.opened) || (approvalDialog.visible && !approvalDialog.opened)) return
+            switch (step++) {
+            case 0:
+                check(serviceAvailable && provider === "fake")
+                window.width = 360
+                window.height = 600
+                composer.text = "Hola, Kore"
+                sendMessage()
+                composer.text = "borrador"
+                sendMessage()
+                break
+            case 1:
+                check(messages.count === 2 && messages.get(1).body === "¡Hola! ¿En qué trabajamos hoy?")
+                check(composer.text === "borrador")
+                check(!findEdit(history.itemAtIndex(1)))
+                findEdit(history.itemAtIndex(0)).click()
+                break
+            case 2:
+                check(editField.text === "Hola, Kore" && !editDialog.canSubmit)
+                editField.text = "   "
+                check(!editDialog.canSubmit)
+                editField.text = "no enviar"
+                editDialog.reject()
+                break
+            case 3:
+                check(messages.count === 2 && messages.get(0).body === "Hola, Kore")
+                check(composer.text === "borrador")
+                editMessage(0)
+                break
+            case 4:
+                editField.text = "Hola corregido"
+                check(editDialog.canSubmit)
+                editDialog.standardButton(Dialog.Ok).click()
+                break
+            case 5:
+                check(messages.count === 2 && messages.get(0).edited)
+                check(messages.get(1).body === "Prueba local: Hola corregido")
+                check(composer.text === "borrador")
+                clearDialog.open()
+                clearDialog.accept()
+                break
+            case 6:
+                check(messages.count === 0)
+                settingsDialog.open()
+                break
+            case 7:
+                check(settingsDialog.width <= window.width && settingsDialog.height <= window.height)
+                providerBox.currentIndex = 1
+                modelBox.editText = "deepseek-flash"
+                endpointField.text = Quickshell.env("TEST_PLANNER_URL")
+                keyField.text = "dummy"
+                settingsDialog.accept()
+                break
+            case 8:
+                check(settingsApiKeySet && !keyField.text && remoteProvider)
+                settingsDialog.open()
+                break
+            case 9:
+                check(keyField.savedKey && !keyField.text)
+                keyField.text = "dummy"
+                modelBox.editText = "otro"
+                check(!keyField.text && !keyField.savedKey)
+                keyField.text = "dummy"
+                providerBox.currentIndex = 0
+                check(!keyField.text && !keyField.enabled && !keyField.valueForRequest)
+                check(!settingsDialog.standardButton(Dialog.Ok).enabled)
+                modelBox.editText = "qwen3:4b"
+                endpointField.text = "http://127.0.0.1:0"
+                settingsDialog.accept()
+                break
+            case 10:
+                check(provider === "ollama" && !settingsApiKeySet)
+                composer.text = "prueba local"
+                sendMessage()
+                break
+            case 11:
+                check(canRetry && messages.count === 1 && messages.get(0).error)
+                const failedId = pendingRequestId
+                retryError()
+                check(pending && pendingRequestId === failedId && messages.count === 1)
+                break
+            case 12:
+                check(canRetry && messages.get(0).body === "prueba local")
+                settingsDialog.open()
+                break
+            case 13:
+                providerBox.currentIndex = 1
+                modelBox.editText = "deepseek-flash"
+                endpointField.text = Quickshell.env("TEST_PLANNER_URL")
+                settingsDialog.accept()
+                break
+            case 14:
+                check(provider === "deepseek" && settingsApiKeySet)
+                check(messages.get(0).error)
+                editMessage(0)
+                break
+            case 15:
+                check(editField.text === "prueba local")
+                editField.text = "crea un html de un login"
+                editDialog.standardButton(Dialog.Ok).click()
+                break
+            case 16:
+                check(approvalDialog.visible && approvalDialog.title === "Autorizar uso de API")
+                check(approvalReason.includes("misma API") && !messages.get(messages.count - 1).error)
+                check(approvalDialog.standardButton(Dialog.Ok).text === "Enviar a la API")
+                approvalDialog.standardButton(Dialog.Ok).click()
+                break
+            case 17:
+                check(approvalDialog.visible && approvalKind === "apply" && approvalScope.includes("login.html"))
+                check(approvalDialog.standardButton(Dialog.Ok).text === "Aplicar cambio")
+                approvalDialog.standardButton(Dialog.Ok).click()
+                break
+            case 18:
+                check(messages.get(messages.count - 1).body.includes("Cambio realizado"))
+                settingsDialog.open()
+                break
+            case 19:
+                advancedOnly.click()
+                check(advancedOnly.checked)
+                providerBox.currentIndex = 3
+                modelBox.editText = "large"
+                endpointField.text = Quickshell.env("TEST_PLANNER_URL")
+                keyField.text = "dummy"
+                settingsDialog.accept()
+                break
+            case 20:
+                check(provider === "deepseek" && advanced.model === "large" && advanced.keySet)
+                settingsDialog.open()
+                break
+            case 21:
+                providerBox.currentIndex = 0
+                modelBox.editText = "small"
+                endpointField.text = "http://127.0.0.1:0"
+                settingsDialog.accept()
+                break
+            case 22:
+                check(provider === "ollama")
+                composer.text = "puedes hacer un login de ejemplo de html"
+                sendMessage()
+                break
+            case 23:
+                check(approvalDialog.visible && approvalKind === "send" && approvalReason.includes("large"))
+                check(approvalScope.includes("puedes hacer un login de ejemplo de html"))
+                check(approvalDialog.width <= window.width && approvalDialog.height <= window.height)
+                approvalDialog.reject()
+                break
+            case 24:
+                check(messages.get(messages.count - 1).body.includes("cancelada"))
+                composer.text = "Crea panel.txt con <b>hola</b>"
+                sendMessage()
+                break
+            case 25:
+                check(approvalDialog.visible && approvalKind === "send")
+                approvalDialog.accept()
+                break
+            case 26:
+                check(approvalDialog.visible && approvalKind === "apply" && approvalScope.includes("panel.txt"))
+                approvalDialog.reject()
+                break
+            case 27:
+                check(messages.get(messages.count - 1).body.includes("cancelada"))
+                composer.text = "Crea panel.txt con <b>hola</b>"
+                sendMessage()
+                break
+            case 28:
+                check(approvalDialog.visible && approvalKind === "send")
+                approvalDialog.accept()
+                break
+            case 29:
+                check(approvalDialog.visible && approvalKind === "apply" && approvalScope.includes("<b>hola</b>"))
+                approvalDialog.accept()
+                break
+            case 30:
+                check(provider === "ollama" && !remoteProvider && !approvalToken)
+                check(messages.get(messages.count - 1).body.includes("Cambio realizado"))
+                console.log("PANEL_OK")
+                Qt.quit()
+            }
+        }
+    }

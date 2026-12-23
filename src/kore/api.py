@@ -1,11 +1,13 @@
+from dataclasses import replace
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from .config import Settings, default_endpoint, save_settings
-from .contracts import ChatRequest, ChatResponse, ClearRequest, ClearResponse, HealthResponse, SettingsResponse, SettingsUpdate
-from .core import ConversationStore
-from .providers import ExternalApprovalRequired, ProviderError
+from .config import api_key_for, credential_key, default_endpoint, save_settings
+from .contracts import ChatRequest, ChatResponse, ClearRequest, ClearResponse, HealthResponse, ModelsRequest, ModelsResponse, SettingsResponse, SettingsUpdate
+from .core import Approval, ConversationStore
+from .providers import ProviderError
 
 
 def create_app(provider) -> FastAPI:
@@ -18,6 +20,21 @@ def create_app(provider) -> FastAPI:
 
     @app.get("/v1/health", response_model=HealthResponse)
     async def health():
+        if provider.name == "ollama":
+            settings = provider.settings
+            if not settings.model:
+                raise HTTPException(
+                    status_code=503,
+                    detail={"code": "model_missing", "message": "No hay un modelo de Ollama configurado.", "retryable": False},
+                )
+            try:
+                await provider.local.list_models()
+            except ProviderError as exc:
+                status = {"timeout": 504, "provider_unavailable": 503, "invalid_response": 502}.get(exc.code, 503)
+                raise HTTPException(
+                    status_code=status,
+                    detail={"code": exc.code, "message": exc.message, "retryable": exc.code in {"timeout", "provider_unavailable"}},
+                ) from exc
         return HealthResponse(provider=provider.name)
 
     @app.get("/v1/settings", response_model=SettingsResponse)
@@ -25,40 +42,88 @@ def create_app(provider) -> FastAPI:
         settings = provider.settings
         endpoint = settings.ollama_url if settings.provider == "ollama" else settings.external_url
         model = settings.model if settings.provider == "ollama" else settings.external_model
+        advanced_key = credential_key(
+            settings.advanced_provider, settings.advanced_model, settings.advanced_url
+        )
         return SettingsResponse(
+            advanced_provider=settings.advanced_provider,
+            advanced_model=settings.advanced_model,
+            advanced_endpoint=settings.advanced_url,
+            advanced_key_set=bool(settings.api_keys.get(advanced_key)),
             provider=settings.provider,
             model=model,
             endpoint=endpoint,
-            api_key_set=bool(settings.external_api_key),
+            api_key_set=bool(api_key_for(settings, settings.provider, model)),
         )
 
     @app.put("/v1/settings", response_model=SettingsResponse)
     async def update_settings(request: SettingsUpdate):
         old = provider.settings
-        settings = Settings(
-            provider=request.provider,
-            model=request.model if request.provider == "ollama" else old.model,
-            ollama_url=request.endpoint if request.provider == "ollama" and request.endpoint else old.ollama_url,
-            external_url=request.endpoint if request.provider != "ollama" else old.external_url,
-            external_model=request.model if request.provider != "ollama" else old.external_model,
-            external_api_key=request.api_key if request.api_key is not None else old.external_api_key,
-            runtime_dir=old.runtime_dir,
-        )
-        if settings.provider != "ollama" and not settings.external_url:
-            settings = Settings(
-                provider=settings.provider,
-                model=settings.model,
-                ollama_url=settings.ollama_url,
-                external_url=default_endpoint(settings.provider),
-                external_model=settings.external_model,
-                external_api_key=settings.external_api_key,
-                runtime_dir=settings.runtime_dir,
+        model = (request.model or "").strip()
+        if not model and request.provider != "fake":
+            raise HTTPException(422, {"code": "model_missing", "message": "Selecciona un modelo.", "retryable": False})
+        api_keys = dict(old.api_keys)
+        endpoint = (request.endpoint or "").strip().rstrip("/")
+        key_name = credential_key(request.provider, model, endpoint)
+        api_key = (request.api_key or "").strip()
+        if api_key and key_name:
+            api_keys[key_name] = api_key
+        local = request.provider in {"ollama", "fake"}
+        if request.advanced_only:
+            if local:
+                raise HTTPException(422, {"code": "invalid_request", "message": "Selecciona una API externa.", "retryable": False})
+            settings = replace(
+                old, advanced_provider=request.provider, advanced_model=model,
+                advanced_url=endpoint or default_endpoint(request.provider), api_keys=api_keys,
             )
-        save_settings(settings)
-        provider.configure(settings)
-        endpoint = settings.ollama_url if settings.provider == "ollama" else settings.external_url
-        model = settings.model if settings.provider == "ollama" else settings.external_model
-        return SettingsResponse(provider=settings.provider, model=model, endpoint=endpoint, api_key_set=bool(settings.external_api_key))
+        else:
+            settings = replace(
+                old,
+                provider=request.provider,
+                model=model,
+                ollama_url=(endpoint or old.ollama_url) if request.provider == "ollama" else old.ollama_url,
+                external_url=old.external_url if local else (endpoint or default_endpoint(request.provider)),
+                external_model=old.external_model if local else model,
+                api_keys=api_keys,
+            )
+            # Keep the last API usable when switching back to local chat.
+            if local and not old.advanced_provider and old.provider not in {"ollama", "fake"}:
+                settings = replace(
+                    settings, advanced_provider=old.provider,
+                    advanced_url=old.external_url or default_endpoint(old.provider),
+                    advanced_model=old.external_model or old.model,
+                )
+        try:
+            save_settings(settings)
+        except OSError as exc:
+            raise HTTPException(500, {"code": "save_failed", "message": "No se pudo guardar la configuración. Revisa los permisos y el espacio disponible.", "retryable": True}) from exc
+        if settings != old:
+            # Never forward prior turns to a newly selected destination.
+            store.sessions.clear()
+            provider.configure(settings)
+        return await get_settings()
+
+    @app.post("/v1/models", response_model=ModelsResponse)
+    async def list_models(request: ModelsRequest):
+        current = provider.settings
+        if request.provider == "ollama":
+            endpoint = request.endpoint or current.ollama_url
+            api_key = None
+        else:
+            saved_url = current.external_url if request.provider == current.provider else None
+            if request.provider == current.advanced_provider and request.model == current.advanced_model:
+                saved_url = current.advanced_url
+            expected = saved_url or default_endpoint(request.provider)
+            endpoint = request.endpoint or expected
+            api_key = (request.api_key or "").strip()
+            if not api_key and endpoint and endpoint.rstrip("/") == (expected or "").rstrip("/"):
+                api_key = current.api_keys.get(credential_key(request.provider, request.model, endpoint))
+        try:
+            models = await provider.list_models(request.provider, endpoint, api_key)
+        except ProviderError as exc:
+            status = {"timeout": 504, "external_auth": 502, "provider_unavailable": 503, "invalid_response": 502}.get(exc.code, 500)
+            raise HTTPException(status_code=status, detail={"code": exc.code, "message": exc.message, "retryable": exc.code in {"timeout", "provider_unavailable"}}) from exc
+        return ModelsResponse(provider=request.provider, models=models)
 
     @app.post("/v1/chat", response_model=ChatResponse)
     async def chat(request: ChatRequest):
@@ -66,23 +131,22 @@ def create_app(provider) -> FastAPI:
         if not message:
             raise HTTPException(status_code=422, detail={"code": "invalid_request", "message": "El mensaje no puede estar vacío.", "retryable": False})
         try:
-            reply, emotion, source = await store.chat(
-                request.session_id, request.request_id, message, request.external_approved
+            result = await store.chat(
+                request.session_id, request.request_id, message, request.external_approved,
+                request.approval_id, request.decision, resume_after=request.resume_after,
             )
-        except ExternalApprovalRequired as exc:
-            return ChatResponse(
-                session_id=request.session_id,
-                request_id=request.request_id,
-                reply=exc.reason,
-                provider=provider.name,
-                emotion="neutral",
-                requires_approval=True,
-                approval_reason=exc.reason,
-                approval_scope=exc.scope,
-            )
+            if isinstance(result, Approval):
+                reason, scope = result.describe(provider)
+                return ChatResponse(
+                    session_id=request.session_id, request_id=request.request_id,
+                    reply=reason, provider=provider.name, emotion="neutral",
+                    requires_approval=True, approval_reason=reason, approval_scope=scope,
+                    approval_kind=result.kind, approval_id=result.token,
+                )
+            reply, emotion, source = result
         except ProviderError as exc:
-            status = {"busy": 409, "request_conflict": 409, "model_missing": 503, "provider_unavailable": 503, "timeout": 504, "invalid_response": 502, "external_not_configured": 503, "external_auth": 502}.get(exc.code, 500)
-            raise HTTPException(status_code=status, detail={"code": exc.code, "message": exc.message, "retryable": exc.code in {"busy", "provider_unavailable"}}) from exc
+            status = {"approval_invalid": 409, "file_error": 409, "busy": 409, "request_conflict": 409, "model_missing": 503, "provider_unavailable": 503, "timeout": 504, "invalid_response": 502, "external_not_configured": 503, "external_auth": 502}.get(exc.code, 500)
+            raise HTTPException(status_code=status, detail={"code": exc.code, "message": exc.message, "retryable": exc.code in {"busy", "provider_unavailable", "timeout"}}) from exc
         return ChatResponse(session_id=request.session_id, request_id=request.request_id, reply=reply, provider=source, emotion=emotion)
 
     @app.post("/v1/clear", response_model=ClearResponse)

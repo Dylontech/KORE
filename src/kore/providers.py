@@ -3,12 +3,14 @@ import re
 from typing import Any
 import httpx
 
+from .config import API_TIMEOUT, OLLAMA_TIMEOUT, api_key_for, credential_key, default_endpoint
+
 
 SYSTEM_PROMPT = (
     "Eres Kore, una compañera de escritorio adulta, amigable y curiosa. "
     "Habla en español de México, con naturalidad y precisión. Responde a la petición "
-    "y pregunta solo si hace falta. Puedes discrepar con respeto. En esta versión solo "
-    "conversas por texto. No puedes ver la pantalla, ejecutar cambios, buscar en internet "
+    "y pregunta solo si hace falta. Puedes discrepar con respeto. En este chat no puedes ejecutar acciones. "
+    "Kore puede proponer cambios de archivos con autorización aparte. No puedes ver la pantalla, buscar en internet "
     "ni recordar otras sesiones. No afirmes haber realizado acciones."
 )
 
@@ -28,15 +30,6 @@ class ProviderError(Exception):
         self.message = message
 
 
-class ExternalApprovalRequired(Exception):
-    """The request is operational and needs explicit consent before leaving the device."""
-
-    def __init__(self, reason: str, scope: str):
-        super().__init__(reason)
-        self.reason = reason
-        self.scope = scope
-
-
 class FakeProvider:
     name = "fake"
 
@@ -45,6 +38,9 @@ class FakeProvider:
         if message == "Hola, Kore":
             return "¡Hola! ¿En qué trabajamos hoy?", "happy"
         return f"Prueba local: {message}", "neutral"
+
+    async def list_models(self) -> list[str]:
+        return ["fake"]
 
 
 class OllamaProvider:
@@ -59,7 +55,7 @@ class OllamaProvider:
             raise ProviderError("model_missing", "No hay un modelo de Ollama configurado.")
         messages = [{"role": "system", "content": SYSTEM_PROMPT}, *turns]
         try:
-            async with httpx.AsyncClient(timeout=60) as client:
+            async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT) as client:
                 response = await client.post(
                     f"{self.url}/api/chat",
                     json={
@@ -67,7 +63,7 @@ class OllamaProvider:
                         "messages": messages,
                         "stream": False,
                         "think": False,
-                        "options": {"num_ctx": 8192, "num_predict": 2048},
+                        "options": {"num_ctx": 16384, "num_predict": 2048},
                     },
                 )
         except httpx.TimeoutException as exc:
@@ -89,12 +85,41 @@ class OllamaProvider:
             raise ProviderError("invalid_response", "Ollama devolvió una respuesta sin texto visible.")
         return content, "neutral"
 
+    async def list_models(self) -> list[str]:
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                response = await client.get(f"{self.url}/api/tags")
+        except httpx.TimeoutException as exc:
+            raise ProviderError("timeout", "Ollama tardó demasiado en listar sus modelos.") from exc
+        except httpx.ConnectError as exc:
+            raise ProviderError("provider_unavailable", "Ollama no está disponible.") from exc
+        if response.status_code >= 400:
+            raise ProviderError("provider_unavailable", "Ollama rechazó la consulta de modelos.")
+        try:
+            models = response.json()["models"]
+            return [item["name"] for item in models if isinstance(item, dict) and isinstance(item.get("name"), str)]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ProviderError("invalid_response", "Ollama devolvió una lista de modelos inválida.") from exc
 
-EXTERNAL_SYSTEM_PROMPT = (
-    "Eres Kore en modo de planificación avanzada. Analiza la tarea del usuario y devuelve "
-    "un plan seguro, concreto y verificable. No ejecutes comandos, no afirmes haber creado "
-    "archivos, no abras aplicaciones y no inventes resultados. Señala los archivos, cambios, "
-    "pruebas y permisos que necesitaría una ejecución posterior. Responde en español de México."
+
+ADVANCED_PROMPT = (
+    "Eres Kore. Responde en español de México a tareas complejas. No afirmes haber hecho cambios. "
+    "Si el usuario pide crear o cambiar un archivo, propón UNA operación por turno "
+    "devolviendo exclusivamente un objeto JSON, sin Markdown. Formato: "
+    '{"action":"create","path":"notas.txt","content":"Hola"}. '
+    "Acciones: mkdir (carpeta nueva), create (archivo nuevo, content obligatorio, puede ser vacío), "
+    "write (sobrescribir todo, solo si lo pidió expresamente), append (añadir al final), "
+    "replace (sustituir el fragmento literal find una sola vez por content), "
+    "copy o move (incluye destination con nombre final; move también renombra), "
+    "delete (archivo a papelera). write, append y replace requieren content. "
+    "path debe incluir el nombre del archivo y la carpeta indicada. Si el usuario dice "
+    "«en documentos», usa una ruta relativa como Documentos/login.html. No inventes "
+    "un usuario ni uses variables de entorno. Conserva las rutas absolutas explícitas. Si pide crear "
+    "o hacer un HTML de ejemplo sin indicar ruta, propón create con un nombre relativo (por ejemplo, "
+    "login.html para un login) y todo el HTML en content. Para modificar, mover o borrar, "
+    "no inventes rutas ni contenido existente. No uses comandos, enlaces ni comodines. "
+    "Si faltan datos, pide aclaraciones en texto. Para preguntas, explicaciones o acciones no "
+    "admitidas responde solo en texto, sin proponer una operación JSON."
 )
 
 
@@ -107,20 +132,22 @@ class ExternalProvider:
         self.api_key = api_key
         self.name = provider
 
-    async def complete(self, turns: Sequence[dict[str, str]]) -> tuple[str, str]:
+    async def complete(
+        self, turns: Sequence[dict[str, str]], *, prompt: str = SYSTEM_PROMPT,
+    ) -> tuple[str, str]:
         if not self.model:
             raise ProviderError("external_not_configured", "No hay un modelo de API externa configurado.")
         headers = {"content-type": "application/json"}
         if self.api_key:
             headers["authorization"] = f"Bearer {self.api_key}"
         try:
-            async with httpx.AsyncClient(timeout=120) as client:
+            async with httpx.AsyncClient(timeout=API_TIMEOUT) as client:
                 if self.name == "gemini":
                     response = await client.post(
                         f"{self.url}/models/{self.model}:generateContent",
                         params={"key": self.api_key} if self.api_key else None,
                         json={
-                            "systemInstruction": {"parts": [{"text": EXTERNAL_SYSTEM_PROMPT}]},
+                            "systemInstruction": {"parts": [{"text": prompt}]},
                             "contents": [{"role": "user", "parts": [{"text": t["content"]}]} for t in turns],
                         },
                     )
@@ -130,7 +157,7 @@ class ExternalProvider:
                         headers=headers,
                         json={
                             "model": self.model,
-                            "messages": [{"role": "system", "content": EXTERNAL_SYSTEM_PROMPT}, *turns],
+                            "messages": [{"role": "system", "content": prompt}, *turns],
                             "stream": False,
                         },
                     )
@@ -159,10 +186,48 @@ class ExternalProvider:
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta sin texto visible.")
         return content, "neutral"
 
+    async def list_models(self) -> list[str]:
+        headers = {"content-type": "application/json"}
+        if self.api_key:
+            headers["authorization"] = f"Bearer {self.api_key}"
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                if self.name == "gemini":
+                    response = await client.get(
+                        f"{self.url}/models",
+                        params={"key": self.api_key} if self.api_key else None,
+                    )
+                else:
+                    response = await client.get(f"{self.url}/models", headers=headers)
+        except httpx.TimeoutException as exc:
+            raise ProviderError("timeout", "La API tardó demasiado en listar sus modelos.") from exc
+        except httpx.ConnectError as exc:
+            raise ProviderError("provider_unavailable", "La API no está disponible.") from exc
+        if response.status_code in {401, 403}:
+            raise ProviderError("external_auth", "La API rechazó la autenticación.")
+        if response.status_code >= 400:
+            raise ProviderError("provider_unavailable", "La API rechazó la consulta de modelos.")
+        try:
+            items = response.json()["models"] if self.name == "gemini" else response.json()["data"]
+            names = [item.get("name" if self.name == "gemini" else "id") for item in items]
+            return [name.removeprefix("models/") for name in names if isinstance(name, str) and name]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ProviderError("invalid_response", "La API devolvió una lista de modelos inválida.") from exc
 
-_OPERATIONAL_REQUEST = re.compile(
-    r"\b(?:modifica|modificar|crea|crear|escribe|escribir|archivo|sistema|ejecuta|ejecutar|"
-    r"instala|interactúa|interactuar|abre|abrir|lanza|lanzar|codex|vscode|vs code)\b",
+
+_ADVANCED_REQUEST = re.compile(
+    r"^\s*/api\b|\bque crees\s+(?:un|una|el|la|\S+\.\w+)\b|"
+    r"\b(?:haz(?:me)?|hacer(?:me)?|genera(?:r|me)?|genérame|construye|construir|arma(?:r|me)?)\b"
+    r"[^.!?]{0,120}\b(?:html5?|css|javascript|python|código|codigo|login|inicio de sesión|"
+    r"formulario|página web|pagina web|sitio web|web|app|aplicación|programa|api)\b|"
+    r"\b(?:modific|cre(?!es)|ejecut|instal|desinstal|lanz|b[oó]rr|elimin|quit|copi|duplic|renombr|"
+    r"edit|actualiz|reemplaz|agreg|guard|organiz|orden|cambi|configur|restaur|descarg|"
+    r"program|implement|depur|refactoriz|optimiz|analiz|investig|diseñ|interact[uú])"
+    r"(?:a|ar|as|es|en|an|ame|arlo|arla|ando)\b|"
+    r"\b(?:(?:sobre)?escrib(?:e|as|ir)|abre|abrir|mueve|muevas|mover|sustituye|sustituir|"
+    r"añade|añadir|resuelve|resolver|archivos?|carpetas?|directorios?|sistema|papelera|"
+    r"codex|vscode|vs code|scripts?|análisis detallado|tarea compleja|paso a paso|"
+    r"diagnostica|diagnosticar|compara en detalle|diseño de arquitectura)\b",
     re.IGNORECASE,
 )
 
@@ -181,33 +246,49 @@ class RoutedProvider:
 
     def configure(self, settings):
         self.settings = settings
+        self.external = None
         if settings.provider == "fake":
             self.local = FakeProvider()
-            self.external = None
         elif settings.provider == "ollama":
             self.local = OllamaProvider(settings.ollama_url, settings.model)
-            self.external = None
         else:
+            model = settings.external_model or settings.model
             self.local = ExternalProvider(
-                settings.external_url or "",
-                settings.external_model or settings.model,
-                settings.external_api_key,
-                settings.provider,
+                settings.external_url or default_endpoint(settings.provider) or "",
+                model, api_key_for(settings, settings.provider, model), settings.provider,
             )
             self.external = self.local
 
-    async def complete(self, turns: Sequence[dict[str, str]], external_approved: bool = False):
-        message = turns[-1]["content"]
-        if not _OPERATIONAL_REQUEST.search(message):
-            reply, emotion = await self.local.complete(turns)
-            return reply, emotion, self.local.name
-        if self.external is None:
-            raise ProviderError("external_not_configured", "La API externa no está configurada para tareas operativas.")
-        if not external_approved:
-            raise ExternalApprovalRequired(
-                "La solicitud parece requerir cambios o interacción con aplicaciones.",
-                "Se enviará a la API externa el mensaje actual y el contexto de esta sesión para elaborar un plan.",
+        if (settings.advanced_provider and default_endpoint(settings.advanced_provider)
+                and settings.advanced_model
+                and settings.advanced_url):
+            key = credential_key(settings.advanced_provider, settings.advanced_model, settings.advanced_url)
+            self.external = ExternalProvider(
+                settings.advanced_url, settings.advanced_model,
+                settings.api_keys.get(key), settings.advanced_provider,
             )
-        reply, emotion = await self.external.complete(turns)
-        return reply, emotion, self.external.name
+        elif self.external is None and settings.external_url and settings.external_model:
+            self.external = ExternalProvider(
+                settings.external_url, settings.external_model, settings.external_api_key,
+            )
+
+    def planner(self, message: str) -> ExternalProvider | None:
+        if not _ADVANCED_REQUEST.search(message) and len(message) < 1200:
+            return None
+        if not self.external or not self.external.model or not self.external.url:
+            raise ProviderError(
+                "external_not_configured",
+                "Configura una API para tareas avanzadas en ⚙. No envié tu mensaje ni hice cambios.",
+            )
+        return self.external
+
+    async def complete(self, turns: Sequence[dict[str, str]]):
+        return await self.local.complete(turns)
+
+    async def list_models(self, provider: str, endpoint: str | None, api_key: str | None) -> list[str]:
+        if provider == "fake":
+            return await FakeProvider().list_models()
+        if provider == "ollama":
+            return await OllamaProvider(endpoint or "http://127.0.0.1:11434", None).list_models()
+        return await ExternalProvider(endpoint or "", None, api_key, provider).list_models()
 
