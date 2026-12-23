@@ -1,0 +1,16 @@
+README.md
+pyproject.toml
+src/kore/__init__.py
+src/kore/api.py
+src/kore/config.py
+src/kore/contracts.py
+src/kore/core.py
+src/kore/korectl.py
+src/kore/kored.py
+src/kore/providers.py
+src/kore.egg-info/PKG-INFO
+src/kore.egg-info/SOURCES.txt
+src/kore.egg-info/dependency_links.txt
+src/kore.egg-info/entry_points.txt
+src/kore.egg-info/requires.txt
+src/kore.egg-info/top_level.txt

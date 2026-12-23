@@ -1,0 +1,41 @@
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+import httpx
+
+
+def _socket() -> Path:
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime:
+        raise RuntimeError("XDG_RUNTIME_DIR no está definido.")
+    return Path(runtime) / "kore" / "kored.sock"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="korectl")
+    parser.add_argument("operation", choices=("health", "chat", "clear"))
+    args = parser.parse_args()
+    try:
+        transport = httpx.HTTPTransport(uds=str(_socket()))
+        with httpx.Client(transport=transport, base_url="http://kore", timeout=65) as client:
+            if args.operation == "health":
+                response = client.get("/v1/health")
+            else:
+                line = sys.stdin.readline(1_000_001)
+                if not line or len(line) > 1_000_000:
+                    raise ValueError("Se esperaba una línea JSON válida.")
+                response = client.post(f"/v1/{args.operation}", content=line, headers={"content-type": "application/json"})
+            print(json.dumps(response.json(), ensure_ascii=False, separators=(",", ":")))
+            if response.is_error:
+                raise SystemExit(1)
+    except (OSError, ValueError, httpx.HTTPError) as exc:
+        print(json.dumps({"ok": False, "request_id": None, "error": {"code": "service_unavailable", "message": str(exc), "retryable": True}}, ensure_ascii=False, separators=(",", ":")))
+        raise SystemExit(1) from exc
+
+
+if __name__ == "__main__":
+    main()
+

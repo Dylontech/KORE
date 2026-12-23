@@ -1,0 +1,3 @@
+[console_scripts]
+korectl = kore.korectl:main
+kored = kore.kored:main
