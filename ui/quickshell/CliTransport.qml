@@ -6,8 +6,10 @@ Item {
     signal healthFinished(bool available, string provider)
     signal chatFinished(string sessionId, string requestId, string reply, string provider)
     signal chatFailed(string requestId, string message)
+    signal approvalRequired(string sessionId, string requestId, string reason, string scope)
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
+    signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet)
 
     property string pendingSessionId: ""
     property string pendingRequestId: ""
@@ -28,7 +30,13 @@ Item {
                 }
                 if (data.ok === true) {
                     if (operation === "health") healthFinished(true, data.provider)
-                    else if (operation === "chat") chatFinished(data.session_id, data.request_id, data.reply, data.provider)
+                    else if (operation === "settings" || operation === "save-settings") settingsFinished(data.provider, data.model || "", data.endpoint || "", data.api_key_set === true)
+                    else if (operation === "chat") {
+                        if (data.requires_approval === true)
+                            approvalRequired(data.session_id, data.request_id, data.approval_reason || data.reply, data.approval_scope || "")
+                        else
+                            chatFinished(data.session_id, data.request_id, data.reply, data.provider)
+                    }
                     else clearFinished(data.session_id)
                 } else {
                     operationFailed(operation, data.request_id || pendingRequestId, data.error?.message || "Error del servicio.")
@@ -53,9 +61,13 @@ Item {
     }
 
     function health() { call("health", null) }
-    function chat(sessionId, requestId, message) {
-        call("chat", {session_id: sessionId, request_id: requestId, message: message})
+    function chat(sessionId, requestId, message, externalApproved) {
+        call("chat", {session_id: sessionId, request_id: requestId, message: message, external_approved: externalApproved === true})
     }
     function clear(sessionId) { call("clear", {session_id: sessionId}) }
+    function settings() { call("settings", null) }
+    function saveSettings(provider, model, endpoint, apiKey) {
+        call("save-settings", {provider: provider, model: model, endpoint: endpoint, api_key: apiKey === "" ? null : apiKey})
+    }
 }
 

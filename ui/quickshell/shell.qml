@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 
 Window {
     id: window
@@ -12,6 +13,24 @@ Window {
     minimumHeight: 600
     color: theme.background
     title: "Kore · panel aislado"
+
+    onClosing: function(close) {
+        close.accepted = false
+        window.visible = false
+    }
+
+    IpcHandler {
+        target: "kore"
+        function toggle() {
+            window.visible = !window.visible
+            if (window.visible) window.requestActivate()
+        }
+        function show() {
+            window.visible = true
+            window.requestActivate()
+        }
+        function hide() { window.visible = false }
+    }
 
     Theme { id: theme }
     MockTransport { id: mock }
@@ -26,6 +45,11 @@ Window {
     property string errorMessage: ""
     property bool retryingService: false
     property string copyNotice: ""
+    property string approvalScope: ""
+    property string settingsProvider: "ollama"
+    property string settingsModel: ""
+    property string settingsEndpoint: ""
+    property bool settingsApiKeySet: false
 
     function transport() { return useMock ? mock : cli }
     function newRequestId() { return "turn-" + Math.random().toString(36).slice(2, 10) }
@@ -93,11 +117,32 @@ Window {
         }
     }
 
+    function approveExternalPlan() {
+        if (messages.count === 0) return
+        const last = messages.get(messages.count - 1)
+        const requestId = newRequestId()
+        pendingRequestId = requestId
+        messages.set(messages.count - 1, {author: last.author, body: last.body, pending: true, error: false})
+        pending = true
+        errorMessage = ""
+        transport().chat(sessionId, requestId, last.body, true)
+    }
+
     Connections {
         target: mock
         function onHealthFinished(available, source) { serviceAvailable = available; provider = source }
         function onChatFinished(session, requestId, reply, source) { addReply(session, requestId, reply, source) }
         function onChatFailed(requestId, message) { failMessage(requestId, message) }
+        function onApprovalRequired(_session, _requestId, reason, scope) {
+            if (messages.count > 0) {
+                const last = messages.get(messages.count - 1)
+                messages.set(messages.count - 1, {author: last.author, body: last.body, pending: false, error: true})
+            }
+            pending = false
+            errorMessage = reason
+            approvalScope = scope
+            approvalDialog.open()
+        }
         function onOperationFailed(operation, requestId, message) {
             if (operation === "health") failService(message)
             else failMessage(requestId, message)
@@ -108,6 +153,12 @@ Window {
                 errorMessage = ""
                 retryingService = false
             }
+        }
+        function onSettingsFinished(source, model, endpoint, keySet) {
+            settingsProvider = source
+            settingsModel = model
+            settingsEndpoint = endpoint
+            settingsApiKeySet = keySet
         }
     }
     Connections {
@@ -122,6 +173,16 @@ Window {
         }
         function onChatFinished(session, requestId, reply, source) { addReply(session, requestId, reply, source) }
         function onChatFailed(requestId, message) { failMessage(requestId, message) }
+        function onApprovalRequired(_session, _requestId, reason, scope) {
+            if (messages.count > 0) {
+                const last = messages.get(messages.count - 1)
+                messages.set(messages.count - 1, {author: last.author, body: last.body, pending: false, error: true})
+            }
+            pending = false
+            errorMessage = reason
+            approvalScope = scope
+            approvalDialog.open()
+        }
         function onOperationFailed(operation, requestId, message) {
             if (operation === "health") failService(message)
             else failMessage(requestId, message)
@@ -132,6 +193,12 @@ Window {
                 errorMessage = ""
                 retryingService = false
             }
+        }
+        function onSettingsFinished(source, model, endpoint, keySet) {
+            settingsProvider = source
+            settingsModel = model
+            settingsEndpoint = endpoint
+            settingsApiKeySet = keySet
         }
     }
 
@@ -150,6 +217,11 @@ Window {
             Label { text: serviceAvailable ? "● conectada" : "● sin conexión"; color: serviceAvailable ? theme.accent : theme.danger; Layout.alignment: Qt.AlignVCenter }
             Item { Layout.fillWidth: true }
             Label { text: useMock ? "Simulación" : provider; color: theme.muted }
+            Button {
+                text: "⚙"
+                Accessible.name: "Configuración de proveedores"
+                onClicked: settingsDialog.open()
+            }
         }
 
         Label {
@@ -281,6 +353,44 @@ Window {
     }
 
     Dialog {
+        id: settingsDialog
+        title: "Configuración de API"
+        modal: true
+        width: 380
+        standardButtons: Dialog.Cancel | Dialog.Ok
+        onOpened: transport().settings()
+        onAccepted: {
+            settingsProvider = providerBox.currentText
+            transport().saveSettings(settingsProvider, modelField.text.trim(), endpointField.text.trim(), keyField.text)
+            errorMessage = "Configuración guardada"
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Label { text: "Proveedor"; color: theme.text }
+            ComboBox {
+                id: providerBox
+                Layout.fillWidth: true
+                model: ["ollama", "deepseek", "gemini", "gpt", "grok"]
+                currentIndex: Math.max(0, model.indexOf(settingsProvider))
+            }
+            TextField { id: modelField; Layout.fillWidth: true; text: settingsModel; placeholderText: "Modelo" }
+            TextField { id: endpointField; Layout.fillWidth: true; text: settingsEndpoint; placeholderText: "Endpoint" }
+            TextField {
+                id: keyField
+                Layout.fillWidth: true
+                placeholderText: settingsApiKeySet ? "Clave guardada (dejar vacío para conservarla)" : "API key"
+                echoMode: TextInput.Password
+            }
+            Label {
+                Layout.fillWidth: true
+                text: "La clave se guarda localmente con permisos privados."
+                color: theme.muted
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+
+    Dialog {
         id: clearDialog
         title: "Limpiar conversación"
         modal: true
@@ -293,6 +403,24 @@ Window {
             padding: 18
         }
         onAccepted: transport().clear(sessionId)
+    }
+
+    Dialog {
+        id: approvalDialog
+        title: "Autorizar planificación externa"
+        modal: true
+        width: 360
+        standardButtons: Dialog.Cancel | Dialog.Ok
+        contentItem: Label {
+            text: "Esta solicitud puede modificar el sistema o interactuar con aplicaciones.\n\n" + approvalScope + "\n\nLa API externa solo elaborará un plan; Kore no ejecutará cambios automáticamente."
+            color: theme.text
+            wrapMode: Text.WordWrap
+            padding: 18
+        }
+        onAccepted: {
+            errorMessage = ""
+            approveExternalPlan()
+        }
     }
 }
 

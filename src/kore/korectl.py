@@ -16,18 +16,22 @@ def _socket() -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="korectl")
-    parser.add_argument("operation", choices=("health", "chat", "clear"))
+    parser.add_argument("operation", choices=("health", "chat", "clear", "settings", "save-settings"))
     args = parser.parse_args()
     try:
         transport = httpx.HTTPTransport(uds=str(_socket()))
         with httpx.Client(transport=transport, base_url="http://kore", timeout=65) as client:
             if args.operation == "health":
                 response = client.get("/v1/health")
+            elif args.operation == "settings":
+                response = client.get("/v1/settings")
             else:
                 line = sys.stdin.readline(1_000_001)
                 if not line or len(line) > 1_000_000:
                     raise ValueError("Se esperaba una línea JSON válida.")
-                response = client.post(f"/v1/{args.operation}", content=line, headers={"content-type": "application/json"})
+                endpoint = "/v1/settings" if args.operation == "save-settings" else f"/v1/{args.operation}"
+                method = client.put if args.operation == "save-settings" else client.post
+                response = method(endpoint, content=line, headers={"content-type": "application/json"})
             print(json.dumps(response.json(), ensure_ascii=False, separators=(",", ":")))
             if response.is_error:
                 raise SystemExit(1)

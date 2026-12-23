@@ -6,6 +6,7 @@ QtObject {
     signal chatFailed(string requestId, string message)
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
+    signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet)
 
     function health() {
         healthFinished(true, "fake")
@@ -21,5 +22,8 @@ QtObject {
     function clear(sessionId) {
         clearFinished(sessionId)
     }
+
+    function settings() { settingsFinished("fake", "", "", false) }
+    function saveSettings(provider, model, endpoint, apiKey) { settingsFinished(provider, model, endpoint, apiKey !== "") }
 }
 
