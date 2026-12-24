@@ -1,14 +1,17 @@
 """Local microphone worker. Only the panel owns the chat and approval tokens."""
 import json
 import os
-from pathlib import Path
 import secrets
 import select
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
+import httpx
+
+from .stt import MAX_BYTES, TIMEOUT
 
 _MODEL = "vosk-model-small-es-0.42"
 _DICTATION_GAP = 1.2
@@ -19,7 +22,7 @@ _RECORD = [
 # The Spanish dictionary spells /kore/ "core". Include competing words so the
 # decoder doesn't have to force everything it hears into a valid command.
 _WAKE = ["oye core", "hoy", "como", "con", "por", "que", "quiero", "[unk]"]
-_DIGITS = "tres cuatro cinco seis siete ocho".split()
+_DIGITS = ["tres", "cuatro", "cinco", "seis", "siete", "ocho"]
 _CODES = [f"apruebo {a} {b}" for a in _DIGITS for b in _DIGITS]
 _REVIEW = _CODES + [
     "rechazo", "no apruebo", "yo no apruebo", "nunca apruebo", "jamás apruebo",
@@ -50,6 +53,10 @@ def _recognize(mode: str, result: dict, phrase: str) -> dict | None:
     return None
 
 
+def _child_environment() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith("KORE_")}
+
+
 def _session_active() -> bool:
     session = os.environ.get("XDG_SESSION_ID")
     if not session:
@@ -59,14 +66,44 @@ def _session_active() -> bool:
     try:
         info = subprocess.check_output(
             ["loginctl", "show-session", session, "-p", "Active", "-p", "LockedHint"],
-            text=True, timeout=2, stderr=subprocess.DEVNULL,
+            env=_child_environment(), text=True, timeout=2, stderr=subprocess.DEVNULL,
         ).splitlines()
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError("No pude verificar la sesión con loginctl.") from exc
     return "Active=yes" in info and "LockedHint=no" in info
 
 
-def _listen(vosk, model, audio, control) -> None:
+def _speech_client() -> httpx.Client | None:
+    # Only kored knows the destination and credentials. Keep local dictation
+    # available if the daemon is absent or predates hybrid voice.
+    runtime = os.getenv("XDG_RUNTIME_DIR")
+    if not runtime:
+        return None
+    transport = httpx.HTTPTransport(uds=str(Path(runtime) / "kore/kored.sock"))
+    client = httpx.Client(transport=transport, base_url="http://kore", timeout=TIMEOUT + 1)
+    try:
+        response = client.get("/v1/stt", timeout=1)
+        if response.is_success and response.json().get("enabled") is True:
+            return client
+    except (httpx.HTTPError, ValueError, AttributeError):
+        pass
+    client.close()
+    return None
+
+
+def _remote_text(client, pcm: bytes) -> str | None:
+    try:
+        response = client.post("/v1/stt", content=pcm, headers={"content-type": "application/octet-stream"})
+        response.raise_for_status()
+        text = response.json()["text"]
+        if isinstance(text, str) and 0 < len(text.strip()) <= 2000:
+            return text.strip()
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def _listen(vosk, model, audio, control, speech=None) -> None:
     # Each change discards the unfinished utterance. The panel also checks the
     # epoch on delivery, including when two consecutive dialogs look identical.
     pending = b""
@@ -76,13 +113,27 @@ def _listen(vosk, model, audio, control) -> None:
     phrase = ""
     ready = False
     dictation_parts: list[str] = []
+    pcm = bytearray()
+    audio_end = 0
+    uncertain = False
     dictation_deadline: float | None = None
     while True:
         if dictation_deadline is not None and time.monotonic() >= dictation_deadline:
             text = " ".join(dictation_parts)
             if text and _session_active():
-                _emit("message", epoch=epoch, text=text)
+                fields = {}
+                if (speech is not None and uncertain and audio_end
+                        and not select.select([control], [], [], 0)[0]):
+                    _emit("transcribing", epoch=epoch)
+                    remote = _remote_text(speech, bytes(pcm[:audio_end]))
+                    fields["transcription"] = "remote" if remote else "local_fallback"
+                    text = remote or text
+                if not fields or _session_active():
+                    _emit("message", epoch=epoch, text=text, **fields)
                 decoder = None
+            pcm.clear()
+            audio_end = 0
+            uncertain = False
             dictation_parts.clear()
             dictation_deadline = None
             continue
@@ -101,9 +152,13 @@ def _listen(vosk, model, audio, control) -> None:
                 mode, epoch = command["mode"], command["epoch"]
                 decoder = None
                 dictation_parts.clear()
+                pcm.clear()
+                audio_end = 0
+                uncertain = False
                 dictation_deadline = None
                 if mode == "dictate":
                     decoder = vosk.KaldiRecognizer(model, 16000)
+                    decoder.SetWords(True)
                 elif mode in ("wake", "review"):
                     grammar = _WAKE if mode == "wake" else _REVIEW
                     decoder = vosk.KaldiRecognizer(
@@ -126,13 +181,20 @@ def _listen(vosk, model, audio, control) -> None:
         if not chunk:
             raise RuntimeError("No hay entrada de audio. Revisa PipeWire y el micrófono.")
         if not ready:
-            _emit("ready", epoch=epoch, phrase=phrase if mode == "review" else "")
+            _emit("ready", epoch=epoch, phrase=phrase if mode == "review" else "",
+                  **({"hybrid": True} if speech is not None else {}))
             ready = True
+        if decoder and mode == "dictate" and speech is not None and len(pcm) <= MAX_BYTES:
+            pcm.extend(chunk)
         if decoder and decoder.AcceptWaveform(chunk):
-            event = _recognize(mode, json.loads(decoder.Result()), phrase)
+            result = json.loads(decoder.Result())
+            event = _recognize(mode, result, phrase)
             if mode == "dictate":
                 if event:
                     dictation_parts.append(event["text"])
+                    audio_end = len(pcm) if len(pcm) <= MAX_BYTES else 0
+                    # Only known low confidence can trigger a paid request.
+                    uncertain |= any(w.get("conf", 1) < 0.80 for w in result.get("result", []))
                     dictation_deadline = time.monotonic() + _DICTATION_GAP
                 continue
             if event and _session_active():
@@ -153,7 +215,7 @@ def main() -> None:
     vosk.SetLogLevel(-1)
     try:
         model = vosk.Model(str(path))
-    except Exception:
+    except Exception:  # noqa: BLE001 - Vosk 0.3.45 raises plain Exception on model failure.
         _emit("error", text="No pude cargar el modelo de voz en español.")
         return
 
@@ -162,15 +224,20 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, stop)
     try:
-        with subprocess.Popen(_RECORD, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        with subprocess.Popen(_RECORD, env=_child_environment(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as recorder:
             try:
-                _listen(vosk, model, recorder.stdout, sys.stdin.buffer)
+                speech = _speech_client()
+                try:
+                    _listen(vosk, model, recorder.stdout, sys.stdin.buffer, speech)
+                finally:
+                    if speech is not None:
+                        speech.close()
             finally:
                 recorder.terminate()
     except FileNotFoundError:
         _emit("error", text="Falta pw-record. Instala las herramientas de PipeWire.")
     except RuntimeError as exc:
         _emit("error", text=str(exc))
-    except Exception:
+    except Exception:  # noqa: BLE001 - Vosk also raises plain Exception on waveform errors.
         _emit("error", text="Error de reconocimiento. Revisa el modelo y la entrada de audio.")

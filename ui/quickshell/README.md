@@ -26,10 +26,14 @@ revisarla antes de pulsar **Enviar**; el borrador existente se conserva.
 También puedes pulsar el icono de micrófono junto a **Enviar** para dictar una
 frase sin «Oye Kore». Si el micrófono estaba apagado, se apaga al terminar o
 cancelar el dictado; si ya estaba activo, vuelve al modo de espera.
-Si el chat usa una API externa, solo el texto se envía a ese proveedor para
-corregirlo; el audio y el historial permanecen locales. Revisa el resultado en
-el editor: Kore no lo envía automáticamente.
-Para cada permiso, enfoca el aviso y di la frase que muestra o **«rechazo»**.
+El audio es local por defecto. El [modo híbrido](../../README.md#voz-local-e-híbrida)
+puede enviar el audio de dictados de baja confianza antes de pulsar **Enviar**.
+La corrección remota del texto se habilita por separado en ⚙ para el modelo y la
+dirección elegidos. Revisa siempre el borrador.
+Para permisos de un solo uso, enfoca el aviso y di la frase que muestra o **«rechazo»**.
+Para [rutinas persistentes](../../README.md#hyprland-y-rutinas-con-permiso-persistente)
+usa los botones del panel. Por ejemplo: `guarda rutina trabajo: ve al escritorio 2; abre la terminal`,
+`ejecuta rutina trabajo`, `mis rutinas` y `olvida rutina trabajo`.
 Ocultar la ventana cancela el dictado y los permisos, pero no la escucha de
 activación. Usa **Apagar mic.** para detenerla.
 

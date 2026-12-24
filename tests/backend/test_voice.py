@@ -2,6 +2,7 @@ import json
 import os
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from kore import voice
@@ -37,7 +38,7 @@ def test_locked_or_inactive_session(monkeypatch):
     monkeypatch.setenv("XDG_SESSION_ID", "42")
     for info, expected in (("Active=yes\nLockedHint=no", True), ("Active=no\nLockedHint=no", False),
                            ("Active=yes\nLockedHint=yes", False), ("", False)):
-        monkeypatch.setattr(voice.subprocess, "check_output", lambda *a, **kw: info)
+        monkeypatch.setattr(voice.subprocess, "check_output", lambda *a, info=info, **kw: info)
         assert voice._session_active() is expected
 
 
@@ -47,13 +48,18 @@ def test_session_must_be_identifiable(monkeypatch):
         voice._session_active()
 
 
-def test_worker_switches_context_and_consumes_once(monkeypatch):
+@pytest.mark.parametrize(("hybrid", "confidence", "online", "locked"), [
+    (False, 0.25, True, False), (True, 1.0, True, False), (True, 0.25, True, False),
+    (True, 0.25, False, False), (True, 0.25, True, True),
+])
+def test_worker_switches_context_and_consumes_once(monkeypatch, hybrid, confidence, online, locked):
     emitted = []
     def emit(event, **fields):
         emitted.append(dict(event=event, **fields))
 
     monkeypatch.setattr(voice, "_emit", emit)
-    monkeypatch.setattr(voice, "_session_active", lambda: True)
+    sessions = iter([True, not locked, True, True])
+    monkeypatch.setattr(voice, "_session_active", lambda: next(sessions))
     monkeypatch.setattr(voice.secrets, "choice", lambda codes: codes[0])
 
     class Decoder:
@@ -68,7 +74,7 @@ def test_worker_switches_context_and_consumes_once(monkeypatch):
             return True
 
         def Result(self):
-            return json.dumps(result(self.text))
+            return json.dumps(result(self.text, confidence if self.text == "clone hero" else 1.0))
 
     control, audio = SimpleNamespace(fileno=lambda: 1), SimpleNamespace(fileno=lambda: 2)
     stream = iter([
@@ -93,12 +99,40 @@ def test_worker_switches_context_and_consumes_once(monkeypatch):
         return [source], [], []
 
     monkeypatch.setattr(voice.select, "select", select)
-    voice._listen(SimpleNamespace(KaldiRecognizer=Decoder), None, audio, control)
-    assert emitted == [
+    sent = []
+
+    def transcribe(request):
+        sent.append(request.content)
+        if not online:
+            raise httpx.ReadTimeout("no network")
+        return httpx.Response(200, json={"text": "abre Steam, Clone Hero y Chrome"})
+
+    with httpx.Client(transport=httpx.MockTransport(transcribe), base_url="http://kore") as client:
+        voice._listen(SimpleNamespace(KaldiRecognizer=Decoder), None, audio, control,
+                      client if hybrid else None)
+    expected = [
         {"event": "ready", "epoch": 1, "phrase": ""},
         {"event": "wake", "epoch": 1},
         {"event": "ready", "epoch": 2, "phrase": ""},
-        {"event": "message", "epoch": 2, "text": "abre steam clone hero y chrome"},
+    ]
+    message = {"event": "message", "epoch": 2, "text": "abre steam clone hero y chrome"}
+    if hybrid and confidence < 0.8 and not locked:
+        # Neither the wake word nor an approval phrase is part of the upload.
+        assert sent == [b"abre steamclone heroy chrome"]
+        expected.append({"event": "transcribing", "epoch": 2})
+        message["transcription"] = "remote" if online else "local_fallback"
+        if online:
+            message["text"] = "abre Steam, Clone Hero y Chrome"
+    else:
+        assert not sent
+    if not locked:
+        expected.append(message)
+    expected.extend([
         {"event": "ready", "epoch": 4, "phrase": "apruebo tres tres"},
         {"event": "approve", "epoch": 4},
-    ]
+    ])
+    if hybrid:
+        for event in expected:
+            if event["event"] == "ready":
+                event["hybrid"] = True
+    assert emitted == expected

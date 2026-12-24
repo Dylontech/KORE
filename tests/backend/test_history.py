@@ -28,13 +28,13 @@ def client(provider):
 
 async def test_temporary_chat_does_not_create_or_modify_history(tmp_path):
     async with client(FakeProvider()) as api:
-        request = dict(session_id="panel-temp", request_id="first", message="privado")
+        request = {"session_id": "panel-temp", "request_id": "first", "message": "privado"}
         assert (await api.post("/v1/chat", json=request)).is_success
         assert (await api.post("/v1/chats", json={"action": "list"})).json()["chats"] == []
         assert (await api.post("/v1/clear", json={"session_id": "panel-temp"})).is_success
         assert not list(tmp_path.iterdir())
         assert (await api.post("/v1/chats", json={"action": "create", "title": "   "})).status_code == 422
-        empty_save = dict(action="create", title="Temporal", source_id="panel-temp", entries=[])
+        empty_save = {"action": "create", "title": "Temporal", "source_id": "panel-temp", "entries": []}
         assert (await api.post("/v1/chats", json=empty_save)).status_code == 422
         assert not list(tmp_path.iterdir())
         assert (await api.post("/v1/chats", json={"action": "create", "title": "Otro"})).is_success
@@ -48,29 +48,29 @@ async def test_temporary_chat_does_not_create_or_modify_history(tmp_path):
 
 async def test_save_switch_restart_and_delete_are_isolated():
     async with client(FakeProvider()) as api:
-        temp = dict(session_id="panel-temp", request_id="first", message="ideas")
+        temp = {"session_id": "panel-temp", "request_id": "first", "message": "ideas"}
         reply = (await api.post("/v1/chat", json=temp)).json()["reply"]
-        payload = dict(action="create", title="  Ideas  ", source_id="panel-temp", entries=[
-            dict(turn_id="first", question="ideas", answer=reply, edited=True)
-        ])
+        payload = {"action": "create", "title": "  Ideas  ", "source_id": "panel-temp", "entries": [
+            {"turn_id": "first", "question": "ideas", "answer": reply, "edited": True}
+        ]}
         first = (await api.post("/v1/chats", json=payload)).json()
         assert first["title"] == "Ideas" and first["entries"] == payload["entries"]
-        second = (await api.post("/v1/chats", json=dict(action="create", title="Otro"))).json()
+        second = (await api.post("/v1/chats", json={"action": "create", "title": "Otro"})).json()
         assert second["chat_id"] != first["chat_id"] and not second["entries"]
         assert history.list_chats() == [
             {"title": "Otro", "chat_id": second["chat_id"], "message_count": 0},
             {"title": "Ideas", "chat_id": first["chat_id"], "message_count": 2},
         ]
-        other = dict(session_id=second["chat_id"], request_id="first", message="otro")
+        other = {"session_id": second["chat_id"], "request_id": "first", "message": "otro"}
         assert (await api.post("/v1/chat", json=other)).is_success
 
     provider = Recorder()
     async with client(provider) as api:
-        listing = (await api.post("/v1/chats", json=dict(action="list"))).json()
+        listing = (await api.post("/v1/chats", json={"action": "list"})).json()
         assert [item["title"] for item in listing["chats"]] == ["Otro", "Ideas"]
-        opened = dict(action="open", chat_id=first["chat_id"])
+        opened = {"action": "open", "chat_id": first["chat_id"]}
         assert (await api.post("/v1/chats", json=opened)).json()["entries"] == first["entries"]
-        message = dict(session_id=first["chat_id"], request_id="next", message="sigue")
+        message = {"session_id": first["chat_id"], "request_id": "next", "message": "sigue"}
         for _ in range(2):
             assert (await api.post("/v1/chat", json=message)).is_success
         assert provider.seen == [["ideas", reply, "sigue"]]

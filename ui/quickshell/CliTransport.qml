@@ -3,7 +3,7 @@ import Quickshell.Io
 
 Item {
     id: bridge
-    signal healthFinished(bool available, string provider)
+    signal healthFinished(bool available, string provider, bool voiceCorrection)
     signal chatFinished(string sessionId, string requestId, string reply, string provider)
     signal voiceCorrectionFinished(string requestId, string text)
     signal chatFailed(string requestId, string message)
@@ -11,7 +11,7 @@ Item {
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
     signal chatsFinished(var data)
-    signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced)
+    signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, bool voiceCorrection)
     signal modelsFinished(string provider, var models)
 
     property string pendingSessionId: ""
@@ -73,17 +73,17 @@ Item {
                 }
                 bridge.responseReceived = true
                 if (data.ok === true) {
-                    if (bridge.operation === "health") bridge.healthFinished(true, data.provider)
+                    if (bridge.operation === "health") bridge.healthFinished(true, data.provider, data.voice_correction === true)
                     else if (bridge.operation === "settings" || bridge.operation === "save-settings") bridge.settingsFinished(data.provider, data.model || "", data.endpoint || "", data.api_key_set === true, {
                         provider: data.advanced_provider || "", model: data.advanced_model || "",
                         endpoint: data.advanced_endpoint || "", keySet: data.advanced_key_set === true
-                    })
+                    }, data.voice_correction === true)
                     else if (bridge.operation === "models") bridge.modelsFinished(data.provider, data.models || [])
                     else if (bridge.operation === "chats") bridge.chatsFinished(data)
                     else if (bridge.operation === "voice-correct") bridge.voiceCorrectionFinished(data.request_id, data.text)
                     else if (bridge.operation === "chat") {
                         if (data.requires_approval === true) {
-                            if (!["send", "apply", "launch", "search"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
+                            if (!["send", "apply", "launch", "search", "desktop", "routine"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
                                 bridge.operationFailed("chat", data.request_id, "Solicitud de autorización incompleta. Actualiza kored.")
                                 return
                             }
@@ -125,21 +125,21 @@ Item {
     function voiceCorrect(requestId, text) {
         call("voice-correct", {request_id: requestId, text: text})
     }
-    function chat(sessionId, requestId, message, decision, token, resumeAfter) {
+    function chat(sessionId, requestId, message, decision, token, resumeAfter, source) {
         if (typeof decision === "boolean" || (decision && !token)) {
             operationFailed("chat", requestId, "El panel y el puente tienen versiones distintas. Reinicia el panel de Kore.")
             return
         }
         const payload = {session_id: sessionId, request_id: requestId, message: message,
-                         decision: decision || null, approval_id: token || null}
+                         source: source || "text", decision: decision || null, approval_id: token || null}
         if (typeof resumeAfter === "string") payload.resume_after = resumeAfter
         call("chat", payload)
     }
     function clear(sessionId) { call("clear", {session_id: sessionId}) }
     function chats(payload) { call("chats", payload) }
     function settings() { call("settings", null) }
-    function saveSettings(provider, model, endpoint, apiKey, advancedOnly) {
-        call("save-settings", {provider: provider, model: model, endpoint: endpoint, advanced_only: advancedOnly === true, api_key: apiKey === "" ? null : apiKey})
+    function saveSettings(provider, model, endpoint, apiKey, advancedOnly, voiceCorrection) {
+        call("save-settings", {provider: provider, model: model, endpoint: endpoint, advanced_only: advancedOnly === true, voice_correction: voiceCorrection, api_key: apiKey === "" ? null : apiKey})
     }
     function models(provider, model, endpoint, apiKey) {
         call("models", {provider: provider, model: model === "" ? null : model, endpoint: endpoint === "" ? null : endpoint, api_key: apiKey === "" ? null : apiKey})

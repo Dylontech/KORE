@@ -1,10 +1,10 @@
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 
@@ -20,7 +20,7 @@ def run_panel(directory, check_file, env):
     checks = Path(__file__).with_name(check_file).read_text()
     shell.write_text("import QtTest as QtTest\n" + shell.read_text().rstrip().removesuffix("}") + checks + "\n}")
     result = subprocess.run(["qs", "-p", str(shell)], env=env, timeout=40,
-                            capture_output=True, text=True)
+                            capture_output=True, text=True, check=False)
     logs = result.stdout + result.stderr
     assert "PANEL_OK" in logs and result.returncode == 0, logs
     assert "TypeError" not in logs and "ReferenceError" not in logs, logs
@@ -150,7 +150,7 @@ import sys
 
 operation = sys.argv[1]
 if operation == "health":
-    print(json.dumps(dict(ok=True, api_version=1, provider="deepseek")))
+    print(json.dumps(dict(ok=True, api_version=1, provider="deepseek", voice_correction=True)))
 elif operation == "voice":
     for line in sys.stdin:
         cmd = json.loads(line)

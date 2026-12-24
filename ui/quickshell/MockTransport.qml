@@ -1,18 +1,18 @@
 import QtQuick
 
 QtObject {
-    signal healthFinished(bool available, string provider)
+    signal healthFinished(bool available, string provider, bool voiceCorrection)
     signal chatFinished(string sessionId, string requestId, string reply, string provider)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
     signal chatsFinished(var data)
-    signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced)
+    signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, bool voiceCorrection)
     signal modelsFinished(string provider, var models)
 
     function health() {
-        healthFinished(true, "fake")
+        healthFinished(true, "fake", false)
     }
 
     property var library: ({})
@@ -40,7 +40,7 @@ QtObject {
         chatsFinished({action, chat_id: id, title: library[id].title, entries: library[id].entries})
     }
 
-    function chat(sessionId, requestId, message, decision, token, resumeAfter) {
+    function chat(sessionId, requestId, message, decision, token, resumeAfter, source) {
         const reply = message === "Hola, Kore"
             ? "¡Hola! ¿En qué trabajamos hoy?"
             : "Prueba local: " + message
@@ -58,8 +58,8 @@ QtObject {
         clearFinished(sessionId)
     }
 
-    function settings() { settingsFinished("fake", "fake", "", false, {}) }
-    function saveSettings(provider, model, endpoint, apiKey, advancedOnly) { settingsFinished(provider, model, endpoint, apiKey !== "", {}) }
+    function settings() { settingsFinished("fake", "fake", "", false, {}, false) }
+    function saveSettings(provider, model, endpoint, apiKey, advancedOnly, voiceCorrection) { settingsFinished(provider, model, endpoint, apiKey !== "", {}, false) }
     function models(provider, model, endpoint, apiKey) { modelsFinished(provider, provider === "fake" ? ["fake"] : []) }
 }
 

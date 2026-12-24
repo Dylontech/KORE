@@ -9,7 +9,6 @@ from kore.config import Settings, load_settings
 from kore.files import FileAction, FileError, Proposal
 from kore.providers import ADVANCED_PROMPT, ExternalProvider, FakeProvider, RoutedProvider
 
-
 REQUEST = {"session_id": "panel", "request_id": "action", "message": "Crea notas.txt con hola"}
 
 
@@ -58,7 +57,7 @@ async def test_two_consents_and_idempotency(chat, tmp_path):
     assert str(path) in second["approval_scope"] and "hola" in second["approval_scope"]
     assert calls == [[{"role": "user", "content": REQUEST["message"]}]]
     assert not path.exists()
-    approval = dict(decision="apply", approval_id=second["approval_id"])
+    approval = {"decision": "apply", "approval_id": second["approval_id"]}
     for change in [
         {"session_id": "another"}, {"request_id": "changed"}, {"message": "otro"},
         {"approval_id": first["approval_id"]}, {"decision": "send"},
@@ -267,7 +266,7 @@ async def test_edit_rewinds_context_and_retries_without_repeating(chat, monkeypa
     monkeypatch.setattr(FakeProvider, "complete", complete)
     for turn in ("antes", "original", "posterior"):
         await post(client, request_id=turn, message=turn)
-    edit = dict(request_id="correccion", message="corregido", resume_after="antes")
+    edit = {"request_id": "correccion", "message": "corregido", "resume_after": "antes"}
     assert (await post(client, **edit)).is_success
     assert seen[-1] == ["antes", "respuesta", "corregido"]
     await post(client, **edit)
@@ -281,7 +280,7 @@ async def test_edit_rewinds_context_and_retries_without_repeating(chat, monkeypa
 async def test_edit_needs_fresh_approvals(chat, tmp_path):
     client, calls, _ = chat
     old = await propose(client)
-    edit = dict(request_id="correccion", message="Crea otro.txt", resume_after="")
+    edit = {"request_id": "correccion", "message": "Crea otro.txt", "resume_after": ""}
     new = (await post(client, **edit)).json()
     assert new["approval_kind"] == "send" and new["approval_id"] != old["approval_id"]
     assert (await post(client, decision="apply", approval_id=old["approval_id"])).status_code == 409
@@ -346,3 +345,25 @@ async def test_missing_folder_is_reported_without_creating_it(chat, tmp_path):
     response = await post(client, decision="send", approval_id=first["approval_id"])
     assert f"No existe la carpeta {tmp_path / 'nueva'}" in response.json()["error"]["message"]
     assert not (tmp_path / "nueva").exists()
+
+
+@pytest.mark.parametrize("name", [".config/kore/config.toml", ".bashrc", ".ssh/id_ed25519",
+                                  "work/.env", ".local/share/applications/test.desktop"])
+def test_private_paths_are_denied_for_both_operands(monkeypatch, tmp_path, name):
+    monkeypatch.setenv("KORE_FILES_ROOT", str(tmp_path))
+    (tmp_path / "notes").write_text("safe")
+    with pytest.raises(FileError, match="privadas"):
+        Proposal.prepare(FileAction(action="create", path=name, content="new"))
+    with pytest.raises(FileError, match="privadas"):
+        Proposal.prepare(FileAction(action="copy", path="notes", destination=name))
+
+
+async def test_execution_log_contains_no_user_data(chat, capsys):
+    client, _, _ = chat
+    step = await propose(client)
+    await post(client, decision="apply", approval_id=step["approval_id"])
+    output = capsys.readouterr().err
+    assert not any(secret in output for secret in (step["approval_id"], "notas.txt", "hola", "secret"))
+    records = [json.loads(line) for line in output.splitlines()]
+    assert [item["kind"] for item in records] == ["send", "apply"]
+    assert all(item["status"] == "completed" and item["request_id"] == "action" for item in records)

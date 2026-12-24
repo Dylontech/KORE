@@ -1,4 +1,7 @@
+import configparser
+import socket
 import subprocess
+from tempfile import TemporaryDirectory
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -7,7 +10,6 @@ from kore import apps
 from kore.api import create_app
 from kore.providers import ExternalProvider, FakeProvider, RoutedProvider
 
-
 REQUEST = {"session_id": "p", "request_id": "r", "message": "kore puedes abrir steam"}
 
 
@@ -15,13 +17,15 @@ REQUEST = {"session_id": "p", "request_id": "r", "message": "kore puedes abrir s
 async def desktop(tmp_path, monkeypatch):
     launches = []
     monkeypatch.setattr(apps, "_DIRECTORIES", (tmp_path,))
-    monkeypatch.setenv("WAYLAND_DISPLAY", "test")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setenv("DISPLAY", ":99")
     monkeypatch.setenv("KORE_EXTERNAL_API_KEY", "private")
     monkeypatch.setitem(apps._NEW_WINDOWS, "com.microsoft.VSCode", ("/usr/bin/true", "--new-window"))
     for filename, name in (
         ("steam", "Steam"), ("clonehero", "Clone Hero"),
         ("google-chrome", "Google Chrome"),
         ("com.microsoft.VSCode", "Visual Studio Code"),
+        ("org.kde.dolphin", "Dolphin"),
     ):
         (tmp_path / f"{filename}.desktop").write_text(
             f"[Desktop Entry]\nType=Application\nName={name}\nExec=/usr/bin/true %U\n"
@@ -51,7 +55,7 @@ async def test_local_steam_approval_without_api_and_single_launch(desktop, tmp_p
     assert response["approval_kind"] == "launch" and response["requires_approval"]
     assert "Steam" in response["approval_reason"] and "steam.desktop" in response["approval_scope"]
     assert (await post(client)).json() == response
-    approval = dict(approval_id=response["approval_id"], decision="launch")
+    approval = {"approval_id": response["approval_id"], "decision": "launch"}
     for change in (
         {"approval_id": "bad"}, {"decision": "send"}, {"decision": "apply"},
         {"session_id": "other"}, {"request_id": "other"}, {"message": "abre otra terminal"},
@@ -87,6 +91,44 @@ async def test_multiple_apps_share_one_approval(desktop):
     )
     assert result.is_success
     assert len(launches) == 3
+
+
+@pytest.mark.parametrize(
+    ("recognized", "app_name"),
+    [
+        ("stim", "Steam"),
+        ("es tim", "Steam"),
+        ("ting", "Steam"),
+        ("sean", "Steam"),
+        ("clon hero", "Clone Hero"),
+        ("clon jiro", "Clone Hero"),
+        ("crom", "Google Chrome"),
+        ("crome", "Google Chrome"),
+    ],
+)
+async def test_speech_aliases_resolve_to_installed_apps(desktop, recognized, app_name):
+    client, _, launches = desktop
+    response = (await post(client, source="voice", message=f"abre {recognized}")).json()
+    assert response["requires_approval"]
+    assert app_name in response["approval_reason"]
+    assert not launches
+
+
+async def test_speech_aliases_work_in_application_groups(desktop):
+    client, _, launches = desktop
+    response = (await post(client, source="voice", message="abre stim, clon jiro y crom")).json()
+    assert response["requires_approval"]
+    assert "3 aplicaciones" in response["approval_reason"]
+    assert all(name in response["approval_scope"] for name in ("Steam", "Clone Hero", "Google Chrome"))
+    assert not launches
+
+
+async def test_folder_name_alias_resolves_after_open_command_prefix(desktop):
+    client, _, launches = desktop
+    response = (await post(client, source="voice", message="abre la carpeta proyectos")).json()
+    assert response["requires_approval"]
+    assert "Dolphin" in response["approval_reason"]
+    assert not launches
 
 
 async def test_multiple_apps_are_all_validated_before_launch(desktop, tmp_path):
@@ -144,7 +186,7 @@ async def test_cancel_single_instance_and_no_history_leak(desktop, monkeypatch):
     message = "abre otra instancia de Steam"
     response = (await post(client, message=message)).json()
     assert "reutilizar" in response["approval_scope"]
-    args = dict(message=message, approval_id=response["approval_id"])
+    args = {"message": message, "approval_id": response["approval_id"]}
     cancelled = (await post(client, decision="cancel", **args)).json()
     assert "cancelada" in cancelled["reply"]
     assert (await post(client, decision="launch", **args)).json() == cancelled
@@ -187,7 +229,7 @@ async def test_failed_launch_consumes_token(desktop, monkeypatch):
         raise subprocess.CalledProcessError(1, "systemd-run")
     monkeypatch.setattr(subprocess, "run", fail)
     first = (await post(client)).json()
-    decision = dict(decision="launch", approval_id=first["approval_id"])
+    decision = {"decision": "launch", "approval_id": first["approval_id"]}
     assert (await post(client, **decision)).json()["error"]["code"] == "app_error"
     assert (await post(client, **decision)).json()["error"]["code"] == "approval_invalid"
 
@@ -195,3 +237,103 @@ async def test_failed_launch_consumes_token(desktop, monkeypatch):
 @pytest.mark.parametrize("text", ["No abras Steam", "¿Qué es Steam?", "Ayer pude abrir Steam"])
 async def test_no_launch_for_conversation(text):
     assert await apps.parse_launch(text) is None
+
+
+def add_launcher(directory, key, name):
+    path = directory / f"{key}.desktop"
+    path.write_text(f"[Desktop Entry]\nType=Application\nName={name}\nExec=true\n")
+    return path
+
+
+async def test_exact_match_and_semantic_fallbacks_win_over_speech(desktop, tmp_path):
+    add_launcher(tmp_path, "kitty", "Kitty")
+    add_launcher(tmp_path, "crm", "CRM")
+    add_launcher(tmp_path, "org.gnome.Nautilus", "Files")
+    (tmp_path / "org.kde.dolphin.desktop").unlink()
+    for voice in (True, False):
+        group = await apps.parse_launch("abre terminal, CRM y explorador de archivos", voice=voice)
+        assert [app.name for app in group.launches] == ["Kitty", "CRM", "Files"]
+
+
+async def test_only_dictation_accepts_speech_aliases_and_normalizes_accents(desktop, tmp_path):
+    client, _, launches = desktop
+    add_launcher(tmp_path, "subnautica", "Subnautica")
+    for text in ("su náutica", "su nautica", "stim", "crm"):
+        assert (await post(client, message="abre " + text)).status_code == 409
+    response = await post(client, message="abre su náutica y stim", source="voice")
+    assert "Subnautica" in response.json()["approval_scope"]
+    assert "Steam" in response.json()["approval_scope"]
+    assert not launches
+
+
+async def test_ambiguity_requires_id(desktop, tmp_path):
+    add_launcher(tmp_path, "org.second", "Steam")
+    add_launcher(tmp_path, "other1", "Editor")
+    add_launcher(tmp_path, "other2", "Editor")
+    assert (await apps.parse_launch("abre Steam")).desktop.stem == "steam"
+    with pytest.raises(apps.AppError, match="varios lanzadores"):
+        await apps.parse_launch("abre Editor")
+    assert (await apps.parse_launch("abre other2.desktop")).desktop.stem == "other2"
+
+
+@pytest.mark.parametrize("text", ["steam steam", "steam y stim", "steam y y chrome",
+                                  "steam, ,chrome", "steam y, chrome", "chrome y google-chrome"])
+async def test_reject_duplicates_and_bad_separators(desktop, text):
+    client, _, launches = desktop
+    result = await post(client, message="abre " + text, source="voice")
+    assert result.status_code == 409 and not launches
+
+
+async def test_bounded_group_reads_each_launcher_once(desktop, tmp_path, monkeypatch):
+    names = [f"app{i}" for i in range(apps.MAX_LAUNCHES + 1)]
+    for name in names:
+        add_launcher(tmp_path, name, name)
+    reads = []
+    original = configparser.ConfigParser.read
+
+    def read(parser, path, **kwargs):
+        reads.append(path)
+        return original(parser, path, **kwargs)
+
+    monkeypatch.setattr(configparser.ConfigParser, "read", read)
+    group = await apps.parse_launch("abre " + " ".join(names[:-1]))
+    assert len(group.launches) == apps.MAX_LAUNCHES
+    assert sorted(reads) == sorted(tmp_path.glob("*.desktop"))
+    with pytest.raises(apps.AppError, match="hasta"):
+        await apps.parse_launch("abre " + " ".join(names))
+
+
+async def test_removed_launcher_cancels_entire_group(desktop, tmp_path):
+    client, _, launches = desktop
+    message = "abre Steam y Chrome"
+    approval = (await post(client, message=message)).json()
+    (tmp_path / "google-chrome.desktop").unlink()
+    result = await post(client, message=message, decision="launch", approval_id=approval["approval_id"])
+    assert result.status_code == 409 and result.json()["error"]["code"] == "app_error"
+    assert not launches
+
+
+async def test_group_writable_launcher_is_not_eligible(desktop, tmp_path):
+    (tmp_path / "steam.desktop").chmod(0o664)
+    with pytest.raises(apps.AppError):
+        await apps.parse_launch("abre steam")
+
+
+async def test_wayland_and_direct_environment(desktop, monkeypatch):
+    _, _, launches = desktop
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-test")
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test-instance")
+    monkeypatch.setenv("OTHER_API_KEY", "private")
+    app = await apps.parse_launch("abre otra ventana de VS Code")
+    with TemporaryDirectory() as runtime, socket.socket(socket.AF_UNIX) as display:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", runtime)
+        with pytest.raises(apps.AppError, match="socket Wayland"):
+            app.apply()
+        assert not launches
+        display.bind(runtime + "/wayland-test")
+        app.apply()
+    command, kwargs = launches[0]
+    assert "--setenv=WAYLAND_DISPLAY" in command
+    assert "--setenv=HYPRLAND_INSTANCE_SIGNATURE" in command
+    assert kwargs["env"]["WAYLAND_DISPLAY"] == "wayland-test"
+    assert "OTHER_API_KEY" not in kwargs["env"]

@@ -1,10 +1,11 @@
-from collections.abc import Sequence
 import re
+from collections.abc import Sequence
 from typing import Any
+
 import httpx
 
 from .config import API_TIMEOUT, OLLAMA_TIMEOUT, api_key_for, credential_key, default_endpoint
-
+from .policy import endpoint_allowed
 
 COPY_FORMAT = (
     "Cuando la respuesta incluya código, comandos o texto para copiar, separa cada fragmento "
@@ -50,6 +51,11 @@ class ProviderError(Exception):
         self.message = message
 
 
+def check_endpoint(url: str) -> None:
+    if not endpoint_allowed(url):
+        raise ProviderError("invalid_request", "Usa HTTPS o un servicio HTTP en localhost, sin credenciales en la URL.")
+
+
 class FakeProvider:
     name = "fake"
 
@@ -73,6 +79,7 @@ class OllamaProvider:
     async def complete(self, turns: Sequence[dict[str, str]]) -> tuple[str, str]:
         if not self.model:
             raise ProviderError("model_missing", "No hay un modelo de Ollama configurado.")
+        check_endpoint(self.url)
         messages = [{"role": "system", "content": SYSTEM_PROMPT}, *turns]
         try:
             async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT) as client:
@@ -88,7 +95,7 @@ class OllamaProvider:
                 )
         except httpx.TimeoutException as exc:
             raise ProviderError("timeout", "Ollama tardó demasiado en responder.") from exc
-        except httpx.ConnectError as exc:
+        except httpx.HTTPError as exc:
             raise ProviderError("provider_unavailable", "Ollama no está disponible.") from exc
         if response.status_code == 404:
             raise ProviderError("model_missing", "El modelo de Ollama no está disponible.")
@@ -106,12 +113,13 @@ class OllamaProvider:
         return content, "neutral"
 
     async def list_models(self) -> list[str]:
+        check_endpoint(self.url)
         try:
             async with httpx.AsyncClient(timeout=20) as client:
                 response = await client.get(f"{self.url}/api/tags")
         except httpx.TimeoutException as exc:
             raise ProviderError("timeout", "Ollama tardó demasiado en listar sus modelos.") from exc
-        except httpx.ConnectError as exc:
+        except httpx.HTTPError as exc:
             raise ProviderError("provider_unavailable", "Ollama no está disponible.") from exc
         if response.status_code >= 400:
             raise ProviderError("provider_unavailable", "Ollama rechazó la consulta de modelos.")
@@ -153,20 +161,26 @@ class ExternalProvider:
         self.api_key = api_key
         self.name = provider
 
+    def headers(self) -> dict[str, str]:
+        check_endpoint(self.url)
+        if not self.api_key:
+            return {}
+        if self.name == "gemini":
+            return {"x-goog-api-key": self.api_key}
+        return {"authorization": f"Bearer {self.api_key}"}
+
     async def complete(
         self, turns: Sequence[dict[str, str]], *, prompt: str = SYSTEM_PROMPT,
     ) -> tuple[str, str]:
         if not self.model:
             raise ProviderError("external_not_configured", "No hay un modelo de API externa configurado.")
-        headers = {"content-type": "application/json"}
-        if self.api_key:
-            headers["authorization"] = f"Bearer {self.api_key}"
+        headers = self.headers()
         try:
             async with httpx.AsyncClient(timeout=API_TIMEOUT) as client:
                 if self.name == "gemini":
                     response = await client.post(
                         f"{self.url}/models/{self.model}:generateContent",
-                        params={"key": self.api_key} if self.api_key else None,
+                        headers=headers,
                         json={
                             "systemInstruction": {"parts": [{"text": prompt}]},
                             "contents": [{"role": "user", "parts": [{"text": t["content"]}]} for t in turns],
@@ -184,7 +198,7 @@ class ExternalProvider:
                     )
         except httpx.TimeoutException as exc:
             raise ProviderError("timeout", "La API externa tardó demasiado en responder.") from exc
-        except httpx.ConnectError as exc:
+        except httpx.HTTPError as exc:
             raise ProviderError("provider_unavailable", "La API externa no está disponible.") from exc
         if response.status_code in {401, 403}:
             raise ProviderError("external_auth", "La API externa rechazó la autenticación.")
@@ -208,21 +222,13 @@ class ExternalProvider:
         return content, "neutral"
 
     async def list_models(self) -> list[str]:
-        headers = {"content-type": "application/json"}
-        if self.api_key:
-            headers["authorization"] = f"Bearer {self.api_key}"
+        headers = self.headers()
         try:
             async with httpx.AsyncClient(timeout=20) as client:
-                if self.name == "gemini":
-                    response = await client.get(
-                        f"{self.url}/models",
-                        params={"key": self.api_key} if self.api_key else None,
-                    )
-                else:
-                    response = await client.get(f"{self.url}/models", headers=headers)
+                response = await client.get(f"{self.url}/models", headers=headers)
         except httpx.TimeoutException as exc:
             raise ProviderError("timeout", "La API tardó demasiado en listar sus modelos.") from exc
-        except httpx.ConnectError as exc:
+        except httpx.HTTPError as exc:
             raise ProviderError("provider_unavailable", "La API no está disponible.") from exc
         if response.status_code in {401, 403}:
             raise ProviderError("external_auth", "La API rechazó la autenticación.")
@@ -299,6 +305,7 @@ class RoutedProvider:
                 "external_not_configured",
                 "Configura una API para tareas avanzadas en ⚙. No envié tu mensaje ni hice cambios.",
             )
+        check_endpoint(self.external.url)
         return self.external
 
     def planner(self, message: str) -> ExternalProvider | None:

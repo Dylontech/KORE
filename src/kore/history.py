@@ -1,12 +1,12 @@
 """Local storage only for explicitly named chats. Never persist pending approvals."""
-from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
-from pathlib import Path
 import secrets
 import sqlite3
 import time
+from contextlib import closing, contextmanager
+from pathlib import Path
 
 from .providers import ProviderError
 
@@ -96,7 +96,7 @@ def open_chat(chat_id):
             "SELECT turn_id, question, answer, edited FROM turns WHERE chat_id=? ORDER BY rowid",
             (chat_id,),
         )
-        return dict(chat_id=chat_id, title=title, entries=[dict(r) for r in entries])
+        return {"chat_id": chat_id, "title": title, "entries": [dict(r) for r in entries]}
 
 
 def _anchor(db, chat_id, after):

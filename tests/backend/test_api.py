@@ -49,7 +49,7 @@ async def test_voice_correction_uses_only_selected_external_provider(monkeypatch
     seen = []
     provider = RoutedProvider(
         ExternalProvider("https://api.example/v1", "model", "secret", "deepseek"),
-        None,
+        None, Settings(voice_correction=True),
     )
 
     async def complete(self, turns, *, prompt):
@@ -248,6 +248,9 @@ async def test_operational_request_requires_approval_then_uses_external(monkeypa
         assert "API externa" in approval.json()["approval_scope"]
 
         approved = {**request, "request_id": "r2", "external_approved": True}
+        assert (await client.post("/v1/chat", json=approved)).status_code == 409
+        assert (await client.post("/v1/chat", json={**request, "external_approved": True})).status_code == 409
+        approved = {**request, "approval_id": approval.json()["approval_id"], "decision": "send"}
         response = await client.post("/v1/chat", json=approved)
         assert response.json()["reply"] == "Plan externo"
         assert response.json()["provider"] == "external"
@@ -424,3 +427,66 @@ async def test_models_endpoint_uses_default_provider_endpoint(monkeypatch):
         )
     assert response.json() == {"ok": True, "provider": "deepseek", "models": ["deepseek-flash"]}
 
+
+
+async def test_dictation_correction_is_opt_in_and_bound_to_destination(tmp_path, monkeypatch):
+    monkeypatch.setattr("kore.config._config_path", lambda: tmp_path / "config.toml")
+    monkeypatch.delenv("KORE_PROVIDER", raising=False)
+    provider = RoutedProvider(FakeProvider(), None, Settings(provider="fake"))
+    calls = []
+
+    async def complete(self, turns, *, prompt):
+        calls.append(turns)
+        return "texto", "neutral"
+
+    monkeypatch.setattr(ExternalProvider, "complete", complete)
+    async with AsyncClient(transport=ASGITransport(app=create_app(provider)), base_url="http://test") as client:
+        settings = {"provider": "deepseek", "model": "chat"}
+        data = {"request_id": "v", "text": "dictado"}
+        await client.put("/v1/settings", json=settings)
+        assert (await client.post("/v1/voice-correct", json=data)).status_code == 403
+        assert not calls
+        await client.put("/v1/settings", json={**settings, "voice_correction": True})
+        assert load_settings().voice_correction
+        assert (await client.get("/v1/health")).json()["voice_correction"]
+        assert (await client.post("/v1/voice-correct", json=data)).is_success
+        monkeypatch.setenv("KORE_EXTERNAL_URL", "https://other.invalid")
+        assert not load_settings().voice_correction
+        await client.put("/v1/settings", json={**settings, "model": "new"})
+        assert (await client.post("/v1/voice-correct", json=data)).status_code == 403
+        assert len(calls) == 1
+
+
+@pytest.mark.parametrize("endpoint", [
+    "http://api.invalid/v1", "https://user:private@example.invalid",
+    "https://example.invalid/?key=private", "file:///tmp/model", "http://localhost.example.invalid",
+])
+async def test_remote_endpoints_reject_unsafe_urls_before_saving_or_sending(endpoint, tmp_path, monkeypatch):
+    monkeypatch.setattr("kore.config._config_path", lambda: tmp_path / "config.toml")
+    provider = RoutedProvider(FakeProvider(), None, Settings(provider="fake"))
+    data = {"provider": "gemini", "model": "model", "endpoint": endpoint, "api_key": "private"}
+    async with AsyncClient(transport=ASGITransport(app=create_app(provider)), base_url="http://test") as client:
+        for response in (await client.put("/v1/settings", json=data), await client.post("/v1/models", json=data)):
+            assert response.status_code == 422 and "private" not in response.text
+    assert not list(tmp_path.iterdir())
+    with pytest.raises(ProviderError, match="HTTPS"):
+        await ExternalProvider(endpoint, "model", "private").complete([])
+
+
+async def test_gemini_uses_header_for_completion_and_model_listing(monkeypatch):
+    import httpx
+
+    def respond(request):
+        assert "private" not in str(request.url)
+        assert request.headers["x-goog-api-key"] == "private"
+        assert "authorization" not in request.headers
+        if request.method == "GET":
+            return httpx.Response(200, json={"models": [{"name": "models/test"}]})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: AsyncClient(
+        transport=httpx.MockTransport(respond), **kwargs,
+    ))
+    provider = ExternalProvider("https://example.invalid", "test", "private", "gemini")
+    assert await provider.list_models() == ["test"]
+    assert await provider.complete([]) == ("ok", "neutral")

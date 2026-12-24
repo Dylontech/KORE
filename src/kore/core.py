@@ -1,9 +1,9 @@
 import asyncio
-from collections import OrderedDict
-from dataclasses import dataclass, field
 import errno
 import secrets
 import time
+from collections import OrderedDict
+from dataclasses import dataclass, field
 from typing import Any
 
 from . import history
@@ -11,8 +11,12 @@ from .apps import AppError, Launch, LaunchGroup, parse_launch
 from .config import API_TIMEOUT, OLLAMA_TIMEOUT
 from .contracts import ChatsRequest
 from .files import FileError, Proposal, parse_action
+from .hyprland import DesktopStep, parse_desktop
+from .observability import execution_event
+from .policy import Capability
 from .providers import ADVANCED_PROMPT, ExternalProvider, ProviderError, RoutedProvider
 from .web import search_query, web_search
+from .workflows import RoutineChange, Workflow, parse_workflow
 
 
 @dataclass(frozen=True)
@@ -21,34 +25,41 @@ class Approval:
     message: str
     planner: ExternalProvider | None = None
     proposal: Proposal | None = None
-    launch: Launch | LaunchGroup | None = None
+    local_action: Launch | LaunchGroup | DesktopStep | RoutineChange | None = None
     local_timeout: bool = False
     web_query: str | None = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
 
+    def __post_init__(self):
+        if ((self.local_action is None) == (self.planner is None)
+                or (self.local_action and (self.proposal or self.web_query))
+                or (self.proposal and self.web_query)):
+            raise ValueError("La autorización debe corresponder a una sola operación.")
+
     @property
-    def kind(self):
+    def kind(self) -> Capability:
         if self.web_query:
             return "search"
-        if self.launch:
+        if isinstance(self.local_action, RoutineChange):
+            return "routine"
+        if isinstance(self.local_action, DesktopStep):
+            return "desktop"
+        if self.local_action:
             return "launch"
         return "apply" if self.proposal else "send"
 
-    def matches(self, request_id, message, decision, token, external_approved):
+    def matches(self, request_id, message, decision, token):
         if message != self.message:
             return False
-        if external_approved:
-            # Older panels confirm only the outbound message, under a new turn ID.
-            return self.kind == "send" and not decision and not token
         return (
             self.request_id == request_id and token == self.token
             and decision in {self.kind, "cancel"}
         )
 
     def describe(self, provider) -> tuple[str, str]:
-        if self.launch:
-            return self.launch.describe()
+        if self.local_action:
+            return self.local_action.describe()
         assert self.planner is not None
         model = f"{self.planner.name} · {self.planner.model}"
         if self.proposal:
@@ -162,11 +173,11 @@ class ConversationStore:
         return self.sessions[session_id]
 
     async def chat(
-        self, session_id: str, request_id: str, message: str, external_approved: bool = False,
+        self, session_id: str, request_id: str, message: str, *, voice: bool = False,
         approval_id: str | None = None, decision: str | None = None,
-        *, resume_after: str | None = None,
+        resume_after: str | None = None,
     ) -> tuple[str, str, str] | Approval:
-        if resume_after is not None and (decision or approval_id or external_approved):
+        if resume_after is not None and (decision or approval_id):
             raise ProviderError("request_conflict", "Una edición requiere una solicitud nueva.")
         session = self._session(session_id)
         if request_id in session.results:
@@ -183,10 +194,10 @@ class ConversationStore:
             if pending and pending.request_id == request_id and pending.message != message:
                 raise ProviderError("request_conflict", "El mensaje de la solicitud cambió.")
 
-            conversational = not (decision or approval_id or external_approved)
+            conversational = not (decision or approval_id)
             if not conversational:
-                if (not pending or (not pending.launch and pending.planner is not self.provider.external)
-                        or not pending.matches(request_id, message, decision, approval_id, external_approved)):
+                if (not pending or (not pending.local_action and pending.planner is not self.provider.external)
+                        or not pending.matches(request_id, message, decision, approval_id)):
                     raise ProviderError("approval_invalid", "Autorización inválida o vencida. Vuelve a solicitarla.")
                 session.pending = None
                 if decision == "cancel":
@@ -194,7 +205,8 @@ class ConversationStore:
                              else "Solicitud cancelada. No hice cambios.")
                     result = (reply, "neutral", self.provider.name)
                 else:
-                    result = await self._approved(pending, request_id)
+                    with execution_event(request_id, pending.kind):
+                        result = await self._approved(pending, request_id)
                     if self.sessions.get(session_id) is not session:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
                     if isinstance(result, Approval):
@@ -212,46 +224,14 @@ class ConversationStore:
                     else:
                         while session.results and next(reversed(session.results)) != resume_after:
                             session.results.popitem()
-                if isinstance(self.provider, RoutedProvider):
-                    query = search_query(message)
-                    if query:
-                        api = self.provider.require_external()
-                        session.pending = Approval(request_id, message, api, web_query=query)
-                        return session.pending
-                    try:
-                        launch = await parse_launch(message)
-                    except AppError as exc:
-                        raise ProviderError("app_error", str(exc)) from exc
+                result = await self._route(session_id, session, request_id, message, context, voice)
+                if isinstance(result, Approval):
                     if self.sessions.get(session_id) is not session:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
-                    if launch:
-                        session.pending = Approval(request_id, message, launch=launch)
-                        return session.pending
-                    planner = self.provider.planner(message)
-                    if planner:
-                        session.pending = Approval(request_id, message, planner)
-                        return session.pending
-                turns = []
-                for turn in context.values():
-                    # Never leak rejected messages or local file paths to a later chat API.
-                    if turn.conversational:
-                        turns.append({"role": "user", "content": turn.message})
-                        turns.append({"role": "assistant", "content": turn.result[0]})
-                turns.append({"role": "user", "content": message})
-                source = self.provider.name
-                try:
-                    reply, emotion = await self._complete(self.provider, turns)
-                except ProviderError as exc:
-                    if (exc.code != "timeout" or source != "ollama"
-                            or not isinstance(self.provider, RoutedProvider)
-                            or self.sessions.get(session_id) is not session):
-                        raise
-                    planner = self.provider.external
-                    if not planner or not planner.url or not planner.model:
-                        raise
-                    session.pending = Approval(request_id, message, planner, local_timeout=True)
-                    return session.pending
-                result = reply, emotion, source
+                    session.pending = result
+                    return result
+                conversational = result.conversational
+                result = result.result
 
             if session_id.startswith("saved-") and self.sessions.get(session_id) is session:
                 key = history.context_key(self.provider) if conversational else None
@@ -267,6 +247,59 @@ class ConversationStore:
                 session.results.popitem(last=False)
             return result
 
+    async def _route(self, session_id, session, request_id, message, context, voice) -> Turn | Approval:
+        if isinstance(self.provider, RoutedProvider):
+            query = search_query(message)
+            if query:
+                return Approval(request_id, message, self.provider.require_external(), web_query=query)
+            try:
+                action = (await parse_workflow(message, voice=voice)
+                          or parse_desktop(message) or await parse_launch(message, voice=voice))
+            except AppError as exc:
+                raise ProviderError("app_error", str(exc)) from exc
+            if self.sessions.get(session_id) is not session:
+                raise ProviderError("approval_invalid", "La sesión cambió.")
+            if isinstance(action, str):  # Local routine listing, never context for the model.
+                return Turn(message, (action, "neutral", self.provider.name), False)
+            if isinstance(action, Workflow):
+                # Only the local registry returns a previously authorized Workflow.
+                with execution_event(request_id, "routine"):
+                    result = await self._apply_local(action)
+                return Turn(message, result, False)
+            if action:
+                return Approval(request_id, message, local_action=action)
+            planner = self.provider.planner(message)
+            if planner:
+                return Approval(request_id, message, planner)
+        turns = []
+        for turn in context.values():
+            # Never leak rejected messages or local file paths to a later chat API.
+            if turn.conversational:
+                turns.append({"role": "user", "content": turn.message})
+                turns.append({"role": "assistant", "content": turn.result[0]})
+        turns.append({"role": "user", "content": message})
+        source = self.provider.name
+        try:
+            reply, emotion = await self._complete(self.provider, turns)
+        except ProviderError as exc:
+            if (exc.code != "timeout" or source != "ollama"
+                    or not isinstance(self.provider, RoutedProvider)
+                    or self.sessions.get(session_id) is not session):
+                raise
+            planner = self.provider.external
+            if not planner or not planner.url or not planner.model:
+                raise
+            self.provider.require_external()
+            return Approval(request_id, message, planner, local_timeout=True)
+        return Turn(message, (reply, emotion, source), True)
+
+    async def _apply_local(self, action):
+        try:
+            reply = await asyncio.to_thread(action.apply)
+        except AppError as exc:
+            raise ProviderError("app_error", str(exc)) from exc
+        return reply, "neutral", self.provider.name
+
     async def _complete(self, provider, turns, **kwargs):
         try:
             async with asyncio.timeout(OLLAMA_TIMEOUT if provider.name == "ollama" else API_TIMEOUT):
@@ -275,12 +308,8 @@ class ConversationStore:
             raise ProviderError("timeout", "Se agotó el tiempo de respuesta. Vuelve a intentarlo.") from exc
 
     async def _approved(self, pending: Approval, request_id: str):
-        if pending.launch:
-            try:
-                reply = await asyncio.to_thread(pending.launch.apply)
-            except AppError as exc:
-                raise ProviderError("app_error", str(exc)) from exc
-            return reply, "neutral", self.provider.name
+        if pending.local_action:
+            return await self._apply_local(pending.local_action)
         assert pending.planner is not None
         if pending.web_query:
             # Search output is display-only: never pass it through the file action parser.

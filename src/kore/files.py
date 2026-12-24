@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from .policy import file_allowed
+
 
 class FileError(Exception):
     pass
@@ -95,7 +97,9 @@ def _path(root: Path, value: str) -> Path:
         raise FileError(f"La ruta debe estar dentro de {root}.")
     parts = path.relative_to(root).parts
     if len(parts) > 1:
-        return _user_folder(root, parts[0]).joinpath(*parts[1:])
+        path = _user_folder(root, parts[0]).joinpath(*parts[1:])
+    if not file_allowed(root, path):
+        raise FileError("Kore no puede operar sobre rutas privadas o de configuración.")
     return path
 
 

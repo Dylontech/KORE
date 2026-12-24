@@ -26,17 +26,27 @@ from .providers import (
     ProviderError,
     RoutedProvider,
 )
+from .stt import MAX_BYTES, SpeechAPI
 
 
 def create_app(provider) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None)
     store = ConversationStore(provider)
+    speech = SpeechAPI.configured()
+
+    def correction_enabled() -> bool:
+        settings = getattr(provider, "settings", None)
+        return bool(settings and settings.voice_correction)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, _exc: RequestValidationError):
+        if any(error["loc"] == ("body", "endpoint") for error in _exc.errors()):
+            return JSONResponse(status_code=422, content={"ok": False, "request_id": None, "error": {
+                "code": "invalid_request", "message": "Usa HTTPS o HTTP en localhost, sin credenciales ni parámetros en la dirección.", "retryable": False,
+            }})
         return JSONResponse(status_code=422, content={"ok": False, "request_id": None, "error": {"code": "invalid_request", "message": "La entrada no es válida.", "retryable": False}})
 
-    @app.get("/v1/health", response_model=HealthResponse)
+    @app.get("/v1/health", response_model=HealthResponse, response_model_exclude_none=True)
     async def health():
         if provider.name == "ollama":
             settings = provider.settings
@@ -53,7 +63,8 @@ def create_app(provider) -> FastAPI:
                     status_code=status,
                     detail={"code": exc.code, "message": exc.message, "retryable": exc.code in {"timeout", "provider_unavailable"}},
                 ) from exc
-        return HealthResponse(provider=provider.name)
+        return HealthResponse(provider=provider.name,
+                              voice_correction=correction_enabled() or None)
 
     @app.get("/v1/settings", response_model=SettingsResponse)
     async def get_settings():
@@ -64,6 +75,7 @@ def create_app(provider) -> FastAPI:
             settings.advanced_provider, settings.advanced_model, settings.advanced_url
         )
         return SettingsResponse(
+            voice_correction=settings.voice_correction,
             advanced_provider=settings.advanced_provider,
             advanced_model=settings.advanced_model,
             advanced_endpoint=settings.advanced_url,
@@ -98,6 +110,12 @@ def create_app(provider) -> FastAPI:
             settings = replace(
                 old,
                 provider=request.provider,
+                voice_correction=not local and (
+                    request.voice_correction if request.voice_correction is not None
+                    else old.voice_correction and key_name == credential_key(
+                        old.provider, old.external_model or old.model, old.external_url
+                    )
+                ),
                 model=model,
                 ollama_url=(endpoint or old.ollama_url) if request.provider == "ollama" else old.ollama_url,
                 external_url=old.external_url if local else (endpoint or default_endpoint(request.provider)),
@@ -143,6 +161,23 @@ def create_app(provider) -> FastAPI:
             raise HTTPException(status_code=status, detail={"code": exc.code, "message": exc.message, "retryable": exc.code in {"timeout", "provider_unavailable"}}) from exc
         return ModelsResponse(provider=request.provider, models=models)
 
+    @app.get("/v1/stt")
+    async def speech_settings():
+        return {"enabled": speech is not None}
+
+    @app.post("/v1/stt")
+    async def transcribe(request: Request):
+        if speech is None:
+            raise ProviderError("voice_disabled", "La transcripción remota está desactivada.")
+        if request.headers.get("content-type") != "application/octet-stream":
+            raise ProviderError("invalid_request", "Se requiere audio PCM de dictado.")
+        pcm = bytearray()
+        async for chunk in request.stream():
+            if len(pcm) + len(chunk) > MAX_BYTES:
+                raise ProviderError("invalid_request", "El dictado supera los 15 segundos.")
+            pcm.extend(chunk)
+        return {"ok": True, "text": await speech.transcribe(bytes(pcm))}
+
     @app.post("/v1/voice-correct", response_model=VoiceCorrectionResponse)
     async def correct_voice(request: VoiceCorrectionRequest):
         text = request.text.strip()
@@ -157,6 +192,8 @@ def create_app(provider) -> FastAPI:
                 "external_not_configured",
                 "La corrección de voz requiere un proveedor externo de chat.",
             )
+        if not correction_enabled():
+            raise ProviderError("voice_disabled", "Activa la corrección remota de dictado en Ajustes.")
         corrected, _ = await selected.complete(
             [{"role": "user", "content": text}],
             prompt=VOICE_CORRECTION_PROMPT,
@@ -178,9 +215,11 @@ def create_app(provider) -> FastAPI:
         message = request.message.strip()
         if not message:
             raise HTTPException(status_code=422, detail={"code": "invalid_request", "message": "El mensaje no puede estar vacío.", "retryable": False})
+        if request.external_approved:
+            raise ProviderError("approval_invalid", "Actualiza el cliente: se requiere un permiso con token.")
         result = await store.chat(
-            request.session_id, request.request_id, message, request.external_approved,
-            request.approval_id, request.decision, resume_after=request.resume_after,
+            request.session_id, request.request_id, message, voice=request.source == "voice",
+            approval_id=request.approval_id, decision=request.decision, resume_after=request.resume_after,
         )
         if isinstance(result, Approval):
             reason, scope = result.describe(provider)
@@ -201,7 +240,7 @@ def create_app(provider) -> FastAPI:
     @app.exception_handler(ProviderError)
     async def provider_error(_request: Request, exc: ProviderError):
         status = {
-            "app_error": 409, "approval_invalid": 409, "file_error": 409, "busy": 409,
+            "voice_disabled": 403, "app_error": 409, "approval_invalid": 409, "file_error": 409, "busy": 409,
             "request_conflict": 409, "model_missing": 503, "provider_unavailable": 503,
             "timeout": 504, "invalid_response": 502, "external_not_configured": 503,
             "external_auth": 502, "chat_missing": 404, "invalid_request": 422,

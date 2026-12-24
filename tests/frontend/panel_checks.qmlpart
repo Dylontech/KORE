@@ -482,6 +482,35 @@
             case 85:
                 check(!approvalDialog.visible && !approvalToken && messages.count === 2)
                 check(messages.get(1).body.startsWith("Respuesta web[1]"))
+                composer.text = "guarda rutina prueba: ve al escritorio 2"
+                sendMessage()
+                break
+            case 86:
+                check(approvalDialog.routine && approvalDialog.opened)
+                check(approvalScope.includes("escritorio 2") && approvalReason.includes("persistente"))
+                check(approvalDialog.standardButton(Dialog.Ok).text === "Confirmar permiso")
+                clickDecision(Dialog.Ok)
+                break
+            case 87:
+                check(messages.get(3).body.includes("Rutina autorizada"))
+                composer.text = "olvida rutina prueba"
+                sendMessage()
+                break
+            case 88:
+                check(approvalDialog.routine && approvalReason.includes("Revocar"))
+                clickDecision(Dialog.Ok)
+                break
+            case 89:
+                check(messages.get(5).body.includes("Revocada"))
+                composer.text = "ve al escritorio 2"
+                sendMessage()
+                break
+            case 90:
+                check(approvalDialog.desktop && approvalDialog.standardButton(Dialog.Ok).text === "Aplicar")
+                clickDecision(Dialog.Cancel)
+                break
+            case 91:
+                check(messages.get(7).body.includes("cancelada"))
                 console.log("PANEL_OK")
                 Qt.quit()
             }

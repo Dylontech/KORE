@@ -29,7 +29,7 @@ def check_daemon(tmp_path):
                 raise AssertionError(server.stderr.read())
             assert path.stat().st_mode & 0o777 == 0o600
             assert path.parent.stat().st_mode & 0o777 == 0o700
-            second = subprocess.run(daemon, env=env, capture_output=True, timeout=5)
+            second = subprocess.run(daemon, env=env, capture_output=True, timeout=5, check=False)
             assert second.returncode != 0
             request = {"session_id": "p", "request_id": "r", "message": "mensaje privado"}
             chat = subprocess.run([*client, "chat"], env=env, input=json.dumps(request) + "\n",

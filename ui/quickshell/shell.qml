@@ -23,7 +23,7 @@ Window {
     IpcHandler {
         id: panelIpc
         target: "kore"
-        function approvalProtocol(): string { return "send-apply-launch-search-v1" }
+        function approvalProtocol(): string { return "send-apply-launch-search-desktop-routine-v1" }
         function chatMode(): string { return window.savedId ? "saved" : "temporary" }
         function voiceStatus(): string {
             if (voice.failure) return "error"
@@ -51,7 +51,8 @@ Window {
     CliTransport { id: cli }
     VoiceInput {
         id: voice
-        reviewing: !!window.approvalToken && approvalDialog.opened && window.visible && window.active
+        reviewing: !!window.approvalToken && window.approvalKind !== "routine"
+            && approvalDialog.opened && window.visible && window.active
         paused: window.busy || (!!window.approvalToken && !reviewing)
             || settingsDialog.visible || chatsDialog.visible || clearDialog.visible
             || sourceDialog.visible || editDialog.visible || deleteDialog.visible
@@ -64,10 +65,16 @@ Window {
             const separator = composer.text.length && !composer.text.endsWith("\n") ? "\n" : ""
             voiceCorrectionStart = composer.length + separator.length
             voiceCorrectionSource = text
+            const voiceOnly = composer.text.trim() === "" || composer.text === dictatedDraft
             composer.insert(composer.length, separator + text)
+            if (voiceOnly) dictatedDraft = composer.text
             composer.cursorPosition = composer.length
             composer.forceActiveFocus()
-            if (window.remoteProvider) {
+            if (voice.transcription) {
+                copyNotice = voice.transcription === "remote"
+                    ? "Dictado transcrito por API. Revisa antes de Enviar."
+                    : "Falló la API de voz. Se conserva el dictado local."
+            } else if (window.remoteProvider && window.voiceCorrectionEnabled) {
                 voiceCorrectionId = newRequestId()
                 voiceCorrectionPending = true
                 cli.voiceCorrect(voiceCorrectionId, text)
@@ -116,6 +123,13 @@ Window {
     property string errorMessage: ""
     property bool retryingService: false
     property string copyNotice: ""
+    property bool voiceCorrectionEnabled: false
+    readonly property string dictationPrivacy:
+        "La activación y los permisos son locales. En modo híbrido se puede enviar el audio del dictado a la API de voz."
+        + (voiceCorrectionEnabled && remoteProvider ? " El texto local se puede enviar a " + provider + " para corregirlo." : "")
+        + " Revisa el borrador antes de Enviar."
+    property string dictatedDraft: ""
+    property string pendingSource: "text"
     property bool voiceCorrectionPending: false
     property string voiceCorrectionId: ""
     property string voiceCorrectionSource: ""
@@ -165,7 +179,9 @@ Window {
         } else {
             const cursor = composer.cursorPosition
             const delta = correction.length - source.length
+            const voiceOnly = currentText === dictatedDraft
             composer.text = currentText.slice(0, start) + correction + currentText.slice(end)
+            if (voiceOnly) dictatedDraft = composer.text
             composer.cursorPosition = Math.max(0, Math.min(composer.length,
                 cursor <= start ? cursor : cursor >= end ? cursor + delta : start + correction.length))
             copyNotice = "Dictado corregido por " + provider + "; revisa antes de Enviar."
@@ -225,7 +241,7 @@ Window {
                 rows.push({author: row.author, body: row.body, pending: false, error: row.error,
                            edited: row.edited, turnId: row.turnId})
             }
-            views[sessionId] = {rows, draft: composer.text, error: errorMessage,
+            views[sessionId] = {rows, draft: composer.text, dictatedDraft, pendingSource, error: errorMessage,
                                 retry: retryingService, requestId: pendingRequestId, after: pendingResumeAfter}
         }
         savedId = id
@@ -241,6 +257,8 @@ Window {
         }
         if (view) for (const row of view.rows) messages.append(row)
         composer.text = view ? view.draft : ""
+        dictatedDraft = view?.dictatedDraft || ""
+        pendingSource = view?.pendingSource || "text"
         errorMessage = view ? view.error : ""
         retryingService = view ? view.retry : false
         pendingRequestId = view ? view.requestId : ""
@@ -271,8 +289,9 @@ Window {
     function sendMessage() {
         const message = composer.text.trim()
         if (!message || busy || approvalToken || composer.inputMethodComposing) return
+        const source = composer.text === dictatedDraft ? "voice" : "text"
         composer.clear()
-        submitMessage(message, null)
+        submitMessage(message, null, source)
     }
     function editMessage(row) {
         if (busy || approvalToken || row < 0 || row >= messages.count) return
@@ -282,7 +301,8 @@ Window {
         editField.text = original.body
         editDialog.open()
     }
-    function submitMessage(message, resumeAfter) {
+    function submitMessage(message, resumeAfter, source) {
+        pendingSource = source || "text"
         const requestId = newRequestId()
         pendingRequestId = requestId
         pendingResumeAfter = resumeAfter
@@ -290,7 +310,7 @@ Window {
         errorMessage = ""
         messages.append({author: "Tú", body: message, pending: true, error: false,
                          edited: resumeAfter !== null, turnId: requestId})
-        transport().chat(sessionId, requestId, message, null, null, resumeAfter)
+        transport().chat(sessionId, requestId, message, null, null, resumeAfter, pendingSource)
         Qt.callLater(history.showLatest)
     }
     function clearConversation() {
@@ -347,7 +367,7 @@ Window {
         errorMessage = ""
         retryingService = false
         pending = true
-        transport().chat(sessionId, pendingRequestId, last.body, null, null, pendingResumeAfter)
+        transport().chat(sessionId, pendingRequestId, last.body, null, null, pendingResumeAfter, pendingSource)
     }
     function retryError() {
         if (retryingService) {
@@ -376,7 +396,7 @@ Window {
         messages.setProperty(messages.count - 1, "pending", true)
         pending = true
         errorMessage = ""
-        transport().chat(sessionId, pendingRequestId, last.body, decision, token)
+        transport().chat(sessionId, pendingRequestId, last.body, decision, token, null, pendingSource)
     }
 
     function selectSettingsMode() {
@@ -392,6 +412,7 @@ Window {
         endpointField.text = saved ? (advancedOnly.checked ? advanced.endpoint : settingsEndpoint) : defaultEndpointFor(source)
         availableModels = model ? [model] : []
         modelBox.editText = model
+        correctDictation.checked = saved && !advancedOnly.checked && voiceCorrectionEnabled
     }
 
     function refreshModels() {
@@ -418,7 +439,8 @@ Window {
 
     Connections {
         target: window.transport()
-        function onSettingsFinished(source, model, endpoint, keySet, taskSettings) {
+        function onSettingsFinished(source, model, endpoint, keySet, taskSettings, voiceCorrection) {
+            voiceCorrectionEnabled = voiceCorrection
             advanced = taskSettings
             settingsProvider = source
             settingsModel = model
@@ -447,7 +469,8 @@ Window {
             modelBox.currentIndex = selected ? availableModels.indexOf(selected) : (models.length ? 0 : -1)
             errorMessage = ""
         }
-        function onHealthFinished(available, source) {
+        function onHealthFinished(available, source, voiceCorrection) {
+            voiceCorrectionEnabled = voiceCorrection
             serviceAvailable = available
             provider = available ? source : "sin conexión"
             if (available && retryingService) {
@@ -573,9 +596,7 @@ Window {
                 text: voice.listening ? "Apagar mic." : "Activar mic."
                 Accessible.name: voice.listening ? "Apagar micrófono" : "Activar micrófono incluso con el panel oculto"
                 ToolTip.visible: hovered
-                ToolTip.text: window.remoteProvider
-                    ? "El audio y el historial permanecen locales. Al dictar, solo se envía el texto a " + provider + " para corregirlo; debes revisarlo antes de Enviar."
-                    : "Escucha local incluso al ocultar. El dictado se agrega al editor para revisarlo antes de Enviar."
+                ToolTip.text: "Escucha incluso con el panel oculto. " + window.dictationPrivacy
                 onClicked: voice.listening = !voice.listening
             }
         }
@@ -781,6 +802,7 @@ Window {
                 anchors.margins: 10
                 TextArea {
                     id: composer
+                    onTextChanged: window.dictatedDraft = ""
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     placeholderText: "Escribe un mensaje…"
@@ -822,9 +844,7 @@ Window {
                         ToolTip.visible: hovered
                         ToolTip.text: voice.manualPending || voice.mode === "dictate"
                             ? "Cancelar el dictado y volver a la escucha de activación."
-                            : window.remoteProvider
-                                ? "Dictar un mensaje sin «Oye Kore». Solo se enviará el texto a " + provider + " para corregirlo."
-                                : "Dictar un mensaje sin «Oye Kore». El audio y el texto se mantienen locales."
+                            : "Dictar sin «Oye Kore». " + window.dictationPrivacy
                         onClicked: voice.toggleManualDictation()
                     }
                     Button {
@@ -1063,7 +1083,7 @@ Window {
         onAccepted: {
             const model = modelBox.editText.trim()
             savingSettings = true
-            transport().saveSettings(providerBox.currentText, model, endpointField.text.trim(), keyField.valueForRequest, advancedOnly.checked)
+            transport().saveSettings(providerBox.currentText, model, endpointField.text.trim(), keyField.valueForRequest, advancedOnly.checked, correctDictation.checked)
             keyField.text = ""
         }
         contentItem: ColumnLayout {
@@ -1087,11 +1107,11 @@ Window {
                 Layout.fillWidth: true
                 editable: true
                 model: availableModels
-                onEditTextChanged: if (keyField) keyField.text = ""
+                onEditTextChanged: if (keyField && correctDictation) { keyField.text = ""; correctDictation.checked = false }
             }
             Button { text: modelsLoading ? "Consultando…" : "Detectar modelos"; onClicked: refreshModels() }
             Label { text: "Dirección del servicio"; color: theme.text }
-            TextField { id: endpointField; Layout.fillWidth: true; placeholderText: "Endpoint"; onTextEdited: keyField.text = "" }
+            TextField { id: endpointField; Layout.fillWidth: true; placeholderText: "Endpoint"; onTextEdited: { keyField.text = ""; correctDictation.checked = false } }
             TextField {
                 id: keyField
                 Layout.fillWidth: true
@@ -1106,6 +1126,14 @@ Window {
                 placeholderText: localProvider ? "Ollama no necesita clave" :
                     (savedKey ? "Clave guardada (dejar vacío para conservarla)" : "API key")
                 echoMode: TextInput.Password
+            }
+            CheckBox {
+                id: correctDictation
+                visible: !window.useMock && !advancedOnly.checked && !keyField.localProvider
+                text: "Enviar dictado a la API para corregirlo"
+                Accessible.description: "Enviará el texto antes de pulsar Enviar. No incluye audio ni historial."
+                ToolTip.visible: hovered
+                ToolTip.text: Accessible.description
             }
             Label {
                 Layout.fillWidth: true
@@ -1265,15 +1293,20 @@ Window {
         anchors.centerIn: parent
         readonly property bool applying: window.approvalKind === "apply"
         readonly property bool launching: window.approvalKind === "launch"
+        readonly property bool desktop: window.approvalKind === "desktop"
+        readonly property bool routine: window.approvalKind === "routine"
         readonly property bool searching: window.approvalKind === "search"
-        title: searching ? "Autorizar búsqueda web" : launching ? "Confirmar apertura" : applying ? "Revisar cambio en el sistema" : "Autorizar uso de API"
+        title: routine ? "Permiso persistente" : desktop ? "Confirmar cambio de escritorio"
+            : searching ? "Autorizar búsqueda web" : launching ? "Confirmar apertura"
+            : applying ? "Revisar cambio en el sistema" : "Autorizar uso de API"
         modal: true
         closePolicy: searching ? Popup.CloseOnEscape : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
         width: Math.min(400, window.width - 24)
         height: Math.min((launching ? 350 : 500) + (voice.listening ? 60 : 0), window.height - 36)
         standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
-            standardButton(Dialog.Ok).text = searching ? "Buscar en internet" : launching ? "Abrir" : applying ? "Aplicar cambio" : "Enviar a la API"
+            standardButton(Dialog.Ok).text = routine ? "Confirmar permiso" : desktop ? "Aplicar"
+                : searching ? "Buscar en internet" : launching ? "Abrir" : applying ? "Aplicar cambio" : "Enviar a la API"
             standardButton(Dialog.Cancel).text = "Cancelar"
             if (searching) reviewText.forceActiveFocus()
             else standardButton(Dialog.Cancel).forceActiveFocus()
@@ -1314,14 +1347,16 @@ Window {
             Label {
                 Layout.fillWidth: true
                 text: approvalDialog.searching ? "Pulsa Buscar en internet o Ctrl+Enter para autorizar solo esta consulta. No se abrirán enlaces ni se ejecutarán acciones en tu equipo."
-                    : approvalDialog.launching ? "Permiso de una sola vez. Kore no enviará tu mensaje a ningún modelo."
+                    : approvalDialog.routine ? "Solo puedes cambiar permisos persistentes con los botones del panel."
+                    : approvalDialog.desktop ? "Permiso de una sola vez. No se modifica la configuración de Hyprland."
+                    : approvalDialog.launching ? "Permiso de una sola vez. La apertura se resuelve localmente."
                     : approvalDialog.applying ? "Autorizas solo esta operación. No se enviarán más datos a la API."
                                               : "Enviar no autoriza cambios en tu equipo."
                 color: theme.muted
                 wrapMode: Text.Wrap
             }
             RowLayout {
-                visible: voice.listening
+                visible: voice.listening && !approvalDialog.routine
                 Layout.fillWidth: true
                 Label {
                     Layout.fillWidth: true

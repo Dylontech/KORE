@@ -7,6 +7,9 @@ Item {
     property bool paused: false
     property bool reviewing: false
     property bool ready: false
+    property bool hybrid: false
+    property bool transcribing: false
+    property string transcription: ""
     property string phrase: ""
     property string failure: ""
     property bool manualPending: false
@@ -19,7 +22,8 @@ Item {
         : !ready ? "Preparando micrófono…"
         : paused ? "Voz en pausa"
         : reviewing ? "Revisa el permiso"
-        : dictation.running ? "Te escucho · un mensaje"
+        : transcribing ? "Transcribiendo audio con API…"
+        : dictation.running ? (hybrid ? "Te escucho · híbrido" : "Te escucho · un mensaje")
         : "Di «Oye Kore» · incluso oculto")
     signal wake()
     signal message(string text)
@@ -46,6 +50,8 @@ Item {
     }
     function syncMode() {
         ++epoch
+        transcribing = false
+        dictation.interval = 15000
         ready = false
         phrase = ""
         if (listening && worker.running)
@@ -64,6 +70,7 @@ Item {
         if (data.epoch !== epoch) return
         if (data.event === "ready") {
             startup.stop()
+            hybrid = data.hybrid === true
             phrase = data.phrase
             ready = true
             if (manualPending && !paused && !reviewing) {
@@ -76,13 +83,19 @@ Item {
         if (mode === "wake" && data.event === "wake") {
             wake()
             dictation.restart()
+        } else if (mode === "dictate" && data.event === "transcribing") {
+            transcribing = true
+            // Changing interval resets elapsed time; restart would change mode and epoch.
+            dictation.interval = 11000
         } else if (mode === "dictate" && data.event === "message" && data.text?.trim()) {
             manualPending = false
             const stopListening = stopAfterManualDictation
             stopAfterManualDictation = false
             disarm()
             if (stopListening) listening = false
+            transcription = data.transcription || ""
             message(data.text.trim())
+            transcription = ""
         } else if (mode === "review" && phrase && ["approve", "reject"].includes(data.event)) {
             decision(data.event === "approve")
         }

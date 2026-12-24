@@ -8,7 +8,6 @@ from kore.api import create_app
 from kore.providers import ExternalProvider, FakeProvider, ProviderError, RoutedProvider
 from kore.web import search_query, web_search
 
-
 QUERY = "Arch Linux"
 URL = "https://archlinux.org/"
 SOURCE = {"url": URL, "title": "Sitio oficial"}

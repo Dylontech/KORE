@@ -1,14 +1,15 @@
 # Kore 0.1.0
 
-Base inicial del servicio local de chat de Kore. Esta entrega implementa el contrato v1,
-proveedores fake, Ollama, DeepSeek, Gemini, GPT y Grok, además de configuración desde el
-panel. No modifica end-4 ni la configuración activa de Hyprland.
+Asistente local para Linux con panel Quickshell, dictado, chat, aplicaciones y rutinas
+de escritorio. El contrato v1 admite fake, Ollama, DeepSeek, Gemini, GPT y Grok.
+No modifica end-4 ni escribe en la configuración activa de Hyprland.
 
 ## Desarrollo
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[dev]'
+.venv/bin/python -m pip install -c requirements-dev.lock -e '.[dev]'
+.venv/bin/ruff check src/kore tests
 PYTHONPATH=src .venv/bin/python -m pytest -q
 ```
 
@@ -59,21 +60,48 @@ la frase de activación. **Apagar mic.** detiene la captura. No hay escucha en S
    directamente, sin decir «Oye Kore». Es una captura de una frase; si el micrófono
    estaba apagado, se apaga después del dictado o al cancelar. Si ya estaba activo,
    vuelve a esperar «Oye Kore».
+   En un dictado sin editar, Kore admite variantes de reconocimiento exactas como
+   «stim», «es tim», «ting» o «sean» para Steam; «clon jiro» para Clone Hero; y
+   «crom» para Chrome. Las aperturas directas requieren autorización.
 3. Si aparece un permiso, revisa el alcance y mantén el panel enfocado. Di
    **«rechazo»** o la frase que muestre el aviso, por ejemplo **«apruebo cinco tres»**.
    No repitas «Oye Kore» para decidir. Cada paso (enviar, aplicar, abrir o buscar)
-   necesita su propia autorización. Si la frase no coincide, repítela o usa los botones.
+   necesita su propia autorización fuera de las rutinas guardadas. Para guardar o
+   revocar permisos persistentes utiliza los botones del panel, no la voz.
    La voz no identifica al hablante: otra persona o un altavoz cercano pueden activar
    el chat. Apaga el micrófono si no controlas el entorno.
 
-El audio de la entrada predeterminada de PipeWire se procesa en memoria con
-[Vosk](https://alphacephei.com/vosk/models) en español; no se guarda ni se envía
-a un servicio de voz. Si seleccionaste una API externa para el chat, Kore envía
-también la transcripción —sin audio ni historial— a ese proveedor para corregir
-posibles errores. La corrección sustituye solo el fragmento dictado si sigue intacto
-y queda en el editor para que la revises; nunca se envía automáticamente. **El texto
-dictado sigue las mismas reglas que el escrito** y puede quedar en un chat guardado.
-El reconocimiento puede equivocarse. El modo de espera solo busca la frase de activación.
+### Voz local e híbrida
+
+Por defecto, [Vosk](https://alphacephei.com/vosk/models) reconoce el audio de PipeWire
+en español, en memoria. La activación y la revisión de permisos se procesan localmente.
+Hay **dos opciones independientes** que pueden enviar datos antes de pulsar **Enviar**:
+
+- **Transcripción híbrida de audio** (desactivada por defecto). Configura el entorno
+  de `kored` antes de iniciarlo, con estos valores de ejemplo:
+  ```bash
+  export KORE_STT_FALLBACK=1
+  export KORE_STT_URL=https://voz.example.invalid/v1/audio/transcriptions
+  export KORE_STT_MODEL=nombre-del-modelo-de-voz
+  # Si el servidor exige autenticación, proporciona KORE_STT_API_KEY al proceso.
+  PYTHONPATH=src .venv/bin/python -m kore.kored
+  ```
+  Sustituye la dirección y el modelo por los de tu servicio. No se usan claves del
+  chat. Reinicia el servicio y vuelve a activar el micrófono tras cambiar estos valores.
+  El indicador **Te escucho · híbrido** señala que el respaldo está disponible.
+  Si Vosk obtiene texto y alguna palabra tiene confianza inferior a 0,80, Kore puede
+  enviar ese dictado (máximo 15 s) sin historial. Envía multipart con `file` WAV mono
+  PCM de 16 kHz, `language=es` y `model`; espera JSON `{"text":"..."}`. Si falla
+  o supera 8 s, conserva la transcripción local. No sustituye a Vosk si falta el modelo.
+  Para desactivar el envío de audio reinicia `kored` sin `KORE_STT_FALLBACK=1`.
+- **Corrección de texto**. Marca **Enviar dictado a la API para corregirlo** en ⚙
+  para enviar solo el texto de Vosk al proveedor del chat. El permiso se asocia al
+  proveedor, modelo y dirección, no se concede al elegir una API. Si ya se intentó
+  transcribir el audio por API, no se pide una segunda corrección.
+
+Kore no guarda el audio en disco. El servicio remoto puede cobrar y aplicar su propia
+política de retención. Ocultar el panel descarta el borrador, pero no retira datos
+ya enviados. Revisa siempre el texto: no se publica solo y puede quedar en un chat guardado.
 
 ### Preparar la voz en una instalación nueva
 
@@ -177,7 +205,10 @@ Prueba «Kore, ¿puedes abrir Steam?», «abre otra terminal», «abre una nueva
 de VS Code» o «abre Chrome en otra ventana». Kore busca por nombre o identificador en
 los lanzadores de aplicaciones del sistema y muestra **Abrir** y **Cancelar**. También
 puedes pedir varias, por ejemplo **«abre Steam, Clone Hero y Chrome»**; Kore resuelve
-todos los lanzadores antes de mostrar una sola autorización para la lista completa.
+todos los lanzadores con una sola lectura del catálogo antes de mostrar una autorización
+para la lista completa (hasta ocho aplicaciones distintas). Tienen prioridad el ID y el
+nombre del menú, luego los alias de aplicación y al final las correcciones de voz.
+Editar o mezclar el dictado con texto escrito desactiva esas correcciones.
 No consulta modelos ni añade el mensaje al contexto. Si falla el inicio de una app,
 las anteriores podrían haberse abierto. Los programas abiertos pueden conectarse a
 internet por su cuenta.
@@ -186,7 +217,45 @@ Se admiten entradas visibles de `/usr/share/applications` y `/usr/local/share/ap
 no rutas ni argumentos del chat. Se requiere una sesión gráfica con systemd de usuario
 y GIO. Para programas compatibles como VS Code, Chrome, Kitty y Dolphin se puede
 pedir una ventana nueva. Si la aplicación controla sus propias instancias, como Steam,
-el aviso indica que podría reutilizar la existente.
+el aviso indica que podría reutilizar la existente. Si se indica `WAYLAND_DISPLAY`,
+Kore comprueba el socket antes de abrir; si falta, reinicia el servicio en la sesión actual.
+
+### Hyprland y rutinas con permiso persistente
+
+En el panel real puedes enviar, por ejemplo:
+
+- `ve al escritorio 2` o `enfoca el monitor DP-1`.
+- `mueve el workspace 2 al monitor DP-1`.
+- `mueve la ventana de kitty al escritorio 2` o `mueve la ventana de kitty al monitor DP-1`.
+
+Cada orden directa pide confirmación. Se necesita `hyprctl` con
+[dispatchers Lua](https://wiki.hypr.land/configuring/core/dispatchers/),
+`HYPRLAND_INSTANCE_SIGNATURE` y el socket de la sesión. Usa números del 1 al 999,
+el nombre de un monitor conectado y la clase exacta de una única ventana mapeada
+(sin distinguir mayúsculas). Puedes consultarlos con `hyprctl -j monitors` y
+`hyprctl -j clients`. No se aceptan comandos de shell o Lua del chat.
+
+1. Envía `guarda rutina trabajo: ve al escritorio 2; abre la terminal y VS Code`.
+   Separa pasos con `;` o «y luego». También puedes dictar «guarda rutina trabajo
+   para abrir terminal y luego mueve la ventana de kitty al escritorio dos».
+   Admite hasta ocho acciones, contando cada aplicación.
+2. Revisa el plan y confirma el permiso persistente **con el botón del panel**.
+   Guardar no ejecuta nada. Solo admite aperturas normales sin duplicados y las
+   acciones de escritorio anteriores. No autoriza web, archivos, correo ni otras rutinas.
+3. Al enviar `ejecuta rutina trabajo` se ejecutan esos pasos **sin pedir otro permiso**,
+   también después de reiniciar. Decirlo solo deja un borrador. Si un lanzador
+   cambió, se bloquea la rutina. Si falla un paso, los anteriores no se revierten.
+   Para colocar una ventana recién abierta añade, por ejemplo,
+   `; mueve la ventana de kitty al escritorio 2`. Se espera brevemente a que aparezca;
+   no se puede asegurar la posición final si la app reutiliza ventanas o aplica sus reglas.
+4. Consulta `mis rutinas`. Para revocar, envía `olvida rutina trabajo` y confirma.
+   Para sustituir una rutina, revócala primero. Limpiar un chat no revoca permisos.
+
+Las rutinas son locales a la cuenta, no a una conversación. Se guardan en
+`$XDG_CONFIG_HOME/kore/routines.json` (por defecto `~/.config/kore/routines.json`,
+modo `0600`). Una huella por plan permite detectar cambios accidentales. Es un
+registro de confianza de tu usuario, no protege frente a otros
+procesos con acceso a esa cuenta. La enseñanza es explícita: no se graban hábitos.
 
 ### Cambios de archivos con autorización
 
@@ -211,6 +280,8 @@ añadir texto, reemplazar una coincidencia literal (UTF-8 de hasta 8 MiB), copia
 mover/renombrar o borrar un archivo. Las rutas relativas parten de tu carpeta personal;
 para limitar el alcance, inicia `kored` con `KORE_FILES_ROOT` apuntando a una carpeta
 existente. No se siguen enlaces simbólicos ni se admiten rutas fuera de esa raíz.
+Se rechazan componentes ocultos como `.ssh`, `.config` y `.env` y las rutas privadas
+de Kore tanto para el origen como para el destino, después de expandir los alias XDG.
 Por ejemplo, «Crea un archivo HTML con un login de ejemplo en documentos» reconoce
 la carpeta Documentos configurada en el escritorio (XDG), incluso si escribes
 `documentos` en minúsculas. Si la carpeta exacta ya existe, tiene prioridad.
@@ -222,7 +293,9 @@ No hay borrado recursivo, elevación de privilegios ni ejecución de órdenes ge
 
 El puente sigue usando `chat`. Si responde `requires_approval: true`, reenvía el mismo
 `session_id`, `request_id` y `message` con el `approval_id` devuelto y `decision` igual
-a `approval_kind` (`send`, `apply`, `launch` o `search`) o `cancel`. Las búsquedas usan
+a `approval_kind` (`send`, `apply`, `launch`, `search`, `desktop` o `routine`) o `cancel`.
+No se admite `external_approved: true`. El origen `source` es `text` por defecto y
+`voice` para un dictado intacto; no concede permisos. Las búsquedas usan
 `search` y la apertura local usa `launch`. Las operaciones de archivos piden `send` y
 después `apply` con otro identificador.
 
@@ -240,6 +313,9 @@ La tabla `api_keys` separa proveedor y modelo, por ejemplo
 independientes: si usabas una antes de esta versión, vuelve a introducir su clave.
 Cambiar de modelo limpia el campo sin borrar claves guardadas. Ollama no usa claves.
 Las variables de entorno del proceso pueden sustituir la configuración al reiniciar.
+Usa HTTPS o HTTP en localhost, 127.0.0.1 o [::1], sin credenciales, parámetros ni
+fragmentos en la URL. El servicio emite metadatos JSON de ejecución a stderr
+(identificador, tipo, duración, estado y código de error), no el mensaje ni los tokens.
 
 Para reapertura en Hyprland, usa [kore-toggle.sh](integrations/hyprland/kore-toggle.sh) en
 el atajo `Ctrl+Super+Alt+K`; apunta a la copia de prueba de este repositorio, reutiliza la
@@ -249,11 +325,11 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 
 - La suite de pytest incluye pruebas del socket Unix y, si hay Quickshell, del panel
   sin pantalla con el puente real y configuración temporal. Requiere poder crear sockets Unix.
-- Compilación y pruebas backend: correctas en `.venv`.
+- El flujo de CI ejecuta Ruff y pytest en Python 3.11 y 3.14; el panel requiere Quickshell para no omitirse.
 - Ollama: disponible mediante `KORE_PROVIDER=ollama` y `KORE_MODEL`; las consultas avanzadas no cambian el proveedor habitual.
 - Panel Quickshell aislado: cargado correctamente con el smoke test frontend.
 - El panel incluye copiar respuestas, confirmación de limpieza, scroll, nombres accesibles y reintento de mensajes/servicio.
 - La fase de integración end-4 tiene un staging opcional, informe de compatibilidad y reversión protegida; no modifica la configuración activa.
-- La integración activa con end-4, síntesis de voz, memoria entre chats, captura de pantalla y ejecución de comandos siguen fuera del alcance de 0.1.
-- Las pruebas de acciones usan carpetas temporales y respuestas simuladas de API, sin credenciales reales.
+- Siguen pendientes la integración activa con end-4, síntesis de voz, aprendizaje automático de hábitos y un posible conector de correo de solo lectura con permiso propio.
+- Las pruebas de acciones usan carpetas temporales, API simulada y dobles de Hyprland. No prueban el micrófono ni reorganizan el escritorio real.
 

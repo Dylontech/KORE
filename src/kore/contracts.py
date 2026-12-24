@@ -1,6 +1,8 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+
+from .policy import Capability, endpoint_allowed
 
 
 class StrictModel(BaseModel):
@@ -13,9 +15,10 @@ class ChatRequest(StrictModel):
     message: str = Field(min_length=1, max_length=4000)
     # An edit resumes after the preceding reply. Empty means the first turn.
     resume_after: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{0,64}$")
-    external_approved: StrictBool = False
+    source: Literal["text", "voice"] = "text"
+    external_approved: StrictBool = False  # Legacy clients get a conflict, never permission.
     approval_id: str | None = Field(None, min_length=1, max_length=128)
-    decision: Literal["send", "apply", "launch", "search", "cancel"] | None = None
+    decision: Capability | Literal["cancel"] | None = None
 
 
 class ClearRequest(StrictModel):
@@ -34,12 +37,13 @@ class ChatResponse(StrictModel):
     approval_reason: str | None = None
     approval_scope: str | None = None
     approval_id: str | None = None
-    approval_kind: Literal["send", "apply", "launch", "search"] | None = None
+    approval_kind: Capability | None = None
 
 
 class HealthResponse(StrictModel):
     ok: Literal[True] = True
     api_version: Literal[1] = 1
+    voice_correction: bool | None = None
     provider: Literal["fake", "ollama", "deepseek", "gemini", "gpt", "grok"]
 
 
@@ -53,14 +57,7 @@ class SettingsResponse(StrictModel):
     advanced_model: str | None = None
     advanced_endpoint: str | None = None
     advanced_key_set: bool = False
-
-
-class SettingsUpdate(StrictModel):
-    provider: Literal["fake", "ollama", "deepseek", "gemini", "gpt", "grok"]
-    model: str | None = None
-    endpoint: str | None = None
-    api_key: str | None = None
-    advanced_only: StrictBool = False
+    voice_correction: bool = False
 
 
 class ModelsRequest(StrictModel):
@@ -68,6 +65,19 @@ class ModelsRequest(StrictModel):
     model: str | None = None
     endpoint: str | None = None
     api_key: str | None = None
+
+    @field_validator("endpoint")
+    @classmethod
+    def validate_endpoint(cls, value: str | None) -> str | None:
+        endpoint = (value or "").strip().rstrip("/")
+        if endpoint and not endpoint_allowed(endpoint):
+            raise ValueError("Dirección de servicio no segura")
+        return endpoint or None
+
+
+class SettingsUpdate(ModelsRequest):
+    advanced_only: StrictBool = False
+    voice_correction: StrictBool | None = None
 
 
 class ModelsResponse(StrictModel):

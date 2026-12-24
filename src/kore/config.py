@@ -1,9 +1,9 @@
-from dataclasses import dataclass, field
 import json
 import os
+import tomllib
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-import tomllib
 
 OLLAMA_TIMEOUT = 180
 API_TIMEOUT = 120
@@ -23,6 +23,7 @@ class Settings:
     advanced_url: str | None = None
     api_keys: dict[str, str] = field(default_factory=dict)
     runtime_dir: Path | None = None
+    voice_correction: bool = False
 
     @property
     def socket_path(self) -> Path:
@@ -65,9 +66,14 @@ def api_key_for(settings: Settings, provider: str, model: str | None) -> str | N
 
 def save_settings(settings: Settings) -> None:
     path = _config_path()
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     quote = json.dumps
     values = [f'provider = {quote(settings.provider)}']
+    if settings.voice_correction:
+        # Bind opt-in to the exact destination, including on environment overrides.
+        destination = credential_key(settings.provider, settings.external_model or settings.model,
+                                     settings.external_url)
+        if destination:
+            values.append(f'voice_correction_for = {quote(destination)}')
     if settings.model:
         values.append(f'model = {quote(settings.model)}')
     if settings.ollama_url:
@@ -86,15 +92,23 @@ def save_settings(settings: Settings) -> None:
         values.append("")
         values.append("[api_keys]")
         values.extend(f'{quote(key)} = {quote(value)}' for key, value in sorted(settings.api_keys.items()))
+    write_private(path, "\n".join(values) + "\n")
+
+
+def write_private(path: Path, content: str) -> None:
     # The temporary file is private from creation and lives on the same filesystem.
-    stream = NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False)
-    temporary = Path(stream.name)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.parent.is_symlink() or path.is_symlink():
+        raise OSError("Ruta de configuración no segura.")
+    temporary = None
     try:
-        with stream:
-            stream.write("\n".join(values) + "\n")
+        with NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(content)
         temporary.replace(path)
     finally:
-        temporary.unlink(missing_ok=True)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def load_settings() -> Settings:
@@ -134,6 +148,7 @@ def load_settings() -> Settings:
         external_url=external_url,
         external_model=external_model,
         external_api_key=legacy_api_key,
+        voice_correction=bool(current_key and data.get("voice_correction_for") == current_key),
         advanced_provider=data.get("advanced_provider"),
         advanced_model=data.get("advanced_model"),
         advanced_url=data.get("advanced_url"),
