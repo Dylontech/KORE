@@ -18,7 +18,7 @@ def _socket() -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="korectl")
-    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "settings", "save-settings", "models", "voice", "voice-correct"))
+    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "settings", "save-settings", "save-stt", "models", "voice", "voice-correct"))
     args = parser.parse_args()
     if args.operation == "voice":
         from . import voice
@@ -36,8 +36,8 @@ def main() -> None:
                 line = sys.stdin.readline(1_000_001)
                 if not line or len(line) > 1_000_000:
                     raise ValueError("Se esperaba una línea JSON válida.")
-                endpoint = "/v1/settings" if args.operation == "save-settings" else f"/v1/{args.operation}"
-                method = client.put if args.operation == "save-settings" else client.post
+                endpoint = "/v1/" + args.operation.removeprefix("save-")
+                method = client.put if args.operation.startswith("save-") else client.post
                 response = method(endpoint, content=line, headers={"content-type": "application/json"})
             print(json.dumps(response.json(), ensure_ascii=False, separators=(",", ":")))
             if response.is_error:

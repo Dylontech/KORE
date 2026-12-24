@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from kore import voice
+from kore.config import SpeechSettings, save_speech_settings
 
 
 def result(text, confidence=1.0):
@@ -52,7 +53,8 @@ def test_session_must_be_identifiable(monkeypatch):
     (False, 0.25, True, False), (True, 1.0, True, False), (True, 0.25, True, False),
     (True, 0.25, False, False), (True, 0.25, True, True),
 ])
-def test_worker_switches_context_and_consumes_once(monkeypatch, hybrid, confidence, online, locked):
+def test_worker_switches_context_and_consumes_once(monkeypatch, tmp_path, hybrid, confidence, online, locked):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     emitted = []
     def emit(event, **fields):
         emitted.append(dict(event=event, **fields))
@@ -102,6 +104,9 @@ def test_worker_switches_context_and_consumes_once(monkeypatch, hybrid, confiden
     sent = []
 
     def transcribe(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"enabled": True, "mode": "hybrid", "revision": "1"})
+        assert request.headers["x-kore-stt-revision"] == "1"
         sent.append(request.content)
         if not online:
             raise httpx.ReadTimeout("no network")
@@ -131,8 +136,74 @@ def test_worker_switches_context_and_consumes_once(monkeypatch, hybrid, confiden
         {"event": "ready", "epoch": 4, "phrase": "apruebo tres tres"},
         {"event": "approve", "epoch": 4},
     ])
-    if hybrid:
-        for event in expected:
-            if event["event"] == "ready":
-                event["hybrid"] = True
+    for event in expected:
+        if event["event"] == "ready":
+            event["speech_mode"] = "hybrid" if hybrid and event["epoch"] == 2 else "local"
     assert emitted == expected
+
+
+@pytest.mark.parametrize("case", ["success", "offline", "locked", "cancelled", "silent"])
+def test_manual_api_dictation_without_vosk(monkeypatch, case):
+    events, calls = [], []
+    control, audio = SimpleNamespace(fileno=lambda: 1), SimpleNamespace(fileno=lambda: 2)
+    silence = bytes(3200)
+    voiced = b"\x00\x10" * 1600
+    stream = iter([
+        (control, b'{"mode":"wake","manual":true,"epoch":1}\n'), (audio, silence),
+        (control, b'{"mode":"dictate","epoch":2}\n'),
+        (audio, silence if case == "silent" else voiced),
+        *([(control, b'{"mode":"pause","epoch":3}\n')] if case == "cancelled" else []),
+        *[(audio, silence)] * 150, (control, b""),
+    ])
+
+    def select(readers, writers, errors, timeout):
+        if timeout == 0:
+            return [], [], []
+        source, data = next(stream)
+        monkeypatch.setattr(os, "read", lambda fd, size: data)
+        return [source], [], []
+
+    def handle(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"enabled": True, "mode": "api", "revision": "target"})
+        calls.append(request)
+        if case == "offline":
+            raise httpx.ReadTimeout("offline")
+        return httpx.Response(200, json={"text": "abre la terminal"})
+
+    monkeypatch.setattr(voice.select, "select", select)
+    monkeypatch.setattr(voice, "_load_vosk", lambda: pytest.fail("No se debe cargar Vosk"))
+    monkeypatch.setattr(voice, "_session_active", lambda: case != "locked")
+    monkeypatch.setattr(voice, "_emit", lambda event, **kw: events.append((event, kw)))
+    with httpx.Client(transport=httpx.MockTransport(handle), base_url="http://kore") as client:
+        voice._listen(None, None, audio, control, client)
+    assert events[1][1]["speech_mode"] == "api"
+    if case in {"success", "offline"}:
+        assert len(calls) == 1 and calls[0].content == voiced + silence * 2
+        assert calls[0].headers["x-kore-stt-revision"] == "target"
+        assert events[-2][0] == "transcribing"
+    else:
+        assert not calls
+    if case == "success":
+        assert events[-1] == ("message", {"epoch": 2, "text": "abre la terminal", "transcription": "remote"})
+    else:
+        assert all(event != "message" for event, _ in events)
+        if case in {"offline", "silent"}:
+            assert events[-1][0] == "dictation_failed"
+
+
+def test_api_segment_caps_audio_and_handles_fragmented_frames():
+    segment = voice.AudioSegment()
+    assert not segment.feed(b"\x01")
+    assert segment.feed(b"\x22" * voice.MAX_BYTES)
+    assert len(segment.utterance()) == voice.MAX_BYTES
+
+
+def test_missing_daemon_does_not_downgrade_api_only(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert voice._speech_mode(None) == "local"
+    save_speech_settings(SpeechSettings("hybrid", "https://audio.invalid", "test"))
+    assert voice._speech_mode(None) == "local"
+    save_speech_settings(SpeechSettings("api", "https://audio.invalid", "test"))
+    with pytest.raises(RuntimeError, match="kored"):
+        voice._speech_mode(None)

@@ -40,9 +40,20 @@ def planner():
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path == "/v1/audio/transcriptions":
+                requests.append({"body": body, "key": self.headers["Authorization"]})
+                response = {"text": "dictado desde el servidor de prueba"}
+            else:
+                requests.append(json.loads(body))
+                response = self.chat_response()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(response).encode())
+
+        def chat_response(self):
             if self.path == "/v1/responses":
-                response = {"output": [
+                return {"output": [
                     {"type": "web_search_call", "status": "completed"},
                     {"type": "message", "content": [{
                         "type": "output_text", "text": "Respuesta web",
@@ -50,14 +61,10 @@ def planner():
                                          "url": "https://archlinux.org/", "end_index": 13}],
                     }]},
                 ]}
-            else:
-                plan = {"action": "create", "path": "panel.txt", "content": "<b>hola</b>"}
-                if requests[-1]["messages"][-1]["content"] == "crea un html de un login":
-                    plan = {"action": "create", "path": "login.html", "content": "<form></form>"}
-                response = {"choices": [{"message": {"content": json.dumps(plan)}}]}
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(json.dumps(response).encode())
+            plan = {"action": "create", "path": "panel.txt", "content": "<b>hola</b>"}
+            if requests[-1]["messages"][-1]["content"] == "crea un html de un login":
+                plan = {"action": "create", "path": "login.html", "content": "<form></form>"}
+            return {"choices": [{"message": {"content": json.dumps(plan)}}]}
 
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
@@ -74,12 +81,28 @@ def test_panel_with_real_bridge(planner):
     endpoint, requests = planner
     with TemporaryDirectory() as temp:
         directory = Path(temp)
+        # Real voice worker, synthetic PipeWire and session. Never touch a live mic.
+        recorder = directory / "pw-record"
+        recorder.write_text(f"#!{sys.executable}\n" + r"""
+import os
+import time
+
+for i in range(500):
+    os.write(1, (b"\x00\x10" if 15 <= i < 45 else b"\x00\x00") * 320)
+    time.sleep(0.02)
+""")
+        recorder.chmod(0o700)
+        session = directory / "loginctl"
+        session.write_text("#!/bin/sh\necho Active=yes\necho LockedHint=no\n")
+        session.chmod(0o700)
         env = dict(os.environ, XDG_RUNTIME_DIR=temp, XDG_CONFIG_HOME=temp, XDG_DATA_HOME=temp,
                    TEST_STEAM="1" if Path("/usr/share/applications/steam.desktop").is_file() else "0",
                    KORE_FILES_ROOT=temp, TEST_PLANNER_URL=endpoint,
                    QT_QPA_PLATFORM="offscreen", KORE_UI_MOCK="0", KORE_START_HIDDEN="0",
-                   KORE_PROVIDER="fake", NO_PROXY="*",
-                   PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+                   KORE_PROVIDER="fake", NO_PROXY="*", XDG_SESSION_ID="test",
+                   KORE_VOICE_MODEL=str(directory / "no-vosk"), KORE_STT_FALLBACK="0",
+                   KORE_STT_URL="", KORE_STT_MODEL="", KORE_STT_API_KEY="",
+                   PATH=os.pathsep.join([temp, str(Path(sys.executable).parent), os.environ["PATH"]]))
         with subprocess.Popen([sys.executable, "-m", "kore.kored"], env=env) as server:
             try:
                 for _ in range(50):
@@ -91,6 +114,10 @@ def test_panel_with_real_bridge(planner):
                         continue
                     pytest.fail("No se pudo iniciar el servicio temporal")
                 run_panel(directory, "panel_checks.qmlpart", env)
+                audio = requests.pop()
+                assert audio["key"] == "Bearer dummy-audio" and b"audio-prueba" in audio["body"]
+                assert b"RIFF" in audio["body"] and b"\x00\x10" * 320 in audio["body"]
+                assert b"messages" not in audio["body"] and b"history" not in audio["body"]
                 assert [r["model"] for r in requests] == ["deepseek-flash", "large", "large", "large", "large"]
                 # Exactly the two explicitly approved searches (click and Ctrl+Enter).
                 for request, query in zip(requests[3:], ["Arch Linux", "Linux"], strict=True):

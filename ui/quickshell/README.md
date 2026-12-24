@@ -26,10 +26,15 @@ revisarla antes de pulsar **Enviar**; el borrador existente se conserva.
 También puedes pulsar el icono de micrófono junto a **Enviar** para dictar una
 frase sin «Oye Kore». Si el micrófono estaba apagado, se apaga al terminar o
 cancelar el dictado; si ya estaba activo, vuelve al modo de espera.
-El audio es local por defecto. El [modo híbrido](../../README.md#voz-local-e-híbrida)
-puede enviar el audio de dictados de baja confianza antes de pulsar **Enviar**.
-La corrección remota del texto se habilita por separado en ⚙ para el modelo y la
-dirección elegidos. Revisa siempre el borrador.
+
+En **⚙ → Voz y audio** selecciona **Local**, **Híbrido** o **100 % API**.
+Para los dos últimos indica el modelo, la URL completa de transcripción y la clave
+del servicio, si se necesita. Pulsa **Guardar voz**: no cambia el modelo del chat.
+En híbrido se envían los dictados de baja confianza; en 100 % API se envía cada
+dictado antes de pulsar **Enviar**. Con esta última opción el botón 🎙 funciona sin
+Vosk, pero «Oye Kore» y los permisos por voz siguen requiriéndolo.
+Consulta [formatos, modos y privacidad](../../README.md#dictado-local-híbrido-o-100--api).
+
 Para permisos de un solo uso, enfoca el aviso y di la frase que muestra o **«rechazo»**.
 Para [rutinas persistentes](../../README.md#hyprland-y-rutinas-con-permiso-persistente)
 usa los botones del panel. Por ejemplo: `guarda rutina trabajo: ve al escritorio 2; abre la terminal`,
@@ -39,7 +44,7 @@ activación. Usa **Apagar mic.** para detenerla.
 
 ## Configuración y reapertura
 
-El botón `⚙` abre la configuración de proveedor. Permite seleccionar `ollama`, `deepseek`,
+En **⚙ → Chat y tareas** se configura el proveedor de chat. Permite seleccionar `ollama`, `deepseek`,
 `gemini`, `gpt` o `grok`, indicar modelo, endpoint y clave. La clave se guarda únicamente
 en la configuración local de Kore con permisos privados.
 

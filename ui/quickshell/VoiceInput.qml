@@ -7,7 +7,7 @@ Item {
     property bool paused: false
     property bool reviewing: false
     property bool ready: false
-    property bool hybrid: false
+    property string speechMode: "local"
     property bool transcribing: false
     property string transcription: ""
     property string phrase: ""
@@ -23,21 +23,24 @@ Item {
         : paused ? "Voz en pausa"
         : reviewing ? "Revisa el permiso"
         : transcribing ? "Transcribiendo audio con API…"
-        : dictation.running ? (hybrid ? "Te escucho · híbrido" : "Te escucho · un mensaje")
+        : dictation.running ? (speechMode === "api" ? "Te escucho · 100 % API"
+            : speechMode === "hybrid" ? "Te escucho · híbrido" : "Te escucho · local")
         : "Di «Oye Kore» · incluso oculto")
     signal wake()
     signal message(string text)
+    signal dictationFailed(string reason)
     signal decision(bool approved)
 
     function disarm() { dictation.stop() }
+    function cancelDictation() {
+        manualPending = false
+        if (stopAfterManualDictation) listening = false
+        else disarm()
+    }
     function toggleManualDictation() {
         if (paused || reviewing) return
         if (manualPending || dictation.running) {
-            const stopListening = stopAfterManualDictation
-            manualPending = false
-            stopAfterManualDictation = false
-            disarm()
-            if (stopListening) listening = false
+            cancelDictation()
             return
         }
         stopAfterManualDictation = !listening
@@ -55,7 +58,7 @@ Item {
         ready = false
         phrase = ""
         if (listening && worker.running)
-            worker.write(JSON.stringify({mode, epoch}) + "\n")
+            worker.write(JSON.stringify({mode, epoch, manual: manualPending}) + "\n")
     }
     function fail(reason) {
         failure = reason
@@ -70,7 +73,9 @@ Item {
         if (data.epoch !== epoch) return
         if (data.event === "ready") {
             startup.stop()
-            hybrid = data.hybrid === true
+            speechMode = data.speech_mode || (data.hybrid ? "hybrid" : "local")
+            // Allow the worker to finish its 15 s clip and verify the session.
+            if (mode === "dictate" && speechMode === "api") dictation.interval = 18000
             phrase = data.phrase
             ready = true
             if (manualPending && !paused && !reviewing) {
@@ -87,12 +92,12 @@ Item {
             transcribing = true
             // Changing interval resets elapsed time; restart would change mode and epoch.
             dictation.interval = 11000
-        } else if (mode === "dictate" && data.event === "message" && data.text?.trim()) {
-            manualPending = false
-            const stopListening = stopAfterManualDictation
-            stopAfterManualDictation = false
-            disarm()
-            if (stopListening) listening = false
+        } else if (mode === "dictate" && ["message", "dictation_failed"].includes(data.event) && data.text?.trim()) {
+            cancelDictation()
+            if (data.event === "dictation_failed") {
+                dictationFailed(data.text)
+                return
+            }
             transcription = data.transcription || ""
             message(data.text.trim())
             transcription = ""
@@ -103,11 +108,7 @@ Item {
 
     onModeChanged: {
         if (paused || reviewing) {
-            manualPending = false
-            const stopListening = stopAfterManualDictation
-            stopAfterManualDictation = false
-            disarm()
-            if (stopListening) listening = false
+            cancelDictation()
         }
         syncMode()
     }

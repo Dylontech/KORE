@@ -71,41 +71,58 @@ la frase de activación. **Apagar mic.** detiene la captura. No hay escucha en S
    La voz no identifica al hablante: otra persona o un altavoz cercano pueden activar
    el chat. Apaga el micrófono si no controlas el entorno.
 
-### Voz local e híbrida
+### Dictado local, híbrido o 100 % API
 
-Por defecto, [Vosk](https://alphacephei.com/vosk/models) reconoce el audio de PipeWire
-en español, en memoria. La activación y la revisión de permisos se procesan localmente.
-Hay **dos opciones independientes** que pueden enviar datos antes de pulsar **Enviar**:
+En el panel real abre **⚙ → Voz y audio**. La pestaña **Chat y tareas** se guarda
+por separado: puedes usar un chat local y un modelo remoto para el audio o al revés.
 
-- **Transcripción híbrida de audio** (desactivada por defecto). Configura el entorno
-  de `kored` antes de iniciarlo, con estos valores de ejemplo:
-  ```bash
-  export KORE_STT_FALLBACK=1
-  export KORE_STT_URL=https://voz.example.invalid/v1/audio/transcriptions
-  export KORE_STT_MODEL=nombre-del-modelo-de-voz
-  # Si el servidor exige autenticación, proporciona KORE_STT_API_KEY al proceso.
-  PYTHONPATH=src .venv/bin/python -m kore.kored
-  ```
-  Sustituye la dirección y el modelo por los de tu servicio. No se usan claves del
-  chat. Reinicia el servicio y vuelve a activar el micrófono tras cambiar estos valores.
-  El indicador **Te escucho · híbrido** señala que el respaldo está disponible.
-  Si Vosk obtiene texto y alguna palabra tiene confianza inferior a 0,80, Kore puede
-  enviar ese dictado (máximo 15 s) sin historial. Envía multipart con `file` WAV mono
-  PCM de 16 kHz, `language=es` y `model`; espera JSON `{"text":"..."}`. Si falla
-  o supera 8 s, conserva la transcripción local. No sustituye a Vosk si falta el modelo.
-  Para desactivar el envío de audio reinicia `kored` sin `KORE_STT_FALLBACK=1`.
-- **Corrección de texto**. Marca **Enviar dictado a la API para corregirlo** en ⚙
-  para enviar solo el texto de Vosk al proveedor del chat. El permiso se asocia al
-  proveedor, modelo y dirección, no se concede al elegir una API. Si ya se intentó
-  transcribir el audio por API, no se pide una segunda corrección.
+| Modo | Cómo se transcribe | Si falla la API de audio |
+| --- | --- | --- |
+| Local (predeterminado) | Vosk en español. No se envía audio. | No se usa. |
+| Híbrido | Vosk primero. Solo si hay texto y alguna palabra tiene confianza inferior a 0,80 se envía el dictado. | Se conserva el resultado local. |
+| 100 % API | Se envía cada dictado con actividad de sonido, sin pasar por Vosk. | Se muestra el error y se conserva el borrador previo, sin transcripción alternativa. |
 
-Kore no guarda el audio en disco. El servicio remoto puede cobrar y aplicar su propia
-política de retención. Ocultar el panel descarta el borrador, pero no retira datos
-ya enviados. Revisa siempre el texto: no se publica solo y puede quedar en un chat guardado.
+1. Para usar una API indica el **ID del modelo de audio**, la **URL completa de
+   transcripción** (por ejemplo, `https://voz.example.invalid/v1/audio/transcriptions`,
+   sustituye este ejemplo por tu servicio) y, si la requiere, su **clave**.
+   El servicio debe aceptar `POST multipart/form-data` con `file` WAV mono PCM de
+   16 kHz, `language=es` y `model`, y devolver JSON `{"text":"..."}`. No basta
+   con una URL de chat ni con un modelo que solo admite texto.
+2. Selecciona el modo y pulsa **Guardar voz**. Se aplica al próximo dictado sin
+   reiniciar. También puedes guardar el modelo en **Local** sin activar envíos.
+3. Pulsa **🎙** junto a **Enviar**, espera **Te escucho**, habla y haz una pausa.
+   En **100 % API**, el final se detecta por nivel de sonido y unos 1,2 s de silencio.
+   Hay un máximo de 15 s de captura y 8 s de espera de la API. El dictado manual en
+   este modo no requiere instalar Vosk. **Activar mic.** para «Oye Kore» y los
+   permisos por voz sí usan Vosk y se procesan localmente en todos los modos.
+
+**Privacidad:** el envío a la API de audio ocurre antes de pulsar **Enviar**, sin
+historial ni clave del chat. El resultado se agrega al editor para revisarlo; no
+envía el mensaje ni autoriza acciones. Kore no guarda el audio en disco. Ocultar
+el panel cancela el dictado, pero no retira datos que ya se enviaron. Tu servicio
+puede cobrar y aplicar su propia política de retención.
+
+En **Chat y tareas**, **Corregir texto de Vosk con la API** permite enviar al
+proveedor del chat solo el texto local antes de pulsar **Enviar**. Es un permiso
+independiente y no se hace esta corrección si ya se intentó transcribir el audio por API.
+
+La voz se guarda por separado en `$XDG_CONFIG_HOME/kore/speech.toml` (por defecto
+`~/.config/kore/speech.toml`, permisos `0600`, clave en texto plano). Dejar la clave
+vacía conserva la anterior solo para el mismo modelo y URL. Para quitar el modelo y
+la clave guardada, elige **Local**, vacía ambos campos y guarda. Para desactivar
+solo el envío de audio, basta con guardar en **Local**.
+
+Las instalaciones anteriores con `KORE_STT_FALLBACK=1`, `KORE_STT_URL` y
+`KORE_STT_MODEL` conservan el modo híbrido hasta el primer guardado de voz en el
+panel. `KORE_STT_API_KEY` se puede seguir usando para ese mismo modelo y URL sin
+copiar la clave de entorno al archivo.
 
 ### Preparar la voz en una instalación nueva
 
-Se necesitan `pw-record`, `curl` y `unzip`. Desde la raíz del proyecto:
+Para dictado manual **100 % API** necesitas PipeWire con `pw-record`, una sesión
+activa verificable con `loginctl` y el servicio `kored`, pero puedes omitir los pasos
+de Vosk. Para los demás modos y la activación de voz instala también Vosk
+con `curl` y `unzip` desde la raíz del proyecto:
 
 ```bash
 .venv/bin/python -m pip install -e '.[voice]'

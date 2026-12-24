@@ -4,6 +4,7 @@ import os
 import secrets
 import select
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -11,7 +12,8 @@ from pathlib import Path
 
 import httpx
 
-from .stt import MAX_BYTES, TIMEOUT
+from .config import load_speech_settings
+from .stt import MAX_BYTES, SAMPLE_RATE, TIMEOUT
 
 _MODEL = "vosk-model-small-es-0.42"
 _DICTATION_GAP = 1.2
@@ -74,21 +76,68 @@ def _session_active() -> bool:
 
 
 def _speech_client() -> httpx.Client | None:
-    # Only kored knows the destination and credentials. Keep local dictation
-    # available if the daemon is absent or predates hybrid voice.
     runtime = os.getenv("XDG_RUNTIME_DIR")
     if not runtime:
         return None
     transport = httpx.HTTPTransport(uds=str(Path(runtime) / "kore/kored.sock"))
-    client = httpx.Client(transport=transport, base_url="http://kore", timeout=TIMEOUT + 1)
+    return httpx.Client(transport=transport, base_url="http://kore", timeout=TIMEOUT + 1)
+
+
+def _speech_mode(client: httpx.Client | None) -> str:
+    # Read the selection before each capture, including after a settings change.
     try:
+        if client is None:
+            raise RuntimeError("No se encontró el servicio de voz.")
         response = client.get("/v1/stt", timeout=1)
-        if response.is_success and response.json().get("enabled") is True:
-            return client
-    except (httpx.HTTPError, ValueError, AttributeError):
-        pass
-    client.close()
-    return None
+        response.raise_for_status()
+        data = response.json()
+        mode = data.get("mode", "hybrid" if data.get("enabled") else "local")
+        if mode == "local":
+            return mode
+        if mode in ("api", "hybrid") and data.get("enabled") is True:
+            client.headers["x-kore-stt-revision"] = data.get("revision", "")
+            return mode
+    except (httpx.HTTPError, ValueError, AttributeError, TypeError, RuntimeError) as exc:
+        # Preserve offline dictation, but don't silently use Vosk in API-only mode.
+        saved = load_speech_settings()
+        if saved is None or saved.mode != "api":
+            return "local"
+        raise RuntimeError("No pude comprobar el modo de dictado. Revisa kored.") from exc
+    raise RuntimeError("Revisa el modelo y la dirección en Configuración → Voz.")
+
+
+class AudioSegment:
+    """Bound a single API utterance by level and silence, without a local STT model."""
+    FRAME = SAMPLE_RATE * 2 // 50  # 20 ms, mono s16le
+    GAP = int(_DICTATION_GAP * 50)
+
+    def __init__(self):
+        self.pcm = bytearray()
+        self.frames = self.voiced = self.first = self.last = 0
+
+    def feed(self, chunk: bytes) -> bool:
+        self.pcm.extend(chunk[:MAX_BYTES - len(self.pcm)])
+        while (self.frames + 1) * self.FRAME <= len(self.pcm):
+            start = self.frames * self.FRAME
+            self.frames += 1
+            frame = self.pcm[start:start + self.FRAME]
+            energy = sum(x * x for (x,) in struct.iter_unpack("<h", frame))
+            if energy >= 250**2 * (self.FRAME // 2):
+                if not self.voiced:
+                    self.first = self.frames - 1
+                self.voiced += 1
+                self.last = self.frames
+            elif self.frames - self.last >= self.GAP:
+                if self.voiced >= 4:
+                    return True
+                self.voiced = 0  # Ignore isolated clicks.
+        return len(self.pcm) == MAX_BYTES
+
+    def utterance(self) -> bytes:
+        if self.voiced < 4:
+            return b""
+        # Leave a little context around the speech, not the whole wait for it.
+        return bytes(self.pcm[max(0, self.first - 12) * self.FRAME:(self.last + 10) * self.FRAME])
 
 
 def _remote_text(client, pcm: bytes) -> str | None:
@@ -116,13 +165,15 @@ def _listen(vosk, model, audio, control, speech=None) -> None:
     pcm = bytearray()
     audio_end = 0
     uncertain = False
+    speech_mode = "local"
+    segment = None
     dictation_deadline: float | None = None
     while True:
         if dictation_deadline is not None and time.monotonic() >= dictation_deadline:
             text = " ".join(dictation_parts)
             if text and _session_active():
                 fields = {}
-                if (speech is not None and uncertain and audio_end
+                if (speech_mode == "hybrid" and uncertain and audio_end
                         and not select.select([control], [], [], 0)[0]):
                     _emit("transcribing", epoch=epoch)
                     remote = _remote_text(speech, bytes(pcm[:audio_end]))
@@ -156,6 +207,16 @@ def _listen(vosk, model, audio, control, speech=None) -> None:
                 audio_end = 0
                 uncertain = False
                 dictation_deadline = None
+                segment = None
+                speech_mode = _speech_mode(speech) if mode == "dictate" else "local"
+                ready = False
+                if mode == "pause" or (mode == "wake" and command.get("manual")):
+                    continue
+                if speech_mode == "api":
+                    segment = AudioSegment()
+                    continue
+                if vosk is None:
+                    vosk, model = _load_vosk()
                 if mode == "dictate":
                     decoder = vosk.KaldiRecognizer(model, 16000)
                     decoder.SetWords(True)
@@ -167,7 +228,6 @@ def _listen(vosk, model, audio, control, speech=None) -> None:
                     decoder.SetWords(True)
                 if mode == "review":
                     phrase = secrets.choice([code for code in _CODES if code != phrase])
-                ready = False
             # Throw away audio queued before the new context was established.
             while select.select([audio], [], [], 0)[0]:
                 if not os.read(audio.fileno(), 65536):
@@ -182,9 +242,26 @@ def _listen(vosk, model, audio, control, speech=None) -> None:
             raise RuntimeError("No hay entrada de audio. Revisa PipeWire y el micrófono.")
         if not ready:
             _emit("ready", epoch=epoch, phrase=phrase if mode == "review" else "",
-                  **({"hybrid": True} if speech is not None else {}))
+                  speech_mode=speech_mode)
             ready = True
-        if decoder and mode == "dictate" and speech is not None and len(pcm) <= MAX_BYTES:
+        if segment is not None:
+            if segment.feed(chunk):
+                utterance = segment.utterance()
+                segment = None  # Never upload twice for the same epoch.
+                if not utterance:
+                    _emit("dictation_failed", epoch=epoch, text="No detecté voz. Inténtalo de nuevo.")
+                elif _session_active() and not select.select([control], [], [], 0)[0]:
+                    _emit("transcribing", epoch=epoch)
+                    remote = _remote_text(speech, utterance)
+                    if _session_active():
+                        if remote:
+                            _emit("message", epoch=epoch, text=remote, transcription="remote")
+                        else:
+                            _emit("dictation_failed", epoch=epoch,
+                                  text="Falló la API de voz. Revisa la conexión, el modelo y la clave.")
+                del utterance
+            continue
+        if decoder and speech_mode == "hybrid" and len(pcm) <= MAX_BYTES:
             pcm.extend(chunk)
         if decoder and decoder.AcceptWaveform(chunk):
             result = json.loads(decoder.Result())
@@ -202,23 +279,22 @@ def _listen(vosk, model, audio, control, speech=None) -> None:
                 decoder = None  # Wait for the panel to select the next mode.
 
 
-def main() -> None:
+def _load_vosk():
     try:
         import vosk
-    except (ImportError, OSError):
-        _emit("error", text="Falta Vosk. Instala el extra voice de Kore.")
-        return
+    except (ImportError, OSError) as exc:
+        raise RuntimeError("Falta Vosk. Instala el extra voice o usa el dictado manual 100 % API.") from exc
     path = Path(os.getenv("KORE_VOICE_MODEL", Path(sys.prefix) / "share/kore" / _MODEL))
     if not (path / "am/final.mdl").is_file():
-        _emit("error", text="Falta el modelo de español. Revisa KORE_VOICE_MODEL.")
-        return
+        raise RuntimeError("Falta el modelo de Vosk. Revisa KORE_VOICE_MODEL o usa el dictado manual 100 % API.")
     vosk.SetLogLevel(-1)
     try:
-        model = vosk.Model(str(path))
-    except Exception:  # noqa: BLE001 - Vosk 0.3.45 raises plain Exception on model failure.
-        _emit("error", text="No pude cargar el modelo de voz en español.")
-        return
+        return vosk, vosk.Model(str(path))
+    except Exception as exc:  # Vosk 0.3.45 raises plain Exception on model failure.
+        raise RuntimeError("No pude cargar el modelo de voz en español.") from exc
 
+
+def main() -> None:
     def stop(*_):
         raise SystemExit
 
@@ -229,7 +305,7 @@ def main() -> None:
             try:
                 speech = _speech_client()
                 try:
-                    _listen(vosk, model, recorder.stdout, sys.stdin.buffer, speech)
+                    _listen(None, None, recorder.stdout, sys.stdin.buffer, speech)
                 finally:
                     if speech is not None:
                         speech.close()

@@ -1,10 +1,19 @@
+import secrets
 from dataclasses import replace
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from .config import api_key_for, credential_key, default_endpoint, save_settings
+from .config import (
+    SpeechSettings,
+    api_key_for,
+    credential_key,
+    default_endpoint,
+    load_speech_settings,
+    save_settings,
+    save_speech_settings,
+)
 from .contracts import (
     ChatRequest,
     ChatResponse,
@@ -16,6 +25,8 @@ from .contracts import (
     ModelsResponse,
     SettingsResponse,
     SettingsUpdate,
+    SpeechResponse,
+    SpeechUpdate,
     VoiceCorrectionRequest,
     VoiceCorrectionResponse,
 )
@@ -32,7 +43,21 @@ from .stt import MAX_BYTES, SpeechAPI
 def create_app(provider) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None)
     store = ConversationStore(provider)
-    speech = SpeechAPI.configured()
+    legacy_speech = SpeechSettings.from_environment()
+    saved_speech = load_speech_settings()
+    speech_revision = secrets.token_hex(12)
+
+    def current_speech() -> SpeechSettings:
+        if saved_speech is None:
+            return legacy_speech
+        if not saved_speech.api_key and legacy_speech.matches(saved_speech.endpoint, saved_speech.model):
+            return replace(saved_speech, api_key=legacy_speech.api_key)
+        return saved_speech
+
+    def public_speech() -> SpeechResponse:
+        speech = current_speech()
+        return SpeechResponse(mode=speech.mode, model=speech.model, endpoint=speech.endpoint,
+                              api_key_set=bool(speech.api_key))
 
     def correction_enabled() -> bool:
         settings = getattr(provider, "settings", None)
@@ -75,6 +100,7 @@ def create_app(provider) -> FastAPI:
             settings.advanced_provider, settings.advanced_model, settings.advanced_url
         )
         return SettingsResponse(
+            speech=public_speech(),
             voice_correction=settings.voice_correction,
             advanced_provider=settings.advanced_provider,
             advanced_model=settings.advanced_model,
@@ -161,14 +187,41 @@ def create_app(provider) -> FastAPI:
             raise HTTPException(status_code=status, detail={"code": exc.code, "message": exc.message, "retryable": exc.code in {"timeout", "provider_unavailable"}}) from exc
         return ModelsResponse(provider=request.provider, models=models)
 
+    @app.put("/v1/stt")
+    async def update_speech(request: SpeechUpdate):
+        nonlocal saved_speech, speech_revision
+        endpoint, model = request.endpoint, request.model.strip()
+        if (request.mode != "local" or model or endpoint) and not (model and endpoint):
+            raise ProviderError("invalid_request", "Indica el modelo y la URL completa de transcripción.")
+        key = request.api_key.strip()
+        if key and (not endpoint or not key.isascii() or not key.isprintable()):
+            raise ProviderError("invalid_request", "Revisa la clave de la API de voz y su dirección.")
+        # Retain only a saved credential for this exact target. Environment keys
+        # stay in memory; neither chat nor advanced API credentials are reused.
+        if not key and saved_speech and saved_speech.matches(endpoint, model):
+            key = saved_speech.api_key
+        settings = SpeechSettings(request.mode, endpoint, model, key)
+        try:
+            save_speech_settings(settings)
+        except OSError as exc:
+            raise HTTPException(500, {"code": "save_failed", "message": "No pude guardar la configuración de voz.", "retryable": True}) from exc
+        if settings != saved_speech:
+            saved_speech = settings
+            speech_revision = secrets.token_hex(12)
+        return {"ok": True, "speech": public_speech()}
+
     @app.get("/v1/stt")
     async def speech_settings():
-        return {"enabled": speech is not None}
+        speech = current_speech()
+        return {"enabled": SpeechAPI.configured(speech) is not None, "mode": speech.mode,
+                "revision": speech_revision}
 
     @app.post("/v1/stt")
     async def transcribe(request: Request):
+        speech = SpeechAPI.configured(current_speech())
         if speech is None:
             raise ProviderError("voice_disabled", "La transcripción remota está desactivada.")
+        revision = request.headers.get("x-kore-stt-revision", speech_revision)
         if request.headers.get("content-type") != "application/octet-stream":
             raise ProviderError("invalid_request", "Se requiere audio PCM de dictado.")
         pcm = bytearray()
@@ -176,6 +229,8 @@ def create_app(provider) -> FastAPI:
             if len(pcm) + len(chunk) > MAX_BYTES:
                 raise ProviderError("invalid_request", "El dictado supera los 15 segundos.")
             pcm.extend(chunk)
+        if revision != speech_revision:
+            raise ProviderError("voice_disabled", "Cambió la API de voz. Repite el dictado.")
         return {"ok": True, "text": await speech.transcribe(bytes(pcm))}
 
     @app.post("/v1/voice-correct", response_model=VoiceCorrectionResponse)

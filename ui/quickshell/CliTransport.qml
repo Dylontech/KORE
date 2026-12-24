@@ -6,12 +6,13 @@ Item {
     signal healthFinished(bool available, string provider, bool voiceCorrection)
     signal chatFinished(string sessionId, string requestId, string reply, string provider)
     signal voiceCorrectionFinished(string requestId, string text)
+    signal speechSaved(var speech)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
     signal chatsFinished(var data)
-    signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, bool voiceCorrection)
+    signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, bool voiceCorrection, var speech)
     signal modelsFinished(string provider, var models)
 
     property string pendingSessionId: ""
@@ -74,10 +75,11 @@ Item {
                 bridge.responseReceived = true
                 if (data.ok === true) {
                     if (bridge.operation === "health") bridge.healthFinished(true, data.provider, data.voice_correction === true)
+                    else if (bridge.operation === "save-stt") bridge.speechSaved(data.speech)
                     else if (bridge.operation === "settings" || bridge.operation === "save-settings") bridge.settingsFinished(data.provider, data.model || "", data.endpoint || "", data.api_key_set === true, {
                         provider: data.advanced_provider || "", model: data.advanced_model || "",
                         endpoint: data.advanced_endpoint || "", keySet: data.advanced_key_set === true
-                    }, data.voice_correction === true)
+                    }, data.voice_correction === true, data.speech || {mode: "local"})
                     else if (bridge.operation === "models") bridge.modelsFinished(data.provider, data.models || [])
                     else if (bridge.operation === "chats") bridge.chatsFinished(data)
                     else if (bridge.operation === "voice-correct") bridge.voiceCorrectionFinished(data.request_id, data.text)
@@ -138,6 +140,9 @@ Item {
     function clear(sessionId) { call("clear", {session_id: sessionId}) }
     function chats(payload) { call("chats", payload) }
     function settings() { call("settings", null) }
+    function saveSpeech(mode, model, endpoint, apiKey) {
+        call("save-stt", {mode, model, endpoint, api_key: apiKey})
+    }
     function saveSettings(provider, model, endpoint, apiKey, advancedOnly, voiceCorrection) {
         call("save-settings", {provider: provider, model: model, endpoint: endpoint, advanced_only: advancedOnly === true, voice_correction: voiceCorrection, api_key: apiKey === "" ? null : apiKey})
     }

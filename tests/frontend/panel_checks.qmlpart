@@ -511,6 +511,54 @@
                 break
             case 91:
                 check(messages.get(7).body.includes("cancelada"))
+                settingsDialog.open()
+                break
+            case 92:
+                check(settingsDialog.loaded && settingsTabs.currentIndex === 0)
+                settingsTabs.itemAt(1).click()
+                check(settingsDialog.editingVoice && audioForm.visible && !chatForm.visible)
+                check(audioForm.modeIndex === 0)
+                audioForm.modeIndex = 2
+                check(!settingsDialog.standardButton(Dialog.Ok).enabled)
+                audioForm.modelName = "audio-prueba"
+                audioForm.endpoint = Quickshell.env("TEST_PLANNER_URL") + "/audio/transcriptions"
+                audioForm.apiKey = "dummy-audio"
+                check(settingsDialog.standardButton(Dialog.Ok).enabled)
+                check(settingsDialog.standardButton(Dialog.Ok).text === "Guardar voz")
+                settingsDialog.standardButton(Dialog.Ok).click()
+                break
+            case 93:
+                check(provider === "fake" && speechSettings.mode === "api" && !audioForm.apiKey)
+                composer.text = "borrador"
+                manualMicButton.click()
+                break
+            case 94:
+                if (voice.listening) { --step; break }
+                check(!voice.failure && composer.text === "borrador\ndictado desde el servidor de prueba")
+                check(messages.count === 8 && copyNotice.includes("transcrito por API"))
+                settingsDialog.open()
+                break
+            case 95:
+                settingsTabs.itemAt(1).click()
+                check(audioForm.modeIndex === 2 && audioForm.modelName === "audio-prueba")
+                check(audioForm.savedKey && !audioForm.apiKey)
+                audioForm.apiKey = "replacement"
+                audioForm.endpoint = "https://otro.invalid/stt"
+                check(!audioForm.savedKey && !audioForm.apiKey)
+                audioForm.modeIndex = 1
+                settingsDialog.accept()
+                break
+            case 96:
+                check(speechSettings.mode === "hybrid" && !speechSettings.api_key_set)
+                settingsDialog.open()
+                break
+            case 97:
+                settingsTabs.itemAt(1).click()
+                audioForm.modeIndex = 0
+                settingsDialog.accept()
+                break
+            case 98:
+                check(speechSettings.mode === "local" && provider === "fake")
                 console.log("PANEL_OK")
                 Qt.quit()
             }

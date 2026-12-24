@@ -75,12 +75,25 @@
                 break
             case 7:
                 check(voice.mode === "dictate")
+                voice.receive({event: "ready", epoch: voice.epoch, speech_mode: "api", phrase: ""})
+                check(voice.status.includes("100 % API"))
                 voice.receive({event: "transcribing", epoch: voice.epoch})
                 check(voice.transcribing && voice.mode === "dictate")
                 voice.receive({event: "message", epoch: voice.epoch, text: "dictado manual", transcription: "remote"})
                 check(!voice.transcribing && window.dictatedDraft === "dictado manual")
                 check(copyNotice.includes("transcrito por API"))
                 check(composer.text === "dictado manual" && !messages.count && !voice.listening)
+                manualMicButton.click()
+                break
+            case 8:
+                check(voice.mode === "dictate")
+                voice.receive({event: "dictation_failed", epoch: voice.epoch, text: "Falló la API de voz."})
+                check(!voice.listening && composer.text === "dictado manual" && !messages.count)
+                check(errorMessage.includes("Falló la API de voz"))
+                manualMicButton.click()
+                check(voice.manualPending)
+                window.visible = false
+                check(!voice.listening && !voice.manualPending)
                 console.log("PANEL_OK")
                 Qt.quit()
             }

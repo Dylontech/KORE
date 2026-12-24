@@ -2,6 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
+from .config import SpeechMode
 from .policy import Capability, endpoint_allowed
 
 
@@ -47,6 +48,28 @@ class HealthResponse(StrictModel):
     provider: Literal["fake", "ollama", "deepseek", "gemini", "gpt", "grok"]
 
 
+class SpeechResponse(StrictModel):
+    mode: SpeechMode
+    model: str
+    endpoint: str
+    api_key_set: bool
+
+
+class SpeechUpdate(StrictModel):
+    mode: SpeechMode
+    model: str = Field("", max_length=256)
+    endpoint: str = Field("", max_length=2048)
+    api_key: str = Field("", max_length=4096, repr=False)
+
+    @field_validator("endpoint")
+    @classmethod
+    def validate_endpoint(cls, value: str) -> str:
+        endpoint = value.strip()
+        if endpoint and not endpoint_allowed(endpoint):
+            raise ValueError("Dirección de servicio no segura")
+        return endpoint
+
+
 class SettingsResponse(StrictModel):
     ok: Literal[True] = True
     provider: Literal["fake", "ollama", "deepseek", "gemini", "gpt", "grok"]
@@ -58,6 +81,7 @@ class SettingsResponse(StrictModel):
     advanced_endpoint: str | None = None
     advanced_key_set: bool = False
     voice_correction: bool = False
+    speech: SpeechResponse
 
 
 class ModelsRequest(StrictModel):

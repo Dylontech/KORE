@@ -60,6 +60,9 @@ Window {
             window.visible = true
             window.requestActivate()
         }
+        onDictationFailed: function(reason) {
+            if (window.visible) window.errorMessage = reason
+        }
         onMessage: function(text) {
             if (!window.visible || window.busy || window.approvalToken) return
             const separator = composer.text.length && !composer.text.endsWith("\n") ? "\n" : ""
@@ -71,6 +74,7 @@ Window {
             composer.cursorPosition = composer.length
             composer.forceActiveFocus()
             if (voice.transcription) {
+                errorMessage = ""
                 copyNotice = voice.transcription === "remote"
                     ? "Dictado transcrito por API. Revisa antes de Enviar."
                     : "Falló la API de voz. Se conserva el dictado local."
@@ -125,7 +129,7 @@ Window {
     property string copyNotice: ""
     property bool voiceCorrectionEnabled: false
     readonly property string dictationPrivacy:
-        "La activación y los permisos son locales. En modo híbrido se puede enviar el audio del dictado a la API de voz."
+        "La activación y los permisos son locales. En modo 100 % API se envía cada dictado; en híbrido, solo si hay poca confianza."
         + (voiceCorrectionEnabled && remoteProvider ? " El texto local se puede enviar a " + provider + " para corregirlo." : "")
         + " Revisa el borrador antes de Enviar."
     property string dictatedDraft: ""
@@ -139,6 +143,7 @@ Window {
     property string approvalKind: ""
     property string approvalToken: ""
     property var advanced: ({})
+    property var speechSettings: ({mode: "local"})
     onBusyChanged: {
         if (!busy && dismissedChats) Qt.callLater(releaseChats)
         if (!busy && approvalToken && visible) approvalDialog.open()
@@ -189,7 +194,7 @@ Window {
         copyNoticeTimer.restart()
     }
     function resetPanel() {
-        voice.disarm()
+        voice.cancelDictation()
         if (messages.count || views[temporaryId])
             dismissedChats = {action: "dismiss", source_id: temporaryId, chat_id: savedId || null}
         approvalToken = ""
@@ -202,6 +207,7 @@ Window {
         editDialog.reject()
         settingsDialog.close()
         keyField.clear()
+        audioForm.apiKey = ""
         clearDialog.close()
         deleteDialog.close()
         deleteDialog.chat = {}
@@ -439,9 +445,17 @@ Window {
 
     Connections {
         target: window.transport()
-        function onSettingsFinished(source, model, endpoint, keySet, taskSettings, voiceCorrection) {
+        function onSpeechSaved(speech) {
+            savingSettings = false
+            speechSettings = speech
+            errorMessage = ""
+            copyNotice = useMock ? "Configuración simulada" : "Voz guardada para el próximo dictado."
+            copyNoticeTimer.restart()
+        }
+        function onSettingsFinished(source, model, endpoint, keySet, taskSettings, voiceCorrection, speech) {
             voiceCorrectionEnabled = voiceCorrection
             advanced = taskSettings
+            speechSettings = speech
             settingsProvider = source
             settingsModel = model
             settingsEndpoint = endpoint || defaultEndpointFor(source)
@@ -459,6 +473,8 @@ Window {
                 return
             }
             if (!settingsDialog.visible) return
+            settingsDialog.loaded = true
+            audioForm.reset()
             selectSettingsMode()
         }
         function onModelsFinished(source, models) {
@@ -525,7 +541,7 @@ Window {
                 voiceCorrectionStart = -1
                 errorMessage = "No se pudo corregir el dictado con " + provider + ": " + message + " Se conserva la transcripción local."
             }
-            else if (operation === "settings" || operation === "save-settings") {
+            else if (operation === "settings" || operation === "save-settings" || operation === "save-stt") {
                 savingSettings = false
                 errorMessage = message
             } else if (operation === "chats") {
@@ -573,7 +589,7 @@ Window {
             Label { text: useMock ? "Simulación" : (serviceAvailable ? provider : ""); color: theme.muted }
             Button {
                 text: "⚙"
-                Accessible.name: "Configuración de proveedores"
+                Accessible.name: "Configuración de chat y voz"
                 enabled: !busy
                 onClicked: settingsDialog.open()
             }
@@ -1066,88 +1082,135 @@ Window {
         id: settingsDialog
         palette.window: theme.surface
         palette.windowText: theme.text
-        title: "Proveedor y modelo"
+        title: "Configuración"
         modal: true
         anchors.centerIn: parent
         width: Math.min(400, window.width - 24)
+        height: Math.min(570, window.height - 24)
         standardButtons: Dialog.Cancel | Dialog.Ok
+        readonly property bool editingVoice: settingsTabs.currentIndex === 1
+        property bool loaded: false
         onOpened: {
+            loaded = false
+            settingsTabs.currentIndex = 0
             advancedOnly.checked = false
+            standardButton(Dialog.Ok).text = Qt.binding(() => editingVoice ? "Guardar voz" : "Guardar chat")
+            standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Ok).enabled = Qt.binding(function() {
-                return modelBox.editText.trim() !== "" && !modelsLoading && !window.busy && !(advancedOnly.checked && keyField.localProvider)
+                if (!loaded || modelsLoading || window.busy) return false
+                if (editingVoice) return audioForm.valid
+                return modelBox.editText.trim() !== "" && !(advancedOnly.checked && keyField.localProvider)
             })
-            keyField.text = ""
+            keyField.clear()
+            audioForm.apiKey = ""
             transport().settings()
         }
-        onRejected: keyField.text = ""
+        onRejected: { keyField.clear(); audioForm.apiKey = "" }
         onAccepted: {
-            const model = modelBox.editText.trim()
             savingSettings = true
-            transport().saveSettings(providerBox.currentText, model, endpointField.text.trim(), keyField.valueForRequest, advancedOnly.checked, correctDictation.checked)
-            keyField.text = ""
+            if (editingVoice) {
+                transport().saveSpeech(audioForm.mode, audioForm.modelName.trim(),
+                    audioForm.endpoint.trim(), audioForm.apiKey.trim())
+            } else {
+                transport().saveSettings(providerBox.currentText, modelBox.editText.trim(),
+                    endpointField.text.trim(), keyField.valueForRequest, advancedOnly.checked, correctDictation.checked)
+            }
+            keyField.clear()
+            audioForm.apiKey = ""
         }
         contentItem: ColumnLayout {
-            enabled: !modelsLoading && (useMock || cli.operation !== "settings")
-            spacing: 6
-            CheckBox {
-                id: advancedOnly
-                text: "Configurar API para tareas avanzadas"
-                onToggled: window.selectSettingsMode()
-            }
-            Label { text: advancedOnly.checked ? "Proveedor avanzado" : "Proveedor del chat"; color: theme.text }
-            ComboBox {
-                id: providerBox
+            spacing: 8
+            TabBar {
+                id: settingsTabs
                 Layout.fillWidth: true
-                model: ["ollama", "deepseek", "gemini", "gpt", "grok"]
-                onCurrentTextChanged: if (settingsDialog.visible) window.resetProviderFields(currentText)
+                enabled: settingsDialog.loaded && !modelsLoading
+                TabButton { text: "Chat y tareas" }
+                TabButton { text: "Voz y audio" }
+                onCurrentIndexChanged: if (settingsScroll?.contentItem) settingsScroll.contentItem.contentY = 0
             }
-            Label { text: "Modelo"; color: theme.text }
-            ComboBox {
-                id: modelBox
+            ScrollView {
+                id: settingsScroll
                 Layout.fillWidth: true
-                editable: true
-                model: availableModels
-                onEditTextChanged: if (keyField && correctDictation) { keyField.text = ""; correctDictation.checked = false }
-            }
-            Button { text: modelsLoading ? "Consultando…" : "Detectar modelos"; onClicked: refreshModels() }
-            Label { text: "Dirección del servicio"; color: theme.text }
-            TextField { id: endpointField; Layout.fillWidth: true; placeholderText: "Endpoint"; onTextEdited: { keyField.text = ""; correctDictation.checked = false } }
-            TextField {
-                id: keyField
-                Layout.fillWidth: true
-                readonly property bool localProvider: providerBox.currentText === "ollama"
-                readonly property string valueForRequest: localProvider ? "" : text.trim()
-                readonly property bool savedKey: advancedOnly.checked
-                    ? advanced.keySet === true && providerBox.currentText === advanced.provider
-                        && modelBox.editText.trim() === advanced.model && endpointField.text.trim() === advanced.endpoint
-                    : settingsApiKeySet && providerBox.currentText === settingsProvider
-                        && modelBox.editText.trim() === settingsModel && endpointField.text.trim() === settingsEndpoint
-                enabled: !localProvider
-                placeholderText: localProvider ? "Ollama no necesita clave" :
-                    (savedKey ? "Clave guardada (dejar vacío para conservarla)" : "API key")
-                echoMode: TextInput.Password
-            }
-            CheckBox {
-                id: correctDictation
-                visible: !window.useMock && !advancedOnly.checked && !keyField.localProvider
-                text: "Enviar dictado a la API para corregirlo"
-                Accessible.description: "Enviará el texto antes de pulsar Enviar. No incluye audio ni historial."
-                ToolTip.visible: hovered
-                ToolTip.text: Accessible.description
-            }
-            Label {
-                Layout.fillWidth: true
-                text: advancedOnly.checked ? "Elige una API externa. Se usará solo con tu permiso, sin cambiar el chat habitual."
-                    : keyField.localProvider ? "Ollama es local. API avanzada: " + (advanced.model || "sin configurar")
-                    : "Elige el modelo antes de pegar la clave. Los mensajes nuevos se enviarán a esta API."
-                textFormat: Text.PlainText
-                color: theme.muted
-                wrapMode: Text.Wrap
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                contentHeight: settingsDialog.editingVoice ? audioForm.implicitHeight : chatForm.implicitHeight
+                clip: true
+                enabled: settingsDialog.loaded && !modelsLoading
+                ColumnLayout {
+                    id: chatForm
+                    width: settingsScroll.availableWidth
+                    spacing: 6
+                    visible: !settingsDialog.editingVoice
+                    CheckBox {
+                        id: advancedOnly
+                        text: "Configurar API para tareas avanzadas"
+                        onToggled: window.selectSettingsMode()
+                    }
+                    Label { text: advancedOnly.checked ? "Proveedor avanzado" : "Proveedor del chat"; color: theme.text }
+                    ComboBox {
+                        id: providerBox
+                        Layout.fillWidth: true
+                        model: ["ollama", "deepseek", "gemini", "gpt", "grok"]
+                        onCurrentTextChanged: if (settingsDialog.visible) window.resetProviderFields(currentText)
+                    }
+                    Label { text: "Modelo"; color: theme.text }
+                    ComboBox {
+                        id: modelBox
+                        Layout.fillWidth: true
+                        editable: true
+                        model: availableModels
+                        onEditTextChanged: if (keyField && correctDictation) { keyField.text = ""; correctDictation.checked = false }
+                    }
+                    Button { text: modelsLoading ? "Consultando…" : "Detectar modelos"; onClicked: refreshModels() }
+                    Label { text: "Dirección del servicio"; color: theme.text }
+                    TextField { id: endpointField; Layout.fillWidth: true; placeholderText: "Endpoint"; onTextEdited: { keyField.text = ""; correctDictation.checked = false } }
+                    TextField {
+                        id: keyField
+                        Layout.fillWidth: true
+                        readonly property bool localProvider: providerBox.currentText === "ollama"
+                        readonly property string valueForRequest: localProvider ? "" : text.trim()
+                        readonly property bool savedKey: advancedOnly.checked
+                            ? advanced.keySet === true && providerBox.currentText === advanced.provider
+                                && modelBox.editText.trim() === advanced.model && endpointField.text.trim() === advanced.endpoint
+                            : settingsApiKeySet && providerBox.currentText === settingsProvider
+                                && modelBox.editText.trim() === settingsModel && endpointField.text.trim() === settingsEndpoint
+                        enabled: !localProvider
+                        placeholderText: localProvider ? "Ollama no necesita clave" :
+                            (savedKey ? "Clave guardada (dejar vacío para conservarla)" : "API key")
+                        echoMode: TextInput.Password
+                    }
+                    CheckBox {
+                        id: correctDictation
+                        visible: !window.useMock && !advancedOnly.checked && !keyField.localProvider
+                        text: "Corregir texto de Vosk con la API"
+                        Accessible.description: "Enviará el texto antes de pulsar Enviar. No incluye audio ni historial."
+                        ToolTip.visible: hovered
+                        ToolTip.text: Accessible.description
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: advancedOnly.checked ? "Elige una API externa. Se usará solo con tu permiso, sin cambiar el chat habitual."
+                            : keyField.localProvider ? "Ollama es local. API avanzada: " + (advanced.model || "sin configurar")
+                            : "Elige el modelo antes de pegar la clave. Los mensajes nuevos se enviarán a esta API."
+                        textFormat: Text.PlainText
+                        color: theme.muted
+                        wrapMode: Text.Wrap
+                    }
+                }
+                SpeechSettingsForm {
+                    id: audioForm
+                    width: settingsScroll.availableWidth
+                    visible: settingsDialog.editingVoice
+                    colors: theme
+                    simulated: window.useMock
+                    saved: window.speechSettings
+                }
             }
             Label {
                 Layout.fillWidth: true
                 visible: errorMessage !== ""
                 text: errorMessage
+                textFormat: Text.PlainText
                 color: theme.danger
                 wrapMode: Text.Wrap
             }

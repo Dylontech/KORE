@@ -4,10 +4,35 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Literal
+
+from .policy import endpoint_allowed
 
 OLLAMA_TIMEOUT = 180
 API_TIMEOUT = 120
 CHAT_BRIDGE_TIMEOUT = max(OLLAMA_TIMEOUT, API_TIMEOUT) + 5
+SpeechMode = Literal["local", "hybrid", "api"]
+
+
+@dataclass(frozen=True)
+class SpeechSettings:
+    mode: SpeechMode = "local"
+    endpoint: str = ""
+    model: str = ""
+    api_key: str = field(default="", repr=False)
+
+    @classmethod
+    def from_environment(cls):
+        # Legacy installations use these until the first explicit save in Voz.
+        url = os.getenv("KORE_STT_URL", "").strip()
+        model = os.getenv("KORE_STT_MODEL", "").strip()
+        if not model or not endpoint_allowed(url):
+            return cls()
+        mode = "hybrid" if os.getenv("KORE_STT_FALLBACK") == "1" else "local"
+        return cls(mode, url, model, os.getenv("KORE_STT_API_KEY", "").strip())
+
+    def matches(self, endpoint: str, model: str) -> bool:
+        return self.endpoint == endpoint and self.model == model
 
 
 @dataclass(frozen=True)
@@ -109,6 +134,34 @@ def write_private(path: Path, content: str) -> None:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def save_speech_settings(speech: SpeechSettings) -> None:
+    # A voice-only save must never persist chat overrides from the environment.
+    values = [f"mode = {json.dumps(speech.mode)}", f"endpoint = {json.dumps(speech.endpoint)}",
+              f"model = {json.dumps(speech.model)}"]
+    if speech.api_key:
+        values.append(f"api_key = {json.dumps(speech.api_key)}")
+    write_private(config_path().with_name("speech.toml"), "\n".join(values) + "\n")
+
+
+def load_speech_settings() -> SpeechSettings | None:
+    path = config_path().with_name("speech.toml")
+    try:
+        with path.open("rb") as stream:
+            saved = tomllib.load(stream)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return SpeechSettings()
+    if saved.get("mode") not in ("local", "hybrid", "api"):
+        return SpeechSettings()
+    endpoint, model, key = (saved.get(k, "") for k in ("endpoint", "model", "api_key"))
+    if not all(isinstance(v, str) for v in (endpoint, model, key)):
+        return SpeechSettings()
+    if endpoint and not endpoint_allowed(endpoint):
+        return SpeechSettings()
+    return SpeechSettings(saved["mode"], endpoint, model, key)
 
 
 def load_settings() -> Settings:
