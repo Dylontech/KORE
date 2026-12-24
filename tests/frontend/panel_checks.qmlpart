@@ -1,20 +1,32 @@
+    QtTest.TestEvent { id: pointer }
     Timer {
         interval: 80
         running: true
         repeat: true
         property int step: 0
-        function findEdit(item) {
+        property string firstChat: ""
+        property string cancelledToken: ""
+        function clickDecision(button) {
+            const item = approvalDialog.standardButton(button)
+            pointer.mouseClick(item, item.width / 2, item.height / 2, Qt.LeftButton, Qt.NoModifier, 5)
+        }
+        function clickChat(title) {
+            const button = findButton(chatList.contentItem, title)
+            check(button && button.enabled && button.width > 0 && button.height > 0)
+            pointer.mouseClick(button, button.width / 2, button.height / 2, Qt.LeftButton, Qt.NoModifier, 5)
+        }
+        function findButton(item, label) {
             if (!item) return null
-            if (item.text === "Editar" && item.visible) return item
+            if (item.text === label && item.visible && item.click) return item
             for (const child of item.children) {
-                const button = findEdit(child)
+                const button = findButton(child, label)
                 if (button) return button
             }
             return null
         }
         function check(condition) {
             if (!condition) {
-                console.error("Fallo en paso", step - 1, approvalReason, approvalKind, errorMessage,
+                console.error("Fallo en paso", step - 1, approvalReason, approvalKind, errorMessage, chatsDialog.failure,
                               approvalDialog.standardButton(Dialog.Ok).text)
                 running = false
                 Qt.quit()
@@ -22,10 +34,11 @@
             }
         }
         onTriggered: {
-            if (window.busy || (editDialog.visible && !editDialog.opened) || (approvalDialog.visible && !approvalDialog.opened)) return
+            if (window.busy || (editDialog.visible && !editDialog.opened) || (approvalDialog.visible && !approvalDialog.opened)
+                    || (chatsDialog.visible && !chatsDialog.opened) || (deleteDialog.visible && !deleteDialog.opened)) return
             switch (step++) {
             case 0:
-                check(serviceAvailable && provider === "fake")
+                check(serviceAvailable && provider === "fake" && !savedId)
                 window.width = 360
                 window.height = 600
                 composer.text = "Hola, Kore"
@@ -36,8 +49,8 @@
             case 1:
                 check(messages.count === 2 && messages.get(1).body === "¡Hola! ¿En qué trabajamos hoy?")
                 check(composer.text === "borrador")
-                check(!findEdit(history.itemAtIndex(1)))
-                findEdit(history.itemAtIndex(0)).click()
+                check(!findButton(history.itemAtIndex(1), "Editar"))
+                findButton(history.itemAtIndex(0), "Editar").click()
                 break
             case 2:
                 check(editField.text === "Hola, Kore" && !editDialog.canSubmit)
@@ -197,6 +210,278 @@
             case 30:
                 check(provider === "ollama" && !remoteProvider && !approvalToken)
                 check(messages.get(messages.count - 1).body.includes("Cambio realizado"))
+                if (Quickshell.env("TEST_STEAM") === "1") {
+                    composer.text = "kore puedes abrir steam"
+                    sendMessage()
+                } else {
+                    step = 33
+                }
+                break
+            case 31:
+                check(approvalDialog.visible && approvalKind === "launch")
+                check(approvalReason.includes("Steam") && approvalScope.includes("steam.desktop"))
+                check(approvalDialog.standardButton(Dialog.Ok).text === "Abrir")
+                approvalDialog.standardButton(Dialog.Cancel).click()
+                break
+            case 32:
+                check(messages.get(messages.count - 1).body.includes("cancelada"))
+                check(provider === "ollama" && !approvalToken)
+                break
+            case 33:
+                clearDialog.open()
+                clearDialog.accept()
+                break
+            case 34:
+                savingSettings = true
+                transport().saveSettings("fake", "fake", "", "", false)
+                break
+            case 35:
+                composer.text = "Primer mensaje"
+                sendMessage()
+                break
+            case 36:
+                check(!savedId && messages.count === 2)
+                composer.text = "borrador uno"
+                chatsButton.click()
+                break
+            case 37:
+                check(chatsDialog.visible && chatsDialog.height <= window.height && !chatsDialog.items.length)
+                check(!saveChatButton.enabled && includeMessages.checked && chatsDialog.messageCount === 2)
+                chatName.text = "Primero"
+                check(saveChatButton.text === "Guardar conversación")
+                saveChatButton.click()
+                break
+            case 38:
+                check(savedId && currentTitle === "Primero" && messages.count === 2)
+                check(composer.text === "borrador uno")
+                firstChat = savedId
+                chatsButton.click()
+                break
+            case 39:
+                check(chatsDialog.items.length === 1 && !includeMessages.visible)
+                check(chatsDialog.items[0].message_count === 2)
+                chatName.text = "Segundo"
+                check(saveChatButton.text === "Crear chat vacío")
+                saveChatButton.click()
+                break
+            case 40:
+                check(savedId && savedId !== firstChat && !messages.count && !composer.text)
+                composer.text = "Otro mensaje"
+                sendMessage()
+                break
+            case 41:
+                check(messages.count === 2)
+                chatsButton.click()
+                break
+            case 42:
+                check(chatsDialog.items.length === 2)
+                clickChat("Primero")
+                break
+            case 43:
+                check(savedId === firstChat && messages.count === 2 && messages.get(0).body === "Primer mensaje")
+                check(composer.text === "borrador uno")
+                chatsButton.click()
+                break
+            case 44:
+                temporaryButton.click()
+                check(!savedId && !messages.count && !composer.text)
+                composer.text = "Solo temporal"
+                sendMessage()
+                break
+            case 45:
+                check(messages.count === 2)
+                chatsButton.click()
+                break
+            case 46:
+                clickChat("Segundo")
+                break
+            case 47:
+                check(currentTitle === "Segundo" && messages.get(0).body === "Otro mensaje")
+                const oldTemporaryId = temporaryId
+                window.visible = false
+                window.visible = true
+                check(temporaryId !== oldTemporaryId && !savedId && !messages.count && !composer.text)
+                break
+            case 48:
+                chatsButton.click()
+                break
+            case 49:
+                check(chatsDialog.items.length === 2)
+                clickChat("Primero")
+                break
+            case 50:
+                check(savedId === firstChat && !composer.text && messages.get(0).body === "Primer mensaje")
+                chatsButton.click()
+                break
+            case 51:
+                findButton(chatList.itemAtIndex(1), "Eliminar").click()
+                break
+            case 52:
+                check(deleteDialog.visible && deleteDialog.chat.chat_id === firstChat)
+                deleteDialog.reject()
+                check(chatsDialog.items.length === 2)
+                findButton(chatList.itemAtIndex(1), "Eliminar").click()
+                break
+            case 53:
+                deleteDialog.accept()
+                break
+            case 54:
+                check(!savedId && !messages.count && !chatsDialog.visible)
+                chatsButton.click()
+                break
+            case 55:
+                check(chatsDialog.items.length === 1 && chatsDialog.items[0].title === "Segundo")
+                chatsDialog.close()
+                composer.text = "Crea panel.txt con el texto adiós"
+                sendMessage()
+                break
+            case 56:
+                check(approvalToken && !chatsButton.enabled)
+                window.visible = false
+                window.visible = true
+                check(!approvalToken && !approvalDialog.visible && !messages.count)
+                break
+            case 57:
+                composer.text = "Una idea memorable"
+                sendMessage()
+                break
+            case 58:
+                chatsButton.click()
+                break
+            case 59:
+                check(includeMessages.checked && chatsDialog.includeHistory)
+                includeMessages.click()
+                chatName.text = "Vacío"
+                check(saveChatButton.text === "Crear chat vacío")
+                saveChatButton.click()
+                break
+            case 60:
+                check(emptyChatLabel.visible && emptyChatLabel.text === "Este chat está vacío")
+                check(recoverTemporaryButton.visible)
+                recoverTemporaryButton.click()
+                break
+            case 61:
+                check(!savedId && messages.count === 2 && messages.get(0).body === "Una idea memorable")
+                chatsButton.click()
+                break
+            case 62:
+                check(chatList.itemAtIndex(0).countText === "Sin mensajes")
+                check(chatsDialog.includeHistory && includeMessages.checked)
+                chatName.text = "Recuperado"
+                chatName.accepted()
+                break
+            case 63:
+                check(currentTitle === "Recuperado" && messages.count === 2)
+                // Simulate a stale view: even the active row must reload from disk.
+                messages.clear()
+                composer.text = "conservar borrador"
+                chatsButton.click()
+                break
+            case 64:
+                check(chatList.itemAtIndex(0).countText === "2 mensajes")
+                clickChat("Recuperado")
+                break
+            case 65:
+                check(!chatsDialog.visible && currentTitle === "Recuperado" && messages.count === 2)
+                check(messages.get(0).body === "Una idea memorable")
+                check(composer.text === "conservar borrador")
+                savingSettings = true
+                transport().saveSettings("ollama", "small", "http://127.0.0.1:0", "", false)
+                break
+            case 66:
+                editMessage(0)
+                break
+            case 67:
+                editField.text = "Una idea mejor"
+                editDialog.accept()
+                break
+            case 68:
+                check(canRetry && messages.count === 3 && messages.get(0).body === "Una idea memorable")
+                chatsButton.click()
+                break
+            case 69:
+                check(chatList.itemAtIndex(0).countText === "2 mensajes")
+                clickChat("Recuperado")
+                break
+            case 70:
+                check(canRetry && messages.count === 3 && messages.get(2).error)
+                savingSettings = true
+                transport().saveSettings("fake", "fake", "", "", false)
+                break
+            case 71:
+                retryLastMessage()
+                break
+            case 72:
+                check(messages.count === 2 && messages.get(0).body === "Una idea mejor")
+                check(messages.get(1).body === "Prueba local: Una idea mejor")
+                composer.text = "No enviar"
+                check(webButton.visible && webButton.enabled)
+                webButton.click()
+                webButton.click()
+                check(composer.text === "/web No enviar")
+                sendMessage()
+                break
+            case 73:
+                check(approvalDialog.visible && approvalKind === "search")
+                check(approvalReason.includes("large") && approvalScope.endsWith("No enviar"))
+                check(approvalDialog.standardButton(Dialog.Ok).text === "Buscar en internet")
+                cancelledToken = approvalToken
+                pointer.mouseClick(window.contentItem, 2, 2, Qt.LeftButton, Qt.NoModifier, 5)
+                break
+            case 74:
+                check(approvalDialog.opened && approvalToken === cancelledToken)
+                pointer.keyClick(Qt.Key_Return, Qt.NoModifier, 5)
+                pointer.keyClick(Qt.Key_Space, Qt.NoModifier, 5)
+                break
+            case 75:
+                check(approvalDialog.opened && approvalToken === cancelledToken)
+                clickDecision(Dialog.Cancel)
+                break
+            case 76:
+                check(messages.get(3).body.includes("cancelada") && composer.text === "/web No enviar")
+                sendMessage()
+                composer.text = "otro borrador"
+                break
+            case 77:
+                check(approvalDialog.opened && approvalToken && approvalToken !== cancelledToken)
+                pointer.keyClick(Qt.Key_Escape, Qt.NoModifier, 5)
+                break
+            case 78:
+                check(messages.get(5).body.includes("cancelada") && composer.text === "otro borrador")
+                composer.text = "Kore, ¿puedes buscar en internet Arch Linux?"
+                sendMessage()
+                break
+            case 79:
+                check(approvalDialog.visible && approvalKind === "search")
+                check(approvalScope.endsWith("Arch Linux") && !approvalScope.includes("Una idea"))
+                clickDecision(Dialog.Ok)
+                break
+            case 80:
+                check(provider === "fake" && !approvalToken && messages.count === 8 && !composer.text)
+                check(messages.get(7).body === "Respuesta web[1]\n\nFuentes web:\n[1] Arch Linux\nhttps://archlinux.org/")
+                chatsButton.click()
+                break
+            case 81:
+                clickChat("Recuperado")
+                break
+            case 82:
+                check(messages.get(7).body.endsWith("https://archlinux.org/"))
+                window.visible = false
+                window.visible = true
+                break
+            case 83:
+                check(!savedId && !messages.count)
+                composer.text = "/web Linux"
+                composer.forceActiveFocus()
+                pointer.keyClick(Qt.Key_Return, Qt.NoModifier, 5)
+                break
+            case 84:
+                check(approvalDialog.opened && approvalKind === "search")
+                pointer.keyClick(Qt.Key_Return, Qt.ControlModifier, 5)
+                break
+            case 85:
+                check(!approvalDialog.visible && !approvalToken && messages.count === 2)
+                check(messages.get(1).body.startsWith("Respuesta web[1]"))
                 console.log("PANEL_OK")
                 Qt.quit()
             }

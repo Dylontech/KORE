@@ -1,0 +1,84 @@
+
+    Timer {
+        interval: 80
+        running: true
+        repeat: true
+        property int ticks: 0
+        property int step: -1
+        property int oldEpoch: -1
+        function check(ok) {
+            if (ok) return
+            console.error("Fallo de voz", step - 1, voice.status, voice.mode, window.active, errorMessage)
+            running = false
+            Qt.quit()
+            throw Error("Comprobación fallida")
+        }
+        onTriggered: {
+            if (++ticks > 90) check(false)
+            check(!voice.failure)
+            if (step === -1) {
+                check(!window.visible && panelIpc.voiceStatus() === "off")
+                check(micButton.visible && manualMicButton.visible)
+                panelIpc.startVoice()
+                step++
+                return
+            }
+            if (window.busy || !voice.ready || (approvalToken && !approvalDialog.opened)) return
+            switch (step++) {
+            case 0:
+                check(!window.visible && voice.mode === "wake")
+                voice.receive({event: "message", epoch: voice.epoch, text: "ignorar"})
+                check(!messages.count)
+                voice.receive({event: "wake", epoch: voice.epoch})
+                break
+            case 1:
+                check(window.visible && voice.mode === "dictate" && !messages.count)
+                composer.text = "borrador"
+                oldEpoch = voice.epoch
+                voice.receive({event: "message", epoch: oldEpoch, text: "crea un archivo"})
+                check(!messages.count && composer.text === "borrador\ncrea un archivo")
+                composer.text = "crea un archivo"
+                window.sendMessage()
+                voice.receive({event: "message", epoch: oldEpoch, text: "duplicado"})
+                break
+            case 2:
+                check(messages.count === 1 && approvalKind === "send" && voice.mode === "review")
+                check(voice.phrase === "apruebo cinco tres" && composer.text === "")
+                voice.receive({event: "approve", epoch: oldEpoch})
+                check(approvalToken === "send")
+                oldEpoch = voice.epoch
+                voice.receive({event: "approve", epoch: oldEpoch})
+                break
+            case 3:
+                check(approvalKind === "apply" && voice.mode === "review")
+                voice.receive({event: "approve", epoch: oldEpoch})
+                check(approvalToken === "apply")
+                voice.receive({event: "reject", epoch: voice.epoch})
+                break
+            case 4:
+                check(!approvalToken && messages.get(1).body === "cancelada" && voice.mode === "wake")
+                voice.receive({event: "wake", epoch: voice.epoch})
+                break
+            case 5:
+                oldEpoch = voice.epoch
+                window.visible = false
+                break
+            case 6:
+                voice.receive({event: "message", epoch: oldEpoch, text: "ignorar"})
+                check(!messages.count && voice.mode === "wake")
+                window.visible = true
+                micButton.click()
+                voice.receive({event: "wake", epoch: voice.epoch})
+                check(!voice.listening && !voice.ready && voice.mode === "wake")
+                manualMicButton.click()
+                check(voice.listening && voice.manualPending)
+                break
+            case 7:
+                check(voice.mode === "dictate")
+                voice.receive({event: "message", epoch: voice.epoch, text: "dictado manual"})
+                check(composer.text === "dictado manual" && !messages.count && !voice.listening)
+                console.log("PANEL_OK")
+                Qt.quit()
+            }
+        }
+    }

@@ -5,10 +5,12 @@ Item {
     id: bridge
     signal healthFinished(bool available, string provider)
     signal chatFinished(string sessionId, string requestId, string reply, string provider)
+    signal voiceCorrectionFinished(string requestId, string text)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
+    signal chatsFinished(var data)
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced)
     signal modelsFinished(string provider, var models)
 
@@ -42,7 +44,7 @@ Item {
         stdinEnabled: true
         onStarted: {
             // Allow korectl's 185 s chat deadline to report the underlying error first.
-            deadline.interval = bridge.operation === "chat" ? 187000 : 67000
+            deadline.interval = ["chat", "voice-correct"].includes(bridge.operation) ? 187000 : 67000
             deadline.restart()
             if (bridge.inputLine) write(bridge.inputLine)
             bridge.inputLine = ""
@@ -64,6 +66,7 @@ Item {
                 if (data.ok && ((bridge.operation === "health" && data.api_version !== 1)
                     || (bridge.pendingSessionId && data.session_id !== bridge.pendingSessionId)
                     || (bridge.operation === "chat" && (data.request_id !== bridge.pendingRequestId || typeof data.reply !== "string"))
+                    || (bridge.operation === "voice-correct" && (data.request_id !== bridge.pendingRequestId || typeof data.text !== "string"))
                     || (bridge.operation === "clear" && data.cleared !== true))) {
                     bridge.fail("La respuesta no corresponde a la solicitud.")
                     return
@@ -76,9 +79,11 @@ Item {
                         endpoint: data.advanced_endpoint || "", keySet: data.advanced_key_set === true
                     })
                     else if (bridge.operation === "models") bridge.modelsFinished(data.provider, data.models || [])
+                    else if (bridge.operation === "chats") bridge.chatsFinished(data)
+                    else if (bridge.operation === "voice-correct") bridge.voiceCorrectionFinished(data.request_id, data.text)
                     else if (bridge.operation === "chat") {
                         if (data.requires_approval === true) {
-                            if (!["send", "apply"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
+                            if (!["send", "apply", "launch", "search"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
                                 bridge.operationFailed("chat", data.request_id, "Solicitud de autorización incompleta. Actualiza kored.")
                                 return
                             }
@@ -117,6 +122,9 @@ Item {
     }
 
     function health() { call("health", null) }
+    function voiceCorrect(requestId, text) {
+        call("voice-correct", {request_id: requestId, text: text})
+    }
     function chat(sessionId, requestId, message, decision, token, resumeAfter) {
         if (typeof decision === "boolean" || (decision && !token)) {
             operationFailed("chat", requestId, "El panel y el puente tienen versiones distintas. Reinicia el panel de Kore.")
@@ -128,6 +136,7 @@ Item {
         call("chat", payload)
     }
     function clear(sessionId) { call("clear", {session_id: sessionId}) }
+    function chats(payload) { call("chats", payload) }
     function settings() { call("settings", null) }
     function saveSettings(provider, model, endpoint, apiKey, advancedOnly) {
         call("save-settings", {provider: provider, model: model, endpoint: endpoint, advanced_only: advancedOnly === true, api_key: apiKey === "" ? null : apiKey})

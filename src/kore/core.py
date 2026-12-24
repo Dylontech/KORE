@@ -6,23 +6,33 @@ import secrets
 import time
 from typing import Any
 
+from . import history
+from .apps import AppError, Launch, LaunchGroup, parse_launch
 from .config import API_TIMEOUT, OLLAMA_TIMEOUT
+from .contracts import ChatsRequest
 from .files import FileError, Proposal, parse_action
 from .providers import ADVANCED_PROMPT, ExternalProvider, ProviderError, RoutedProvider
+from .web import search_query, web_search
 
 
 @dataclass(frozen=True)
 class Approval:
     request_id: str
     message: str
-    planner: ExternalProvider
+    planner: ExternalProvider | None = None
     proposal: Proposal | None = None
+    launch: Launch | LaunchGroup | None = None
     local_timeout: bool = False
+    web_query: str | None = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
 
     @property
     def kind(self):
+        if self.web_query:
+            return "search"
+        if self.launch:
+            return "launch"
         return "apply" if self.proposal else "send"
 
     def matches(self, request_id, message, decision, token, external_approved):
@@ -37,6 +47,9 @@ class Approval:
         )
 
     def describe(self, provider) -> tuple[str, str]:
+        if self.launch:
+            return self.launch.describe()
+        assert self.planner is not None
         model = f"{self.planner.name} · {self.planner.model}"
         if self.proposal:
             return (
@@ -51,6 +64,13 @@ class Approval:
             current = getattr(local, "model", None) or local.name
             prefix = "Ollama agotó el tiempo de espera. Si aceptas, cambiaré" if self.local_timeout else "Cambiaré"
             notice = f"{prefix} temporalmente de {current} a {model}."
+        if self.web_query:
+            return (
+                notice,
+                f"Enviaré solo esta consulta a {self.planner.url} para buscar en internet, "
+                "sin historial ni archivos. El proveedor puede realizar varias búsquedas "
+                "y cobrar por el uso de la API.\n\n" + self.web_query,
+            )
         return (
             notice,
             f"Esta tarea puede implicar cambios en el sistema. Enviaré solo este mensaje "
@@ -71,6 +91,7 @@ class Session:
     results: OrderedDict[str, Turn] = field(default_factory=OrderedDict)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     pending: Approval | None = None
+    resume_after: str | None = None
 
 
 class ConversationStore:
@@ -78,14 +99,65 @@ class ConversationStore:
         self.provider = provider
         self.sessions: OrderedDict[str, Session] = OrderedDict()
 
+    def manage_chats(self, request: ChatsRequest) -> dict:
+        if request.action == "list":
+            return {"chats": history.list_chats()}
+        if request.action == "dismiss":
+            # Hiding the panel drops its temporary context and any unanswered
+            # permission. Never erase a saved transcript on window close.
+            if request.source_id:
+                self.sessions.pop(request.source_id, None)
+            if request.chat_id in self.sessions:
+                self.sessions[request.chat_id].pending = None
+            return {}
+        chat_id = request.source_id if request.action == "create" else request.chat_id
+        session = self.sessions.get(chat_id) if chat_id else None
+        if session and session.lock.locked():
+            raise ProviderError("busy", "Espera a que termine la respuesta de este chat.")
+        if request.action == "create":
+            title = request.title.strip()
+            if not title or (request.entries and not request.source_id):
+                raise ProviderError("invalid_request", "Indica el nombre y origen del chat.")
+            if request.source_id and not request.entries:
+                raise ProviderError("invalid_request", "No hay mensajes con respuesta para guardar.")
+            if session and session.pending:
+                raise ProviderError("busy", "Completa la autorización antes de guardar el chat.")
+            chat_id = history.create(
+                title, request.entries, session.results if session else {},
+                history.context_key(self.provider),
+            )
+            if request.source_id:
+                self.sessions.pop(request.source_id, None)
+        elif not chat_id:
+            raise ProviderError("invalid_request", "Elige un chat guardado.")
+        elif request.action == "delete":
+            history.delete(chat_id)
+            self.sessions.pop(chat_id, None)
+            return {"chat_id": chat_id}
+        elif session:
+            # Opening a transcript never revives a pending permission.
+            session.pending = None
+        return history.open_chat(chat_id)
+
+    def _saved_turns(self, chat_id: str, after: str | None = None) -> OrderedDict[str, Turn]:
+        key = history.context_key(self.provider)
+        return OrderedDict(
+            (row["turn_id"], Turn(row["question"], (row["answer"], "neutral", self.provider.name),
+                                  row["context_key"] == key))
+            for row in history.recent(chat_id, after)
+        )
+
     def _session(self, session_id: str) -> Session:
         if session_id not in self.sessions:
+            session = Session()
+            if session_id.startswith("saved-"):
+                session.results = self._saved_turns(session_id)
             if len(self.sessions) >= 32:
                 oldest = next((key for key, s in self.sessions.items() if not s.lock.locked()), None)
                 if oldest is None:
                     raise ProviderError("busy", "Todas las sesiones están ocupadas.")
                 del self.sessions[oldest]
-            self.sessions[session_id] = Session()
+            self.sessions[session_id] = session
         self.sessions.move_to_end(session_id)
         return self.sessions[session_id]
 
@@ -113,12 +185,14 @@ class ConversationStore:
 
             conversational = not (decision or approval_id or external_approved)
             if not conversational:
-                if (not pending or pending.planner is not self.provider.external
+                if (not pending or (not pending.launch and pending.planner is not self.provider.external)
                         or not pending.matches(request_id, message, decision, approval_id, external_approved)):
                     raise ProviderError("approval_invalid", "Autorización inválida o vencida. Vuelve a solicitarla.")
                 session.pending = None
                 if decision == "cancel":
-                    result = ("Solicitud cancelada. No hice cambios.", "neutral", self.provider.name)
+                    reply = ("Búsqueda cancelada. No envié tu consulta." if pending.web_query
+                             else "Solicitud cancelada. No hice cambios.")
+                    result = (reply, "neutral", self.provider.name)
                 else:
                     result = await self._approved(pending, request_id)
                     if self.sessions.get(session_id) is not session:
@@ -130,18 +204,35 @@ class ConversationStore:
                 if pending and pending.request_id == request_id:
                     return pending
                 session.pending = None
+                session.resume_after = resume_after
+                context = session.results
                 if resume_after is not None:
-                    # Do not replay or resend text from the panel. If the preceding turn
-                    # expired or the provider changed, there is no earlier context to keep.
-                    while session.results and next(reversed(session.results)) != resume_after:
-                        session.results.popitem()
+                    if session_id.startswith("saved-"):
+                        context = self._saved_turns(session_id, resume_after)
+                    else:
+                        while session.results and next(reversed(session.results)) != resume_after:
+                            session.results.popitem()
                 if isinstance(self.provider, RoutedProvider):
+                    query = search_query(message)
+                    if query:
+                        api = self.provider.require_external()
+                        session.pending = Approval(request_id, message, api, web_query=query)
+                        return session.pending
+                    try:
+                        launch = await parse_launch(message)
+                    except AppError as exc:
+                        raise ProviderError("app_error", str(exc)) from exc
+                    if self.sessions.get(session_id) is not session:
+                        raise ProviderError("approval_invalid", "La sesión cambió.")
+                    if launch:
+                        session.pending = Approval(request_id, message, launch=launch)
+                        return session.pending
                     planner = self.provider.planner(message)
                     if planner:
                         session.pending = Approval(request_id, message, planner)
                         return session.pending
                 turns = []
-                for turn in session.results.values():
+                for turn in context.values():
                     # Never leak rejected messages or local file paths to a later chat API.
                     if turn.conversational:
                         turns.append({"role": "user", "content": turn.message})
@@ -162,6 +253,15 @@ class ConversationStore:
                     return session.pending
                 result = reply, emotion, source
 
+            if session_id.startswith("saved-") and self.sessions.get(session_id) is session:
+                key = history.context_key(self.provider) if conversational else None
+                try:
+                    history.append(session_id, request_id, message, result[0], session.resume_after, key)
+                    if session.resume_after is not None:
+                        session.results = self._saved_turns(session_id)
+                except ProviderError as exc:
+                    # An approved action may already have run. Never suggest retrying it.
+                    result = (result[0] + "\n\n" + exc.message, result[1], result[2])
             session.results[request_id] = Turn(message, result, conversational)
             if len(session.results) > 10:
                 session.results.popitem(last=False)
@@ -175,6 +275,17 @@ class ConversationStore:
             raise ProviderError("timeout", "Se agotó el tiempo de respuesta. Vuelve a intentarlo.") from exc
 
     async def _approved(self, pending: Approval, request_id: str):
+        if pending.launch:
+            try:
+                reply = await asyncio.to_thread(pending.launch.apply)
+            except AppError as exc:
+                raise ProviderError("app_error", str(exc)) from exc
+            return reply, "neutral", self.provider.name
+        assert pending.planner is not None
+        if pending.web_query:
+            # Search output is display-only: never pass it through the file action parser.
+            answer = await web_search(pending.planner, pending.web_query)
+            return answer, "neutral", pending.planner.name
         try:
             if pending.proposal:
                 reply = await asyncio.to_thread(pending.proposal.apply)
@@ -206,4 +317,6 @@ class ConversationStore:
             raise ProviderError("file_error", message) from exc
 
     def clear(self, session_id: str) -> None:
+        if session_id.startswith("saved-"):
+            history.clear(session_id)
         self.sessions.pop(session_id, None)

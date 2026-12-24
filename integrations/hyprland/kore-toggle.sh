@@ -4,7 +4,13 @@ set -eu
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 shell_file="$script_dir/../../ui/quickshell/shell.qml"
 
-if qs ipc --path "$shell_file" call kore toggle >/dev/null 2>&1; then
+if [[ ${1:-} == --voice ]]; then
+    if status=$(qs ipc --path "$shell_file" call kore startVoice 2>/dev/null); then
+        printf '%s\n' "$status"
+        exit 0
+    fi
+    export KORE_UI_MOCK=0 KORE_START_HIDDEN=1
+elif qs ipc --path "$shell_file" call kore toggle >/dev/null 2>&1; then
     exit 0
 fi
 
@@ -21,4 +27,9 @@ if [[ ${KORE_UI_MOCK:-1} == 0 ]]; then
     fi
 fi
 
+if [[ ${1:-} == --voice ]]; then
+    # A hot reload must not turn a muted microphone back on.
+    qs -n -d -p "$shell_file"
+    exec qs ipc --path "$shell_file" call kore startVoice
+fi
 exec qs -p "$shell_file"

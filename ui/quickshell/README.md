@@ -16,6 +16,23 @@ La ventana es independiente y no modifica end-4 ni Hyprland. El transporte real 
 `korectl` y `kored` estén en `PATH`; el atajo intenta arrancar `kored` automáticamente si no
 encuentra una instancia activa.
 
+## Voz opcional
+
+Tras [preparar Vosk y PipeWire](../../README.md#micrófono-y-oye-kore), pulsa
+**Activar mic.** en el panel real o inicia `./integrations/hyprland/kore-toggle.sh --voice`
+desde la raíz para esperar con la ventana oculta. Di **«Oye Kore»**, espera
+**Te escucho** y dicta un mensaje. La transcripción se agrega al editor para
+revisarla antes de pulsar **Enviar**; el borrador existente se conserva.
+También puedes pulsar el icono de micrófono junto a **Enviar** para dictar una
+frase sin «Oye Kore». Si el micrófono estaba apagado, se apaga al terminar o
+cancelar el dictado; si ya estaba activo, vuelve al modo de espera.
+Si el chat usa una API externa, solo el texto se envía a ese proveedor para
+corregirlo; el audio y el historial permanecen locales. Revisa el resultado en
+el editor: Kore no lo envía automáticamente.
+Para cada permiso, enfoca el aviso y di la frase que muestra o **«rechazo»**.
+Ocultar la ventana cancela el dictado y los permisos, pero no la escucha de
+activación. Usa **Apagar mic.** para detenerla.
+
 ## Configuración y reapertura
 
 El botón `⚙` abre la configuración de proveedor. Permite seleccionar `ollama`, `deepseek`,
@@ -29,7 +46,30 @@ para tareas avanzadas** y guarda un modelo remoto. En el panel real, pide por ej
 Cancelar no modifica archivos. El modo Simulación no realiza operaciones.
 Consulta el [alcance y la papelera](../../README.md#cambios-de-archivos-con-autorización).
 
-La ventana se oculta al cerrarla para conservar la sesión y expone el IPC `kore toggle`.
+En modo real, **Web** añade `/web` a tu borrador sin enviarlo. Prueba
+`/web noticias de Linux`, pulsa **Enviar** y revisa la API, el modelo y la consulta
+antes de pulsar **Buscar en internet** o **Ctrl+Enter**. Para cancelar, pulsa
+**Cancelar** o **Esc**. Si no hay otro borrador, la consulta vuelve al editor para
+que puedas corregirla o reenviarla. No se envían archivos ni historial. Pulsa
+una cita o una URL en **Fuentes web** para ver la dirección y confirmar si quieres
+abrirla. Consulta [configuración y privacidad](../../README.md#buscar-en-internet).
+
+La ventana se oculta al cerrarla y expone el IPC `kore toggle`. Al reabrirla
+siempre aparece un **Chat temporal** vacío, no el último chat guardado.
+
+- En **Chats**, escribe un nombre y pulsa **Guardar conversación** o Enter para
+  conservar los mensajes con respuesta del temporal. Para crear uno sin historial,
+  desmarca la casilla de mensajes y pulsa **Crear chat vacío**.
+- La lista muestra el número de mensajes o **Sin mensajes**. Pulsa el nombre
+  para abrir el historial, incluso si ya es el chat actual. Si creaste uno vacío,
+  puedes volver al temporal mientras el panel siga abierto. Cada chat conserva su
+  propio borrador hasta que ocultas el panel. Al ocultarlo se descartan los
+  borradores, el temporal y los permisos pendientes.
+- **Limpiar** vacía solo la conversación actual. **Eliminar** quita un chat
+  guardado y sus mensajes, previa confirmación.
+- En Simulación, los chats con nombre solo existen mientras corre el proceso.
+  En modo real, se guardan [localmente en SQLite](../../README.md#chats-temporales-y-guardados).
+
 Para probar la copia aislada con `Ctrl+Super+Alt+K` en Hyprland, agrega a tu configuración activa:
 
 ```ini
@@ -42,13 +82,20 @@ probar el backend real, inicia el atajo con `KORE_UI_MOCK=0`.
 
 ## Mejoras del panel 0.1
 
-- `Copiar` copia cada respuesta de Kore al portapapeles.
+- **Copiar** copia la respuesta completa. Si hay bloques de código o texto,
+  **Copiar bloque** copia solo su contenido, sin el nombre del lenguaje ni los
+  delimitadores Markdown. **Copiar todo** conserva la respuesta original completa.
+  Los bloques se muestran como texto literal, incluso si contienen HTML.
+- «Abre Steam» o «abre otra ventana de VS Code» muestra una confirmación local
+  **Abrir** / **Cancelar**. No hace falta configurar una API para lanzar programas.
 - `Editar` permite corregir cualquier mensaje propio, incluso si falló. `Reenviar`
   (Ctrl+Enter) retoma la conversación desde ahí y sustituye los mensajes posteriores.
   Cancelar conserva el original y el borrador. Editar no revierte cambios en archivos
   ni reutiliza autorizaciones.
 - `Limpiar` pide confirmación antes de borrar la conversación.
-- El historial tiene barra de desplazamiento y se desplaza al final al añadir mensajes.
+- La barra a la derecha permanece visible cuando el historial no cabe en el panel.
+  Arrástrala o usa la rueda para revisar mensajes. Una respuesta nueva no te saca
+  de lo que estás leyendo; pulsa **↓ Al final** para volver al último mensaje.
 - Los controles tienen nombres accesibles y el editor permite seleccionar texto.
 - Los errores de servicio muestran `Reintentar`; el botón distingue entre recuperar el servicio y repetir el último mensaje.
 - El transporte CLI informa JSON inválido, errores del servicio y salidas no exitosas de `korectl`.

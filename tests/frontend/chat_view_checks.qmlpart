@@ -1,0 +1,118 @@
+    QtTest.TestEvent { id: pointer }
+    Timer {
+        interval: 120
+        repeat: true
+        running: true
+        property int step: 0
+        readonly property string html: "<form>\n  <input type=\"email\">\n\n  <button>Continuar</button>\n</form>"
+        readonly property string note: "  Mantén los espacios  \n\t¡Hola!\n```"
+        readonly property string reply: "Ejemplo:\n\n```html\n" + html + "\n```\n\nNota:\n~~~~\n" + note + "\n~~~~\nFin."
+
+        function check(ok, description) {
+            if (ok) return
+            console.error("Paso", step - 1, description)
+            running = false
+            Qt.quit()
+            throw Error(description)
+        }
+        function buttons(item, label) {
+            if (!item || !item.visible) return []
+            if (item.text === label && item.click) return [item]
+            let matches = []
+            for (const child of item.children) matches = matches.concat(buttons(child, label))
+            return matches
+        }
+        function linkedTextView(item) {
+            if (!item) return null
+            if (item.linked === true) return item
+            for (const child of item.children) {
+                const view = linkedTextView(child)
+                if (view) return view
+            }
+            return null
+        }
+        function receive(id, text) {
+            messages.append({author: "Tú", body: "Ejemplo", pending: true, error: false,
+                             edited: false, turnId: id})
+            pendingRequestId = id
+            addReply(sessionId, id, text, "fake")
+        }
+        onTriggered: {
+            switch (step++) {
+            case 0:
+                window.width = 360
+                window.height = 600
+                composer.text = "Hola, Kore"
+                sendMessage()
+                composer.text = "borrador"
+                break
+            case 1:
+                check(!historyBar.visible && !latestButton.visible, "historial corto")
+                const plain = history.itemAtIndex(1)
+                check(buttons(plain, "Copiar bloque").length === 0, "texto normal sin botones extra")
+                buttons(plain, "Copiar")[0].click()
+                check(Quickshell.clipboardText === messages.get(1).body, "respuesta normal")
+                receive("mixed", reply)
+                break
+            case 2:
+                check(history.atYEnd && historyBar.visible && historyBar.interactive, "barra al final")
+                check(historyBar.contentItem.height > 0 && historyBar.contentItem.opacity > 0, "barra visible")
+                const answer = history.itemAtIndex(3)
+                check(answer.width <= historyBar.x, "barra fuera del mensaje")
+                const blocks = buttons(answer, "Copiar bloque")
+                check(blocks.length === 2, "dos bloques independientes")
+                blocks[0].click()
+                check(Quickshell.clipboardText === html, "HTML literal sin delimitadores")
+                blocks[1].click()
+                check(Quickshell.clipboardText === note, "sangría y delimitadores internos")
+                buttons(answer, "Copiar todo")[0].click()
+                check(Quickshell.clipboardText === reply && messages.get(3).body === reply, "respuesta íntegra")
+                check(composer.text === "borrador", "copiar no cambia el borrador")
+                historyBar.position = 0
+                break
+            case 3:
+                check(history.atYBeginning && latestButton.visible, "subir al inicio")
+                receive("new", "Respuesta más reciente")
+                break
+            case 4:
+                check(history.atYBeginning && latestButton.visible, "la respuesta no interrumpe la lectura")
+                latestButton.click()
+                break
+            case 5:
+                check(history.atYEnd && !latestButton.visible, "volver al final")
+                const entries = []
+                for (let i = 0; i < 40; ++i)
+                    entries.push({turn_id: "id" + i, question: "Pregunta", answer: i % 3 ? "Respuesta" : reply})
+                switchChat("saved-check", "Largo", entries, false)
+                break
+            case 6:
+                check(history.atYEnd && historyBar.visible, "abrir historial largo")
+                historyBar.position = 0
+                break
+            case 7:
+                check(history.atYBeginning, "inicio del chat guardado")
+                latestButton.click()
+                break
+            case 8:
+                check(history.atYEnd, "volver al último bloque después de recrear los mensajes")
+                check(buttons(history.itemAtIndex(79), "Copiar bloque").length === 2, "bloques en guardados")
+                messages.clear()
+                receive("web", "Texto[1] <b>literal</b>\n\nFuentes web:\n[1] Arch Linux\nhttps://archlinux.org/")
+                break
+            case 9:
+                const linked = linkedTextView(history.itemAtIndex(1))
+                check(linked && linked.getText(0, linked.length).includes("<b>literal</b>"), "HTML escapado")
+                const rect = linked.positionToRectangle(6)
+                check(!sourceDialog.visible, "no abre enlaces automáticamente")
+                pointer.mouseClick(linked, rect.x + 2, rect.y + rect.height / 2, Qt.LeftButton, Qt.NoModifier, 5)
+                break
+            case 10:
+                check(sourceDialog.visible && sourceDialog.address === "https://archlinux.org/", "revisar la cita")
+                sourceDialog.reject()
+                buttons(history.itemAtIndex(1), "Copiar")[0].click()
+                check(Quickshell.clipboardText === messages.get(1).body, "copiar con fuentes sin formato HTML")
+                console.log("PANEL_OK")
+                Qt.quit()
+            }
+        }
+    }

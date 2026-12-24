@@ -15,7 +15,7 @@ class ChatRequest(StrictModel):
     resume_after: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{0,64}$")
     external_approved: StrictBool = False
     approval_id: str | None = Field(None, min_length=1, max_length=128)
-    decision: Literal["send", "apply", "cancel"] | None = None
+    decision: Literal["send", "apply", "launch", "search", "cancel"] | None = None
 
 
 class ClearRequest(StrictModel):
@@ -34,7 +34,7 @@ class ChatResponse(StrictModel):
     approval_reason: str | None = None
     approval_scope: str | None = None
     approval_id: str | None = None
-    approval_kind: Literal["send", "apply"] | None = None
+    approval_kind: Literal["send", "apply", "launch", "search"] | None = None
 
 
 class HealthResponse(StrictModel):
@@ -76,8 +76,33 @@ class ModelsResponse(StrictModel):
     models: list[str]
 
 
+class VoiceCorrectionRequest(StrictModel):
+    request_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class VoiceCorrectionResponse(StrictModel):
+    ok: Literal[True] = True
+    request_id: str
+    text: str = Field(min_length=1, max_length=2000)
+
+
 class ClearResponse(StrictModel):
     ok: Literal[True] = True
     session_id: str
     cleared: Literal[True] = True
 
+
+class ChatEntry(StrictModel):
+    turn_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    question: str = Field(min_length=1, max_length=4000)
+    answer: str
+    edited: bool = False
+
+
+class ChatsRequest(StrictModel):
+    action: Literal["list", "create", "open", "delete", "dismiss"]
+    chat_id: str | None = Field(None, pattern=r"^saved-[a-f0-9]{32}$")
+    title: str = Field("", max_length=80)
+    source_id: str | None = Field(None, pattern=r"^panel-[A-Za-z0-9_-]{1,58}$")
+    entries: list[ChatEntry] = Field(default_factory=list)

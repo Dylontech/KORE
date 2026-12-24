@@ -4,7 +4,15 @@ from httpx import ASGITransport, AsyncClient
 from kore.api import create_app
 from kore.config import Settings, load_settings
 from kore.core import ConversationStore
-from kore.providers import ExternalProvider, FakeProvider, OllamaProvider, ProviderError, RoutedProvider, _visible_reply
+from kore.providers import (
+    VOICE_CORRECTION_PROMPT,
+    ExternalProvider,
+    FakeProvider,
+    OllamaProvider,
+    ProviderError,
+    RoutedProvider,
+    _visible_reply,
+)
 
 
 @pytest.fixture
@@ -34,6 +42,54 @@ async def test_invalid_input_and_literal_text(app):
         assert response.json()["reply"] == "Prueba local: <b>hola</b>"
         extra = {"session_id": "p", "request_id": "r2", "message": "ok", "extra": True}
         assert (await client.post("/v1/chat", json=extra)).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_voice_correction_uses_only_selected_external_provider(monkeypatch):
+    seen = []
+    provider = RoutedProvider(
+        ExternalProvider("https://api.example/v1", "model", "secret", "deepseek"),
+        None,
+    )
+
+    async def complete(self, turns, *, prompt):
+        seen.append((self, turns, prompt))
+        return "abre Steam, Clone Hero y Chrome", "neutral"
+
+    monkeypatch.setattr(ExternalProvider, "complete", complete)
+    async with AsyncClient(transport=ASGITransport(app=create_app(provider)), base_url="http://test") as client:
+        request = {"request_id": "voice-1", "text": "abre es tim, clone hero y chrome"}
+        response = await client.post("/v1/voice-correct", json=request)
+        assert response.status_code == 200
+        assert response.json() == {
+            "ok": True,
+            "request_id": "voice-1",
+            "text": "abre Steam, Clone Hero y Chrome",
+        }
+        assert seen == [
+            (
+                provider.local,
+                [{"role": "user", "content": request["text"]}],
+                VOICE_CORRECTION_PROMPT,
+            )
+        ]
+        oversize = await client.post(
+            "/v1/voice-correct",
+            json={"request_id": "bad", "text": "x" * 2001},
+        )
+        assert oversize.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_voice_correction_does_not_forward_to_unselected_external_provider():
+    provider = RoutedProvider(
+        FakeProvider(),
+        ExternalProvider("https://api.example/v1", "model", "secret", "deepseek"),
+    )
+    async with AsyncClient(transport=ASGITransport(app=create_app(provider)), base_url="http://test") as client:
+        response = await client.post("/v1/voice-correct", json={"request_id": "voice-1", "text": "hola"})
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "external_not_configured"
 
 
 def test_ollama_reasoning_is_not_visible():

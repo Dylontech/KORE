@@ -5,9 +5,27 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .config import api_key_for, credential_key, default_endpoint, save_settings
-from .contracts import ChatRequest, ChatResponse, ClearRequest, ClearResponse, HealthResponse, ModelsRequest, ModelsResponse, SettingsResponse, SettingsUpdate
+from .contracts import (
+    ChatRequest,
+    ChatResponse,
+    ChatsRequest,
+    ClearRequest,
+    ClearResponse,
+    HealthResponse,
+    ModelsRequest,
+    ModelsResponse,
+    SettingsResponse,
+    SettingsUpdate,
+    VoiceCorrectionRequest,
+    VoiceCorrectionResponse,
+)
 from .core import Approval, ConversationStore
-from .providers import ProviderError
+from .providers import (
+    VOICE_CORRECTION_PROMPT,
+    ExternalProvider,
+    ProviderError,
+    RoutedProvider,
+)
 
 
 def create_app(provider) -> FastAPI:
@@ -125,34 +143,73 @@ def create_app(provider) -> FastAPI:
             raise HTTPException(status_code=status, detail={"code": exc.code, "message": exc.message, "retryable": exc.code in {"timeout", "provider_unavailable"}}) from exc
         return ModelsResponse(provider=request.provider, models=models)
 
+    @app.post("/v1/voice-correct", response_model=VoiceCorrectionResponse)
+    async def correct_voice(request: VoiceCorrectionRequest):
+        text = request.text.strip()
+        if not text:
+            raise HTTPException(
+                422,
+                {"code": "invalid_request", "message": "La transcripción está vacía.", "retryable": False},
+            )
+        selected = provider.local if isinstance(provider, RoutedProvider) else provider
+        if not isinstance(selected, ExternalProvider):
+            raise ProviderError(
+                "external_not_configured",
+                "La corrección de voz requiere un proveedor externo de chat.",
+            )
+        corrected, _ = await selected.complete(
+            [{"role": "user", "content": text}],
+            prompt=VOICE_CORRECTION_PROMPT,
+        )
+        corrected = corrected.strip()
+        if not corrected or len(corrected) > 2000:
+            raise ProviderError(
+                "invalid_response",
+                "El proveedor devolvió una corrección vacía o demasiado larga.",
+            )
+        return VoiceCorrectionResponse(request_id=request.request_id, text=corrected)
+
+    @app.post("/v1/chats")
+    async def chats(request: ChatsRequest):
+        return {"ok": True, "action": request.action, **store.manage_chats(request)}
+
     @app.post("/v1/chat", response_model=ChatResponse)
     async def chat(request: ChatRequest):
         message = request.message.strip()
         if not message:
             raise HTTPException(status_code=422, detail={"code": "invalid_request", "message": "El mensaje no puede estar vacío.", "retryable": False})
-        try:
-            result = await store.chat(
-                request.session_id, request.request_id, message, request.external_approved,
-                request.approval_id, request.decision, resume_after=request.resume_after,
+        result = await store.chat(
+            request.session_id, request.request_id, message, request.external_approved,
+            request.approval_id, request.decision, resume_after=request.resume_after,
+        )
+        if isinstance(result, Approval):
+            reason, scope = result.describe(provider)
+            return ChatResponse(
+                session_id=request.session_id, request_id=request.request_id,
+                reply=reason, provider=provider.name, emotion="neutral",
+                requires_approval=True, approval_reason=reason, approval_scope=scope,
+                approval_kind=result.kind, approval_id=result.token,
             )
-            if isinstance(result, Approval):
-                reason, scope = result.describe(provider)
-                return ChatResponse(
-                    session_id=request.session_id, request_id=request.request_id,
-                    reply=reason, provider=provider.name, emotion="neutral",
-                    requires_approval=True, approval_reason=reason, approval_scope=scope,
-                    approval_kind=result.kind, approval_id=result.token,
-                )
-            reply, emotion, source = result
-        except ProviderError as exc:
-            status = {"approval_invalid": 409, "file_error": 409, "busy": 409, "request_conflict": 409, "model_missing": 503, "provider_unavailable": 503, "timeout": 504, "invalid_response": 502, "external_not_configured": 503, "external_auth": 502}.get(exc.code, 500)
-            raise HTTPException(status_code=status, detail={"code": exc.code, "message": exc.message, "retryable": exc.code in {"busy", "provider_unavailable", "timeout"}}) from exc
+        reply, emotion, source = result
         return ChatResponse(session_id=request.session_id, request_id=request.request_id, reply=reply, provider=source, emotion=emotion)
 
     @app.post("/v1/clear", response_model=ClearResponse)
     async def clear(request: ClearRequest):
         store.clear(request.session_id)
         return ClearResponse(session_id=request.session_id)
+
+    @app.exception_handler(ProviderError)
+    async def provider_error(_request: Request, exc: ProviderError):
+        status = {
+            "app_error": 409, "approval_invalid": 409, "file_error": 409, "busy": 409,
+            "request_conflict": 409, "model_missing": 503, "provider_unavailable": 503,
+            "timeout": 504, "invalid_response": 502, "external_not_configured": 503,
+            "external_auth": 502, "chat_missing": 404, "invalid_request": 422,
+        }.get(exc.code, 500)
+        return JSONResponse(status_code=status, content={"ok": False, "request_id": None, "error": {
+            "code": exc.code, "message": exc.message,
+            "retryable": exc.code in {"busy", "provider_unavailable", "timeout"},
+        }})
 
     @app.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException):

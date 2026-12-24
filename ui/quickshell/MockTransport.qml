@@ -7,6 +7,7 @@ QtObject {
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
+    signal chatsFinished(var data)
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced)
     signal modelsFinished(string provider, var models)
 
@@ -14,14 +15,46 @@ QtObject {
         healthFinished(true, "fake")
     }
 
-    function chat(sessionId, requestId, message) {
+    property var library: ({})
+
+    function chats(payload) {
+        const action = payload.action
+        if (action === "dismiss") return
+        if (action === "list") {
+            const chats = Object.values(library).map(chat => ({
+                chat_id: chat.chat_id, title: chat.title, message_count: chat.entries.length * 2
+            }))
+            chatsFinished({action, chats})
+            return
+        }
+        let id = payload.chat_id
+        if (action === "delete") {
+            delete library[id]
+            chatsFinished({action, chat_id: id})
+            return
+        }
+        if (action === "create") {
+            id = "saved-" + Date.now()
+            library[id] = {chat_id: id, title: payload.title, entries: payload.entries || []}
+        }
+        chatsFinished({action, chat_id: id, title: library[id].title, entries: library[id].entries})
+    }
+
+    function chat(sessionId, requestId, message, decision, token, resumeAfter) {
         const reply = message === "Hola, Kore"
             ? "¡Hola! ¿En qué trabajamos hoy?"
             : "Prueba local: " + message
+        const saved = library[sessionId]
+        if (saved) {
+            const edited = typeof resumeAfter === "string"
+            if (edited) saved.entries.length = saved.entries.findIndex(e => e.turn_id === resumeAfter) + 1
+            saved.entries.push({turn_id: requestId, question: message, answer: reply, edited})
+        }
         chatFinished(sessionId, requestId, reply, "fake")
     }
 
     function clear(sessionId) {
+        if (library[sessionId]) library[sessionId].entries = []
         clearFinished(sessionId)
     }
 
