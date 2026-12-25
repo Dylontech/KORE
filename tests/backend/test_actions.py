@@ -36,23 +36,17 @@ async def post(client, **changes):
 
 async def propose(client):
     response = (await post(client)).json()
-    assert response["approval_kind"] == "send"
-    second = (await post(client, decision="send", approval_id=response["approval_id"])).json()
-    assert second["approval_kind"] == "apply"
-    assert second["approval_id"] != response["approval_id"]
-    return second
+    assert response["approval_kind"] == "apply"
+    return response
 
 
-async def test_two_consents_and_idempotency(chat, tmp_path):
+async def test_changes_need_one_consent_and_run_once(chat, tmp_path):
     client, calls, _ = chat
     await post(client, request_id="previous", message="algo privado")
     assert (await post(client, external_approved=True)).status_code == 409
-    first = (await post(client)).json()
-    assert "Cambiaré" in first["approval_reason"] and "large" in first["approval_reason"]
-    assert "secret" not in str(first)
-    assert not calls
-    assert (await post(client, decision="apply", approval_id=first["approval_id"])).status_code == 409
     second = await propose(client)
+    assert "large" in second["approval_reason"] and "secret" not in str(second)
+    assert (await post(client)).json() == second
     path = tmp_path / "notas.txt"
     assert str(path) in second["approval_scope"] and "hola" in second["approval_scope"]
     assert calls == [[{"role": "user", "content": REQUEST["message"]}]]
@@ -60,9 +54,10 @@ async def test_two_consents_and_idempotency(chat, tmp_path):
     approval = {"decision": "apply", "approval_id": second["approval_id"]}
     for change in [
         {"session_id": "another"}, {"request_id": "changed"}, {"message": "otro"},
-        {"approval_id": first["approval_id"]}, {"decision": "send"},
+        {"approval_id": "bad"}, {"decision": "launch"},
     ]:
         assert (await post(client, **{**approval, **change})).status_code == 409
+    assert (await post(client, **{**approval, "decision": "send"})).status_code == 422
     assert (await post(client, external_approved=True)).status_code == 409
     assert (await post(client, decision="apply", approval_id=second["approval_id"], path="otro")).status_code == 422
     assert not path.exists()
@@ -75,15 +70,13 @@ async def test_two_consents_and_idempotency(chat, tmp_path):
     assert normal["provider"] == "fake" and len(calls) == 1
 
 
-@pytest.mark.parametrize("stage", ["send", "apply"])
-async def test_rejection_is_final(chat, tmp_path, stage):
+async def test_rejection_is_final(chat, tmp_path):
     client, calls, _ = chat
-    pending = (await post(client)).json() if stage == "send" else await propose(client)
-    token = pending["approval_id"]
+    token = (await propose(client))["approval_id"]
     result = (await post(client, decision="cancel", approval_id=token)).json()
     assert "cancelada" in result["reply"]
-    assert (await post(client, decision=stage, approval_id=token)).json() == result
-    assert len(calls) == int(stage == "apply")
+    assert (await post(client, decision="apply", approval_id=token)).json() == result
+    assert len(calls) == 1
     assert not list(tmp_path.iterdir())
 
 
@@ -98,7 +91,7 @@ async def test_approval_invalidation(chat, reason, tmp_path, monkeypatch):
         now = kore.core.time.monotonic()
         monkeypatch.setattr(kore.core.time, "monotonic", lambda: now + 301)
     elif reason == "settings":
-        await client.put("/v1/settings", json={"provider": "ollama", "model": "small"})
+        await client.put("/v1/settings", json={"provider": "gpt", "model": "small"})
     else:
         await post(client, request_id="other", message="hola")
     assert (await post(client, decision="apply", approval_id=token)).status_code == 409
@@ -122,8 +115,7 @@ async def test_unsafe_proposals_fail_closed(chat, plan, tmp_path):
     (tmp_path / "folder").mkdir()
     (tmp_path / "link").symlink_to("folder")
     (tmp_path / "linked").symlink_to(tmp_path.parent)
-    token = (await post(client)).json()["approval_id"]
-    response = await post(client, decision="send", approval_id=token)
+    response = await post(client)
     assert response.json()["error"]["code"] == "file_error"
     assert (tmp_path / "link").is_symlink()
 
@@ -174,33 +166,46 @@ def test_conflict_prevents_writes(monkeypatch, tmp_path, change):
     assert path.read_text() != "new"
 
 
-async def test_advanced_settings_keep_local_chat_and_custom_key(chat, monkeypatch):
+async def test_advanced_settings_keep_chat_and_custom_key(chat, monkeypatch):
     client, _, _ = chat
     monkeypatch.delenv("KORE_PROVIDER", raising=False)
-    await client.put("/v1/settings", json={"provider": "ollama", "model": "small"})
-    assert (await post(client)).json()["error"]["code"] == "external_not_configured"
+    await client.put("/v1/settings", json={"provider": "deepseek", "model": "small"})
     response = await client.put("/v1/settings", json={
         "provider": "gemini", "model": "advanced", "endpoint": "https://api.example/v1",
         "api_key": "dummy", "advanced_only": True,
     })
-    assert response.json()["provider"] == "ollama" and response.json()["advanced_key_set"]
+    assert response.json()["provider"] == "deepseek" and response.json()["advanced_key_set"]
     assert "dummy" not in response.text
     provider = RoutedProvider(FakeProvider(), None)
     provider.configure(load_settings())
-    assert provider.local.model == "small"
+    assert provider.chat.model == "small"
     assert provider.external.name == "gemini" and provider.external.api_key == "dummy"
-    assert provider.planner("hola") is None
+    for message in ("hola", "¿Qué crees que significa esto?"):
+        assert provider.planner(message) is None
     for message in ("Borra datos.txt", "renombra a.txt", "analiza este algoritmo", "/api ayuda"):
         assert provider.planner(message) is provider.external
 
 
-async def test_cancel_never_forwards_request_in_future_remote_history(chat, monkeypatch):
+@pytest.mark.parametrize(("extra", "expected"), [
+    ('advanced_provider = "gemini"\nadvanced_model = "pro"\nadvanced_url = "https://api.example/v1"\n',
+     ("gemini", "pro", "https://api.example/v1")),
+    ("", ("deepseek", None, "https://api.deepseek.com/v1")),
+])
+def test_unsupported_saved_provider_moves_to_the_saved_api(tmp_path, monkeypatch, extra, expected):
+    monkeypatch.setattr("kore.config._config_path", lambda: tmp_path / "config.toml")
+    monkeypatch.delenv("KORE_PROVIDER", raising=False)
+    (tmp_path / "config.toml").write_text('provider = "retirado"\nmodel = "viejo"\n' + extra)
+    settings = load_settings()
+    assert (settings.provider, settings.external_model, settings.external_url) == expected
+    assert settings.model is None
+
+
+async def test_cancelled_change_never_reaches_later_history(chat, monkeypatch):
     client, calls, _ = chat
     await client.put("/v1/settings", json={"provider": "gpt", "model": "chat-model"})
-    first = (await post(client)).json()
-    assert "misma API" in first["approval_reason"]
-    await post(client, decision="cancel", approval_id=first["approval_id"])
-    assert not calls
+    token = (await propose(client))["approval_id"]
+    await post(client, decision="cancel", approval_id=token)
+    calls.clear()
 
     async def normal_chat(self, turns):
         calls.append(turns)
@@ -211,48 +216,46 @@ async def test_cancel_never_forwards_request_in_future_remote_history(chat, monk
     assert calls == [[{"role": "user", "content": "hola"}]]
 
 
-async def test_ollama_retains_api_after_switch_and_restart(chat, monkeypatch):
-    client, _, _ = chat
-    monkeypatch.delenv("KORE_PROVIDER", raising=False)
-    await client.put("/v1/settings", json={"provider": "gemini", "model": "pro", "api_key": "gem"})
-    await client.put("/v1/settings", json={"provider": "ollama", "model": "small"})
-    first = (await post(client)).json()
-    assert "small" in first["approval_reason"] and "gemini · pro" in first["approval_reason"]
-    provider = RoutedProvider(FakeProvider(), None)
-    provider.configure(load_settings())
-    assert provider.name == "ollama" and provider.external.api_key == "gem"
-    assert provider.planner("¿Qué crees que significa esto?") is None
-
-
 @pytest.mark.parametrize("message", [
     "puedes hacer un login de ejemplo de html",
     "¿Me puedes hacer una página web?",
     "Hazme un formulario de inicio de sesión",
     "Genera un ejemplo de código en Python",
 ])
-async def test_code_requests_offer_api_before_inference(chat, message):
+async def test_code_requests_use_advanced_api_directly(chat, message, monkeypatch):
     client, calls, _ = chat
+
+    async def answer(self, turns, *, prompt):
+        calls.append(turns)
+        return "listo", "neutral"
+
+    monkeypatch.setattr(ExternalProvider, "complete", answer)
     response = (await post(client, message=message)).json()
-    assert response["approval_kind"] == "send" and not calls
+    assert response["reply"] == "listo" and not response["requires_approval"]
+    assert calls == [[{"role": "user", "content": message}]]
 
 
-async def test_ollama_timeout_offers_api_but_never_sends_without_approval(chat, monkeypatch):
+async def test_advanced_task_keeps_context_only_on_the_same_api(chat, monkeypatch):
     client, calls, _ = chat
-    await client.put("/v1/settings", json={"provider": "ollama", "model": "small"})
-    await client.put("/v1/settings", json={
-        "provider": "deepseek", "model": "large", "advanced_only": True,
-    })
 
-    async def timeout(self, turns):
-        raise TimeoutError
+    async def answer(self, turns, *, prompt=None):
+        calls.append((self.url, [turn["content"] for turn in turns]))
+        return "listo", "neutral"
 
-    monkeypatch.setattr("kore.providers.OllamaProvider.complete", timeout)
-    message = "¿Qué puedo hacer para descansar?"
-    response = (await post(client, message=message)).json()
-    assert response["approval_kind"] == "send" and "Ollama agotó" in response["approval_reason"]
-    assert "large" in response["approval_reason"] and not calls
-    cancelled = await post(client, message=message, decision="cancel", approval_id=response["approval_id"])
-    assert "cancelada" in cancelled.json()["reply"] and not calls
+    monkeypatch.setattr(ExternalProvider, "complete", answer)
+    await client.put("/v1/settings", json={"provider": "gpt", "model": "chat"})
+    await post(client, request_id="1", message="hola")
+    await post(client, request_id="2", message="genera un script")
+    await post(client, request_id="3", message="gracias")
+    assert calls[1][1] == ["hola", "listo", "genera un script"]
+    assert calls[2][1] == ["hola", "listo", "genera un script", "listo", "gracias"]
+    calls.clear()
+    await client.put("/v1/settings", json={"provider": "gemini", "model": "pro", "advanced_only": True})
+    await post(client, request_id="4", message="privado")
+    await post(client, request_id="5", message="genera un script")
+    await post(client, request_id="6", message="gracias")
+    assert "googleapis" in calls[1][0] and calls[1][1] == ["genera un script"]
+    assert calls[2][1] == ["privado", "listo", "gracias"]
 
 
 async def test_edit_rewinds_context_and_retries_without_repeating(chat, monkeypatch):
@@ -282,9 +285,9 @@ async def test_edit_needs_fresh_approvals(chat, tmp_path):
     old = await propose(client)
     edit = {"request_id": "correccion", "message": "Crea otro.txt", "resume_after": ""}
     new = (await post(client, **edit)).json()
-    assert new["approval_kind"] == "send" and new["approval_id"] != old["approval_id"]
+    assert new["approval_kind"] == "apply" and new["approval_id"] != old["approval_id"]
     assert (await post(client, decision="apply", approval_id=old["approval_id"])).status_code == 409
-    assert len(calls) == 1 and not list(tmp_path.iterdir())
+    assert len(calls) == 2 and not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("folder", ["documentos", "~/documentos", "Documents", "absolute"])
@@ -300,9 +303,7 @@ async def test_documents_alias_uses_real_path_only_after_confirmation(chat, tmp_
         folder = str(tmp_path / "documentos")
     plan.update(path=f"{folder}/login.html", content="<form></form>")
     message = f"crea un archivo html con un login de ejemplo en {folder}"
-    first = (await post(client, message=message)).json()
-    assert not calls
-    review = (await post(client, message=message, decision="send", approval_id=first["approval_id"])).json()
+    review = (await post(client, message=message)).json()
     assert review["approval_kind"] == "apply"
     target = docs / "login.html"
     assert str(target) in review["approval_scope"] and not target.exists()
@@ -341,8 +342,7 @@ def test_alias_cannot_follow_symlinks_or_redirect_nested_folders(tmp_path, monke
 async def test_missing_folder_is_reported_without_creating_it(chat, tmp_path):
     client, _, plan = chat
     plan["path"] = "nueva/login.html"
-    first = (await post(client)).json()
-    response = await post(client, decision="send", approval_id=first["approval_id"])
+    response = await post(client)
     assert f"No existe la carpeta {tmp_path / 'nueva'}" in response.json()["error"]["message"]
     assert not (tmp_path / "nueva").exists()
 
@@ -365,5 +365,5 @@ async def test_execution_log_contains_no_user_data(chat, capsys):
     output = capsys.readouterr().err
     assert not any(secret in output for secret in (step["approval_id"], "notas.txt", "hola", "secret"))
     records = [json.loads(line) for line in output.splitlines()]
-    assert [item["kind"] for item in records] == ["send", "apply"]
+    assert [item["kind"] for item in records] == ["advanced", "apply"]
     assert all(item["status"] == "completed" and item["request_id"] == "action" for item in records)

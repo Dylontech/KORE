@@ -1,4 +1,4 @@
-"""One approved, stateless web search through the configured model API."""
+"""One stateless web search through the configured model API."""
 import asyncio
 import re
 from datetime import date

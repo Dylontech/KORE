@@ -5,7 +5,6 @@
         repeat: true
         property int step: 0
         property string firstChat: ""
-        property string cancelledToken: ""
         function clickDecision(button) {
             const item = approvalDialog.standardButton(button)
             pointer.mouseClick(item, item.width / 2, item.height / 2, Qt.LeftButton, Qt.NoModifier, 5)
@@ -82,14 +81,14 @@
                 break
             case 7:
                 check(settingsDialog.width <= window.width && settingsDialog.height <= window.height)
-                providerBox.currentIndex = 1
+                providerBox.currentIndex = 0
                 modelBox.editText = "deepseek-flash"
                 endpointField.text = Quickshell.env("TEST_PLANNER_URL")
                 keyField.text = "dummy"
                 settingsDialog.accept()
                 break
             case 8:
-                check(settingsApiKeySet && !keyField.text && remoteProvider)
+                check(settingsApiKeySet && !keyField.text)
                 settingsDialog.open()
                 break
             case 9:
@@ -98,15 +97,15 @@
                 modelBox.editText = "otro"
                 check(!keyField.text && !keyField.savedKey)
                 keyField.text = "dummy"
-                providerBox.currentIndex = 0
-                check(!keyField.text && !keyField.enabled && !keyField.valueForRequest)
+                providerBox.currentIndex = 1
+                check(!keyField.text && !keyField.savedKey)
                 check(!settingsDialog.standardButton(Dialog.Ok).enabled)
-                modelBox.editText = "qwen3:4b"
+                modelBox.editText = "small"
                 endpointField.text = "http://127.0.0.1:0"
                 settingsDialog.accept()
                 break
             case 10:
-                check(provider === "ollama" && !settingsApiKeySet)
+                check(provider === "gemini" && !settingsApiKeySet)
                 composer.text = "prueba local"
                 sendMessage()
                 break
@@ -121,7 +120,7 @@
                 settingsDialog.open()
                 break
             case 13:
-                providerBox.currentIndex = 1
+                providerBox.currentIndex = 0
                 modelBox.editText = "deepseek-flash"
                 endpointField.text = Quickshell.env("TEST_PLANNER_URL")
                 settingsDialog.accept()
@@ -137,428 +136,379 @@
                 editDialog.standardButton(Dialog.Ok).click()
                 break
             case 16:
-                check(approvalDialog.visible && approvalDialog.title === "Autorizar uso de API")
-                check(approvalReason.includes("misma API") && !messages.get(messages.count - 1).error)
-                check(approvalDialog.standardButton(Dialog.Ok).text === "Enviar a la API")
-                approvalDialog.standardButton(Dialog.Ok).click()
-                break
-            case 17:
                 check(approvalDialog.visible && approvalKind === "apply" && approvalScope.includes("login.html"))
                 check(approvalDialog.standardButton(Dialog.Ok).text === "Aplicar cambio")
                 approvalDialog.standardButton(Dialog.Ok).click()
                 break
-            case 18:
+            case 17:
                 check(messages.get(messages.count - 1).body.includes("Cambio realizado"))
                 settingsDialog.open()
                 break
-            case 19:
+            case 18:
                 advancedOnly.click()
                 check(advancedOnly.checked)
-                providerBox.currentIndex = 3
+                providerBox.currentIndex = 2
                 modelBox.editText = "large"
                 endpointField.text = Quickshell.env("TEST_PLANNER_URL")
                 keyField.text = "dummy"
                 settingsDialog.accept()
                 break
-            case 20:
+            case 19:
                 check(provider === "deepseek" && advanced.model === "large" && advanced.keySet)
                 settingsDialog.open()
                 break
-            case 21:
-                providerBox.currentIndex = 0
+            case 20:
+                providerBox.currentIndex = 1
                 modelBox.editText = "small"
                 endpointField.text = "http://127.0.0.1:0"
                 settingsDialog.accept()
                 break
-            case 22:
-                check(provider === "ollama")
+            case 21:
+                check(provider === "gemini")
                 composer.text = "puedes hacer un login de ejemplo de html"
                 sendMessage()
                 break
-            case 23:
-                check(approvalDialog.visible && approvalKind === "send" && approvalReason.includes("large"))
-                check(approvalScope.includes("puedes hacer un login de ejemplo de html"))
+            case 22:
+                check(approvalDialog.visible && approvalKind === "apply" && approvalReason.includes("large"))
+                check(approvalScope.includes("panel.txt"))
                 check(approvalDialog.width <= window.width && approvalDialog.height <= window.height)
                 approvalDialog.reject()
                 break
-            case 24:
+            case 23:
                 check(messages.get(messages.count - 1).body.includes("cancelada"))
                 composer.text = "Crea panel.txt con <b>hola</b>"
                 sendMessage()
                 break
-            case 25:
-                check(approvalDialog.visible && approvalKind === "send")
-                approvalDialog.accept()
-                break
-            case 26:
+            case 24:
                 check(approvalDialog.visible && approvalKind === "apply" && approvalScope.includes("panel.txt"))
                 approvalDialog.reject()
                 break
-            case 27:
+            case 25:
                 check(messages.get(messages.count - 1).body.includes("cancelada"))
                 composer.text = "Crea panel.txt con <b>hola</b>"
                 sendMessage()
                 break
-            case 28:
-                check(approvalDialog.visible && approvalKind === "send")
-                approvalDialog.accept()
-                break
-            case 29:
+            case 26:
                 check(approvalDialog.visible && approvalKind === "apply" && approvalScope.includes("<b>hola</b>"))
                 approvalDialog.accept()
                 break
-            case 30:
-                check(provider === "ollama" && !remoteProvider && !approvalToken)
+            case 27:
+                check(provider === "gemini" && !approvalToken)
                 check(messages.get(messages.count - 1).body.includes("Cambio realizado"))
                 if (Quickshell.env("TEST_STEAM") === "1") {
                     composer.text = "kore puedes abrir steam"
                     sendMessage()
                 } else {
-                    step = 33
+                    step = 30
                 }
                 break
-            case 31:
+            case 28:
                 check(approvalDialog.visible && approvalKind === "launch")
                 check(approvalReason.includes("Steam") && approvalScope.includes("steam.desktop"))
                 check(approvalDialog.standardButton(Dialog.Ok).text === "Abrir")
                 approvalDialog.standardButton(Dialog.Cancel).click()
                 break
-            case 32:
+            case 29:
                 check(messages.get(messages.count - 1).body.includes("cancelada"))
-                check(provider === "ollama" && !approvalToken)
+                check(provider === "gemini" && !approvalToken)
                 break
-            case 33:
+            case 30:
                 clearDialog.open()
                 clearDialog.accept()
                 break
-            case 34:
+            case 31:
                 savingSettings = true
                 transport().saveSettings("fake", "fake", "", "", false)
                 break
-            case 35:
+            case 32:
                 composer.text = "Primer mensaje"
                 sendMessage()
                 break
-            case 36:
+            case 33:
                 check(!savedId && messages.count === 2)
                 composer.text = "borrador uno"
                 chatsButton.click()
                 break
-            case 37:
+            case 34:
                 check(chatsDialog.visible && chatsDialog.height <= window.height && !chatsDialog.items.length)
                 check(!saveChatButton.enabled && includeMessages.checked && chatsDialog.messageCount === 2)
                 chatName.text = "Primero"
                 check(saveChatButton.text === "Guardar conversación")
                 saveChatButton.click()
                 break
-            case 38:
+            case 35:
                 check(savedId && currentTitle === "Primero" && messages.count === 2)
                 check(composer.text === "borrador uno")
                 firstChat = savedId
                 chatsButton.click()
                 break
-            case 39:
+            case 36:
                 check(chatsDialog.items.length === 1 && !includeMessages.visible)
                 check(chatsDialog.items[0].message_count === 2)
                 chatName.text = "Segundo"
                 check(saveChatButton.text === "Crear chat vacío")
                 saveChatButton.click()
                 break
-            case 40:
+            case 37:
                 check(savedId && savedId !== firstChat && !messages.count && !composer.text)
                 composer.text = "Otro mensaje"
                 sendMessage()
                 break
-            case 41:
+            case 38:
                 check(messages.count === 2)
                 chatsButton.click()
                 break
-            case 42:
+            case 39:
                 check(chatsDialog.items.length === 2)
                 clickChat("Primero")
                 break
-            case 43:
+            case 40:
                 check(savedId === firstChat && messages.count === 2 && messages.get(0).body === "Primer mensaje")
                 check(composer.text === "borrador uno")
                 chatsButton.click()
                 break
-            case 44:
+            case 41:
                 temporaryButton.click()
                 check(!savedId && !messages.count && !composer.text)
                 composer.text = "Solo temporal"
                 sendMessage()
                 break
-            case 45:
+            case 42:
                 check(messages.count === 2)
                 chatsButton.click()
                 break
-            case 46:
+            case 43:
                 clickChat("Segundo")
                 break
-            case 47:
+            case 44:
                 check(currentTitle === "Segundo" && messages.get(0).body === "Otro mensaje")
                 const oldTemporaryId = temporaryId
                 window.visible = false
                 window.visible = true
                 check(temporaryId !== oldTemporaryId && !savedId && !messages.count && !composer.text)
                 break
-            case 48:
+            case 45:
                 chatsButton.click()
                 break
-            case 49:
+            case 46:
                 check(chatsDialog.items.length === 2)
                 clickChat("Primero")
                 break
-            case 50:
+            case 47:
                 check(savedId === firstChat && !composer.text && messages.get(0).body === "Primer mensaje")
                 chatsButton.click()
                 break
-            case 51:
+            case 48:
                 findButton(chatList.itemAtIndex(1), "Eliminar").click()
                 break
-            case 52:
+            case 49:
                 check(deleteDialog.visible && deleteDialog.chat.chat_id === firstChat)
                 deleteDialog.reject()
                 check(chatsDialog.items.length === 2)
                 findButton(chatList.itemAtIndex(1), "Eliminar").click()
                 break
-            case 53:
+            case 50:
                 deleteDialog.accept()
                 break
-            case 54:
+            case 51:
                 check(!savedId && !messages.count && !chatsDialog.visible)
                 chatsButton.click()
                 break
-            case 55:
+            case 52:
                 check(chatsDialog.items.length === 1 && chatsDialog.items[0].title === "Segundo")
                 chatsDialog.close()
                 composer.text = "Crea panel.txt con el texto adiós"
                 sendMessage()
                 break
-            case 56:
+            case 53:
                 check(approvalToken && !chatsButton.enabled)
                 window.visible = false
                 window.visible = true
                 check(!approvalToken && !approvalDialog.visible && !messages.count)
                 break
-            case 57:
+            case 54:
                 composer.text = "Una idea memorable"
                 sendMessage()
                 break
-            case 58:
+            case 55:
                 chatsButton.click()
                 break
-            case 59:
+            case 56:
                 check(includeMessages.checked && chatsDialog.includeHistory)
                 includeMessages.click()
                 chatName.text = "Vacío"
                 check(saveChatButton.text === "Crear chat vacío")
                 saveChatButton.click()
                 break
-            case 60:
+            case 57:
                 check(emptyChatLabel.visible && emptyChatLabel.text === "Este chat está vacío")
                 check(recoverTemporaryButton.visible)
                 recoverTemporaryButton.click()
                 break
-            case 61:
+            case 58:
                 check(!savedId && messages.count === 2 && messages.get(0).body === "Una idea memorable")
                 chatsButton.click()
                 break
-            case 62:
+            case 59:
                 check(chatList.itemAtIndex(0).countText === "Sin mensajes")
                 check(chatsDialog.includeHistory && includeMessages.checked)
                 chatName.text = "Recuperado"
                 chatName.accepted()
                 break
-            case 63:
+            case 60:
                 check(currentTitle === "Recuperado" && messages.count === 2)
                 // Simulate a stale view: even the active row must reload from disk.
                 messages.clear()
                 composer.text = "conservar borrador"
                 chatsButton.click()
                 break
-            case 64:
+            case 61:
                 check(chatList.itemAtIndex(0).countText === "2 mensajes")
                 clickChat("Recuperado")
                 break
-            case 65:
+            case 62:
                 check(!chatsDialog.visible && currentTitle === "Recuperado" && messages.count === 2)
                 check(messages.get(0).body === "Una idea memorable")
                 check(composer.text === "conservar borrador")
                 savingSettings = true
-                transport().saveSettings("ollama", "small", "http://127.0.0.1:0", "", false)
+                transport().saveSettings("gemini", "small", "http://127.0.0.1:0", "", false)
                 break
-            case 66:
+            case 63:
                 editMessage(0)
                 break
-            case 67:
+            case 64:
                 editField.text = "Una idea mejor"
                 editDialog.accept()
                 break
-            case 68:
+            case 65:
                 check(canRetry && messages.count === 3 && messages.get(0).body === "Una idea memorable")
                 chatsButton.click()
                 break
-            case 69:
+            case 66:
                 check(chatList.itemAtIndex(0).countText === "2 mensajes")
                 clickChat("Recuperado")
                 break
-            case 70:
+            case 67:
                 check(canRetry && messages.count === 3 && messages.get(2).error)
                 savingSettings = true
                 transport().saveSettings("fake", "fake", "", "", false)
                 break
-            case 71:
+            case 68:
                 retryLastMessage()
                 break
-            case 72:
+            case 69:
                 check(messages.count === 2 && messages.get(0).body === "Una idea mejor")
                 check(messages.get(1).body === "Prueba local: Una idea mejor")
-                composer.text = "No enviar"
+                composer.text = "noticias"
                 check(webButton.visible && webButton.enabled)
                 webButton.click()
                 webButton.click()
-                check(composer.text === "/web No enviar")
+                check(composer.text === "/web noticias")
                 sendMessage()
                 break
-            case 73:
-                check(approvalDialog.visible && approvalKind === "search")
-                check(approvalReason.includes("large") && approvalScope.endsWith("No enviar"))
-                check(approvalDialog.standardButton(Dialog.Ok).text === "Buscar en internet")
-                cancelledToken = approvalToken
-                pointer.mouseClick(window.contentItem, 2, 2, Qt.LeftButton, Qt.NoModifier, 5)
-                break
-            case 74:
-                check(approvalDialog.opened && approvalToken === cancelledToken)
-                pointer.keyClick(Qt.Key_Return, Qt.NoModifier, 5)
-                pointer.keyClick(Qt.Key_Space, Qt.NoModifier, 5)
-                break
-            case 75:
-                check(approvalDialog.opened && approvalToken === cancelledToken)
-                clickDecision(Dialog.Cancel)
-                break
-            case 76:
-                check(messages.get(3).body.includes("cancelada") && composer.text === "/web No enviar")
-                sendMessage()
-                composer.text = "otro borrador"
-                break
-            case 77:
-                check(approvalDialog.opened && approvalToken && approvalToken !== cancelledToken)
-                pointer.keyClick(Qt.Key_Escape, Qt.NoModifier, 5)
-                break
-            case 78:
-                check(messages.get(5).body.includes("cancelada") && composer.text === "otro borrador")
+            case 70:
+                check(!approvalDialog.visible && !approvalToken && messages.count === 4 && !composer.text)
+                check(messages.get(3).body.startsWith("Respuesta web[1]"))
                 composer.text = "Kore, ¿puedes buscar en internet Arch Linux?"
                 sendMessage()
                 break
-            case 79:
-                check(approvalDialog.visible && approvalKind === "search")
-                check(approvalScope.endsWith("Arch Linux") && !approvalScope.includes("Una idea"))
-                clickDecision(Dialog.Ok)
-                break
-            case 80:
-                check(provider === "fake" && !approvalToken && messages.count === 8 && !composer.text)
-                check(messages.get(7).body === "Respuesta web[1]\n\nFuentes web:\n[1] Arch Linux\nhttps://archlinux.org/")
+            case 71:
+                check(provider === "fake" && !approvalToken && messages.count === 6 && !composer.text)
+                check(messages.get(5).body === "Respuesta web[1]\n\nFuentes web:\n[1] Arch Linux\nhttps://archlinux.org/")
                 chatsButton.click()
                 break
-            case 81:
+            case 72:
                 clickChat("Recuperado")
                 break
-            case 82:
-                check(messages.get(7).body.endsWith("https://archlinux.org/"))
+            case 73:
+                check(messages.get(5).body.endsWith("https://archlinux.org/"))
                 window.visible = false
                 window.visible = true
                 break
-            case 83:
+            case 74:
                 check(!savedId && !messages.count)
                 composer.text = "/web Linux"
                 composer.forceActiveFocus()
                 pointer.keyClick(Qt.Key_Return, Qt.NoModifier, 5)
                 break
-            case 84:
-                check(approvalDialog.opened && approvalKind === "search")
-                pointer.keyClick(Qt.Key_Return, Qt.ControlModifier, 5)
-                break
-            case 85:
+            case 75:
                 check(!approvalDialog.visible && !approvalToken && messages.count === 2)
                 check(messages.get(1).body.startsWith("Respuesta web[1]"))
                 composer.text = "guarda rutina prueba: ve al escritorio 2"
                 sendMessage()
                 break
-            case 86:
+            case 76:
                 check(approvalDialog.routine && approvalDialog.opened)
                 check(approvalScope.includes("escritorio 2") && approvalReason.includes("persistente"))
                 check(approvalDialog.standardButton(Dialog.Ok).text === "Confirmar permiso")
                 clickDecision(Dialog.Ok)
                 break
-            case 87:
+            case 77:
                 check(messages.get(3).body.includes("Rutina autorizada"))
                 composer.text = "olvida rutina prueba"
                 sendMessage()
                 break
-            case 88:
+            case 78:
                 check(approvalDialog.routine && approvalReason.includes("Revocar"))
                 clickDecision(Dialog.Ok)
                 break
-            case 89:
+            case 79:
                 check(messages.get(5).body.includes("Revocada"))
                 composer.text = "ve al escritorio 2"
                 sendMessage()
                 break
-            case 90:
+            case 80:
                 check(approvalDialog.desktop && approvalDialog.standardButton(Dialog.Ok).text === "Aplicar")
                 clickDecision(Dialog.Cancel)
                 break
-            case 91:
+            case 81:
                 check(messages.get(7).body.includes("cancelada"))
                 settingsDialog.open()
                 break
-            case 92:
+            case 82:
                 check(settingsDialog.loaded && settingsTabs.currentIndex === 0)
                 settingsTabs.itemAt(1).click()
                 check(settingsDialog.editingVoice && audioForm.visible && !chatForm.visible)
-                check(audioForm.modeIndex === 0)
-                audioForm.modeIndex = 2
-                check(!settingsDialog.standardButton(Dialog.Ok).enabled)
                 audioForm.modelName = "audio-prueba"
+                check(!settingsDialog.standardButton(Dialog.Ok).enabled)
                 audioForm.endpoint = Quickshell.env("TEST_PLANNER_URL") + "/audio/transcriptions"
                 audioForm.apiKey = "dummy-audio"
                 check(settingsDialog.standardButton(Dialog.Ok).enabled)
                 check(settingsDialog.standardButton(Dialog.Ok).text === "Guardar voz")
                 settingsDialog.standardButton(Dialog.Ok).click()
                 break
-            case 93:
-                check(provider === "fake" && speechSettings.mode === "api" && !audioForm.apiKey)
+            case 83:
+                check(provider === "fake" && speechSettings.model === "audio-prueba" && !audioForm.apiKey)
                 composer.text = "borrador"
                 manualMicButton.click()
                 break
-            case 94:
+            case 84:
                 if (voice.listening) { --step; break }
                 check(!voice.failure && composer.text === "borrador\ndictado desde el servidor de prueba")
-                check(messages.count === 8 && copyNotice.includes("transcrito por API"))
+                check(messages.count === 8 && copyNotice.includes("agregado al borrador"))
                 settingsDialog.open()
                 break
-            case 95:
+            case 85:
                 settingsTabs.itemAt(1).click()
-                check(audioForm.modeIndex === 2 && audioForm.modelName === "audio-prueba")
+                check(audioForm.modelName === "audio-prueba")
                 check(audioForm.savedKey && !audioForm.apiKey)
                 audioForm.apiKey = "replacement"
                 audioForm.endpoint = "https://otro.invalid/stt"
                 check(!audioForm.savedKey && !audioForm.apiKey)
-                audioForm.modeIndex = 1
                 settingsDialog.accept()
                 break
-            case 96:
-                check(speechSettings.mode === "hybrid" && !speechSettings.api_key_set)
+            case 86:
+                check(speechSettings.endpoint === "https://otro.invalid/stt" && !speechSettings.api_key_set)
                 settingsDialog.open()
                 break
-            case 97:
+            case 87:
                 settingsTabs.itemAt(1).click()
-                audioForm.modeIndex = 0
+                audioForm.modelName = ""
+                audioForm.endpoint = ""
                 settingsDialog.accept()
                 break
-            case 98:
-                check(speechSettings.mode === "local" && provider === "fake")
+            case 88:
+                check(!speechSettings.endpoint && provider === "fake")
                 console.log("PANEL_OK")
                 Qt.quit()
             }

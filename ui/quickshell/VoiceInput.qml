@@ -7,9 +7,7 @@ Item {
     property bool paused: false
     property bool reviewing: false
     property bool ready: false
-    property string speechMode: "local"
     property bool transcribing: false
-    property string transcription: ""
     property string phrase: ""
     property string failure: ""
     property bool manualPending: false
@@ -22,9 +20,8 @@ Item {
         : !ready ? "Preparando micrófono…"
         : paused ? "Voz en pausa"
         : reviewing ? "Revisa el permiso"
-        : transcribing ? "Transcribiendo audio con API…"
-        : dictation.running ? (speechMode === "api" ? "Te escucho · 100 % API"
-            : speechMode === "hybrid" ? "Te escucho · híbrido" : "Te escucho · local")
+        : transcribing ? "Transcribiendo audio…"
+        : dictation.running ? "Te escucho"
         : "Di «Oye Kore» · incluso oculto")
     signal wake()
     signal message(string text)
@@ -73,9 +70,8 @@ Item {
         if (data.epoch !== epoch) return
         if (data.event === "ready") {
             startup.stop()
-            speechMode = data.speech_mode || (data.hybrid ? "hybrid" : "local")
             // Allow the worker to finish its 15 s clip and verify the session.
-            if (mode === "dictate" && speechMode === "api") dictation.interval = 18000
+            if (mode === "dictate") dictation.interval = 18000
             phrase = data.phrase
             ready = true
             if (manualPending && !paused && !reviewing) {
@@ -98,9 +94,7 @@ Item {
                 dictationFailed(data.text)
                 return
             }
-            transcription = data.transcription || ""
             message(data.text.trim())
-            transcription = ""
         } else if (mode === "review" && phrase && ["approve", "reject"].includes(data.event)) {
             decision(data.event === "approve")
         }

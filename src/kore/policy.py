@@ -5,7 +5,7 @@ from typing import Literal
 
 import httpx
 
-Capability = Literal["send", "search", "launch", "apply", "desktop", "routine"]
+Capability = Literal["launch", "apply", "desktop", "routine"]
 
 
 def file_allowed(root: Path, path: Path) -> bool:

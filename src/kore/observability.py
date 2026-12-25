@@ -4,12 +4,11 @@ import sys
 import time
 from contextlib import contextmanager
 
-from .policy import Capability
 from .providers import ProviderError
 
 
 @contextmanager
-def execution_event(request_id: str, kind: Capability):
+def execution_event(request_id: str, kind: str):
     started = time.monotonic()
     status = "failed"
     error = None

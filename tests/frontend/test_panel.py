@@ -64,6 +64,8 @@ def planner():
             plan = {"action": "create", "path": "panel.txt", "content": "<b>hola</b>"}
             if requests[-1]["messages"][-1]["content"] == "crea un html de un login":
                 plan = {"action": "create", "path": "login.html", "content": "<form></form>"}
+            if "adiós" in requests[-1]["messages"][-1]["content"]:
+                plan["path"] = "otro.txt"
             return {"choices": [{"message": {"content": json.dumps(plan)}}]}
 
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
@@ -100,7 +102,7 @@ for i in range(500):
                    KORE_FILES_ROOT=temp, TEST_PLANNER_URL=endpoint,
                    QT_QPA_PLATFORM="offscreen", KORE_UI_MOCK="0", KORE_START_HIDDEN="0",
                    KORE_PROVIDER="fake", NO_PROXY="*", XDG_SESSION_ID="test",
-                   KORE_VOICE_MODEL=str(directory / "no-vosk"), KORE_STT_FALLBACK="0",
+                   KORE_VOICE_MODEL=str(directory / "no-vosk"),
                    KORE_STT_URL="", KORE_STT_MODEL="", KORE_STT_API_KEY="",
                    PATH=os.pathsep.join([temp, str(Path(sys.executable).parent), os.environ["PATH"]]))
         with subprocess.Popen([sys.executable, "-m", "kore.kored"], env=env) as server:
@@ -118,9 +120,8 @@ for i in range(500):
                 assert audio["key"] == "Bearer dummy-audio" and b"audio-prueba" in audio["body"]
                 assert b"RIFF" in audio["body"] and b"\x00\x10" * 320 in audio["body"]
                 assert b"messages" not in audio["body"] and b"history" not in audio["body"]
-                assert [r["model"] for r in requests] == ["deepseek-flash", "large", "large", "large", "large"]
-                # Exactly the two explicitly approved searches (click and Ctrl+Enter).
-                for request, query in zip(requests[3:], ["Arch Linux", "Linux"], strict=True):
+                assert [r["model"] for r in requests] == ["deepseek-flash", *["large"] * 7]
+                for request, query in zip(requests[5:], ["noticias", "Arch Linux", "Linux"], strict=True):
                     assert request["tools"] == [{"type": "web_search"}]
                     assert request["input"][1:] == [{"role": "user", "content": query}]
                 assert (directory / "login.html").read_text() == "<form></form>"
@@ -149,12 +150,12 @@ elif operation == "chat":
     data = json.loads(sys.stdin.readline())
     decision = data["decision"]
     reply = dict(ok=True, session_id=data["session_id"], request_id=data["request_id"], reply="fin")
-    if not decision or decision == "send":
-        kind = "apply" if decision else "send"
+    if not decision:
+        kind = "launch" if data["source"] == "text" else "apply"
         reply.update(requires_approval=True, approval_id=kind, approval_kind=kind, approval_scope="prueba")
     else:
-        assert decision == "cancel" and data["approval_id"] in {"send", "apply"}
-        reply["reply"] = "cancelada"
+        assert data["approval_id"] in {"launch", "apply"}
+        reply["reply"] = "cancelada" if decision == "cancel" else "hecho"
     print(json.dumps(reply))
 else:
     print(json.dumps(dict(ok=True, api_version=1, provider="fake")))
@@ -164,37 +165,3 @@ else:
                    QT_QPA_PLATFORM="offscreen", KORE_UI_MOCK="0", KORE_START_HIDDEN="1",
                    PATH=temp + os.pathsep + os.environ["PATH"])
         run_panel(directory, "voice_checks.qmlpart", env)
-
-
-@pytest.mark.skipif(not shutil.which("qs"), reason="Quickshell no instalado")
-def test_voice_correction_uses_only_transcript_and_respects_drafts():
-    with TemporaryDirectory() as temp:
-        directory = Path(temp)
-        bridge = directory / "korectl"
-        bridge.write_text(f"#!{sys.executable}\n" + """
-import json
-import sys
-
-operation = sys.argv[1]
-if operation == "health":
-    print(json.dumps(dict(ok=True, api_version=1, provider="deepseek", voice_correction=True)))
-elif operation == "voice":
-    for line in sys.stdin:
-        cmd = json.loads(line)
-        print(json.dumps(dict(event="ready", epoch=cmd["epoch"], phrase="")), flush=True)
-elif operation == "voice-correct":
-    data = json.loads(sys.stdin.readline())
-    assert set(data) == {"request_id", "text"}
-    if data["text"] == "abre es tim, clone hero y chrome":
-        print(json.dumps(dict(ok=True, request_id=data["request_id"],
-                              text="abre Steam, Clone Hero y Chrome")), flush=True)
-    else:
-        print(json.dumps(dict(ok=False, error=dict(message="API no disponible"))), flush=True)
-else:
-    print(json.dumps(dict(ok=False, error=dict(message="unexpected operation"))))
-""")
-        bridge.chmod(0o700)
-        env = dict(os.environ, XDG_RUNTIME_DIR=temp, XDG_CONFIG_HOME=temp, XDG_DATA_HOME=temp,
-                   QT_QPA_PLATFORM="offscreen", KORE_UI_MOCK="0", KORE_START_HIDDEN="1",
-                   PATH=temp + os.pathsep + os.environ["PATH"])
-        run_panel(directory, "voice_correction_checks.qmlpart", env)

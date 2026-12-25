@@ -23,7 +23,7 @@ Window {
     IpcHandler {
         id: panelIpc
         target: "kore"
-        function approvalProtocol(): string { return "send-apply-launch-search-desktop-routine-v1" }
+        function approvalProtocol(): string { return "apply-launch-desktop-routine-v2" }
         function chatMode(): string { return window.savedId ? "saved" : "temporary" }
         function voiceStatus(): string {
             if (voice.failure) return "error"
@@ -54,7 +54,7 @@ Window {
         reviewing: !!window.approvalToken && window.approvalKind !== "routine"
             && approvalDialog.opened && window.visible && window.active
         paused: window.busy || (!!window.approvalToken && !reviewing)
-            || window.voiceCorrectionPending || settingsDialog.visible || chatsDialog.visible || clearDialog.visible
+            || settingsDialog.visible || chatsDialog.visible || clearDialog.visible
             || sourceDialog.visible || editDialog.visible || deleteDialog.visible
         onWake: {
             window.visible = true
@@ -67,52 +67,18 @@ Window {
             if (!window.visible || window.busy || window.approvalToken) return
             if (!composer.text.trim()) {
                 composer.clear()
-                dictatedDraft = ""
                 errorMessage = ""
-                if (voice.transcription) {
-                    copyNotice = voice.transcription === "remote"
-                        ? "Dictado transcrito por API y enviado automáticamente."
-                        : "API de voz no disponible; dictado local enviado automáticamente."
-                    copyNoticeTimer.restart()
-                    submitMessage(text, null, "voice")
-                } else if (window.remoteProvider && window.voiceCorrectionEnabled) {
-                    voiceCorrectionId = newRequestId()
-                    voiceCorrectionPending = true
-                    voiceCorrectionAutoSend = true
-                    voiceCorrectionSource = text
-                    voiceCorrectionStart = -1
-                    cli.voiceCorrect(voiceCorrectionId, text)
-                    copyNotice = "Corrigiendo y enviando el dictado con " + provider + "."
-                    copyNoticeTimer.restart()
-                } else {
-                    copyNotice = "Dictado enviado automáticamente."
-                    copyNoticeTimer.restart()
-                    submitMessage(text, null, "voice")
-                }
+                copyNotice = "Dictado transcrito y enviado automáticamente."
+                copyNoticeTimer.restart()
+                submitMessage(text, null, "voice")
                 return
             }
-            const separator = composer.text.length && !composer.text.endsWith("\n") ? "\n" : ""
-            voiceCorrectionStart = composer.length + separator.length
-            voiceCorrectionSource = text
-            const voiceOnly = composer.text.trim() === "" || composer.text === dictatedDraft
+            const separator = composer.text.endsWith("\n") ? "" : "\n"
             composer.insert(composer.length, separator + text)
-            if (voiceOnly) dictatedDraft = composer.text
             composer.cursorPosition = composer.length
             composer.forceActiveFocus()
-            if (voice.transcription) {
-                errorMessage = ""
-                copyNotice = voice.transcription === "remote"
-                    ? "Dictado transcrito por API y agregado al borrador."
-                    : "Falló la API de voz; el dictado local se agregó al borrador."
-            } else if (window.remoteProvider && window.voiceCorrectionEnabled) {
-                voiceCorrectionId = newRequestId()
-                voiceCorrectionPending = true
-                voiceCorrectionAutoSend = false
-                cli.voiceCorrect(voiceCorrectionId, text)
-                copyNotice = "Enviando solo el texto del dictado a " + provider + " para corregirlo."
-            } else {
-                copyNotice = "Dictado agregado al borrador; pulsa Enviar cuando esté listo."
-            }
+            errorMessage = ""
+            copyNotice = "Dictado agregado al borrador; pulsa Enviar cuando esté listo."
             copyNoticeTimer.restart()
         }
         onDecision: function(approved) {
@@ -147,36 +113,27 @@ Window {
         onTriggered: window.waitingSeconds = Math.floor((Date.now() - window.sentAt) / 1000)
     }
     readonly property bool busy: pending || (!useMock && cli.busy)
-    readonly property bool remoteProvider: !useMock && ["deepseek", "gemini", "gpt", "grok"].includes(provider)
     readonly property bool canRetry: retryingService || (messages.count > 0 && messages.get(messages.count - 1).error)
     property string pendingRequestId: ""
     property var pendingResumeAfter: null
     property string errorMessage: ""
     property bool retryingService: false
     property string copyNotice: ""
-    property bool voiceCorrectionEnabled: false
     readonly property string dictationPrivacy:
-        "La activación y los permisos son locales. En modo 100 % API se envía cada dictado; en híbrido, solo si hay poca confianza."
-        + (voiceCorrectionEnabled && remoteProvider ? " El texto local se puede enviar a " + provider + " para corregirlo." : "")
+        "Cada dictado se envía a la API de voz. La frase de activación y los permisos por voz se reconocen en este equipo."
         + " Un dictado sin borrador se envía al terminar; si ya escribiste texto, se agrega para revisión."
-    property string dictatedDraft: ""
     property string pendingSource: "text"
-    property bool voiceCorrectionPending: false
-    property bool voiceCorrectionAutoSend: false
-    property string voiceCorrectionId: ""
-    property string voiceCorrectionSource: ""
-    property int voiceCorrectionStart: -1
     property string approvalScope: ""
     property string approvalReason: ""
     property string approvalKind: ""
     property string approvalToken: ""
     property var advanced: ({})
-    property var speechSettings: ({mode: "local"})
+    property var speechSettings: ({})
     onBusyChanged: {
         if (!busy && dismissedChats) Qt.callLater(releaseChats)
         if (!busy && approvalToken && visible) approvalDialog.open()
     }
-    property string settingsProvider: "ollama"
+    property string settingsProvider: "deepseek"
     property string settingsModel: ""
     property string settingsEndpoint: ""
     property bool settingsApiKeySet: false
@@ -191,48 +148,6 @@ Window {
         const payload = dismissedChats
         dismissedChats = null
         transport().chats(payload)
-    }
-    function finishVoiceCorrection(requestId, text) {
-        if (!voiceCorrectionPending || requestId !== voiceCorrectionId) return
-        voiceCorrectionPending = false
-        voiceCorrectionId = ""
-        const correction = text.trim()
-        const autoSend = voiceCorrectionAutoSend
-        voiceCorrectionAutoSend = false
-        const start = voiceCorrectionStart
-        const source = voiceCorrectionSource
-        voiceCorrectionSource = ""
-        voiceCorrectionStart = -1
-        if (!correction) {
-            errorMessage = "El proveedor devolvió una corrección vacía; se conserva la transcripción local."
-            if (autoSend && source) {
-                copyNotice = "Corrección vacía; enviando el dictado local."
-                copyNoticeTimer.restart()
-                submitMessage(source, null, "voice")
-            }
-            return
-        }
-        if (autoSend) {
-            copyNotice = "Dictado corregido y enviado automáticamente."
-            copyNoticeTimer.restart()
-            submitMessage(correction, null, "voice")
-            return
-        }
-        const end = start + source.length
-        const currentText = composer.text
-        if (start < 0 || currentText.slice(start, end) !== source) {
-            copyNotice = "El borrador cambió durante la corrección; se conserva el texto local."
-        } else {
-            const cursor = composer.cursorPosition
-            const delta = correction.length - source.length
-            const voiceOnly = currentText === dictatedDraft
-            composer.text = currentText.slice(0, start) + correction + currentText.slice(end)
-            if (voiceOnly) dictatedDraft = composer.text
-            composer.cursorPosition = Math.max(0, Math.min(composer.length,
-                cursor <= start ? cursor : cursor >= end ? cursor + delta : start + correction.length))
-            copyNotice = "Dictado corregido por " + provider + "; revisa antes de Enviar."
-        }
-        copyNoticeTimer.restart()
     }
     function resetPanel() {
         voice.cancelDictation()
@@ -266,11 +181,6 @@ Window {
         errorMessage = ""
         retryingService = false
         copyNotice = ""
-        voiceCorrectionPending = false
-        voiceCorrectionAutoSend = false
-        voiceCorrectionId = ""
-        voiceCorrectionSource = ""
-        voiceCorrectionStart = -1
         pending = false
         releaseChats()
     }
@@ -289,7 +199,7 @@ Window {
                 rows.push({author: row.author, body: row.body, pending: false, error: row.error,
                            edited: row.edited, turnId: row.turnId})
             }
-            views[sessionId] = {rows, draft: composer.text, dictatedDraft, pendingSource, error: errorMessage,
+            views[sessionId] = {rows, draft: composer.text, pendingSource, error: errorMessage,
                                 retry: retryingService, requestId: pendingRequestId, after: pendingResumeAfter}
         }
         savedId = id
@@ -305,7 +215,6 @@ Window {
         }
         if (view) for (const row of view.rows) messages.append(row)
         composer.text = view ? view.draft : ""
-        dictatedDraft = view?.dictatedDraft || ""
         pendingSource = view?.pendingSource || "text"
         errorMessage = view ? view.error : ""
         retryingService = view ? view.retry : false
@@ -337,9 +246,8 @@ Window {
     function sendMessage() {
         const message = composer.text.trim()
         if (!message || busy || approvalToken || composer.inputMethodComposing) return
-        const source = composer.text === dictatedDraft ? "voice" : "text"
         composer.clear()
-        submitMessage(message, null, source)
+        submitMessage(message, null, "text")
     }
     function editMessage(row) {
         if (busy || approvalToken || row < 0 || row >= messages.count) return
@@ -365,7 +273,7 @@ Window {
         if (busy || messages.count === 0) return
         clearDialog.open()
     }
-    function addReply(session, requestId, reply, source) {
+    function addReply(session, requestId, reply) {
         if (session !== sessionId || requestId !== pendingRequestId) return
         const follow = history.atYEnd
         if (savedId && pendingResumeAfter !== null) {
@@ -378,10 +286,8 @@ Window {
         messages.setProperty(messages.count - 1, "pending", false)
         messages.append({author: "Kore", body: reply, pending: false, error: false,
                          edited: false, turnId: requestId})
-        if (!approvalKind) {
-            provider = source
-            serviceAvailable = true
-        }
+        // The reply may come from the advanced API: the header keeps the chat provider.
+        serviceAvailable = true
         approvalKind = ""
         pending = false
         retryingService = false
@@ -432,11 +338,6 @@ Window {
         const last = messages.get(messages.count - 1)
         approvalToken = ""
         if (decision === "cancel") {
-            // Resending from the composer creates a new request and permission.
-            if (approvalKind === "search" && !composer.text.length) {
-                composer.text = last.body
-                composer.cursorPosition = composer.length
-            }
             approvalKind = ""
         }
         approvalReason = ""
@@ -460,7 +361,6 @@ Window {
         endpointField.text = saved ? (advancedOnly.checked ? advanced.endpoint : settingsEndpoint) : defaultEndpointFor(source)
         availableModels = model ? [model] : []
         modelBox.editText = model
-        correctDictation.checked = saved && !advancedOnly.checked && voiceCorrectionEnabled
     }
 
     function refreshModels() {
@@ -471,12 +371,11 @@ Window {
             endpoint = defaultEndpointFor(providerName)
             endpointField.text = endpoint
         }
-        transport().models(providerName, modelBox.editText.trim(), endpoint, keyField.valueForRequest)
+        transport().models(providerName, modelBox.editText.trim(), endpoint, keyField.text.trim())
     }
 
     function defaultEndpointFor(providerName) {
         const endpoints = {
-            ollama: "http://127.0.0.1:11434",
             deepseek: "https://api.deepseek.com/v1",
             gemini: "https://generativelanguage.googleapis.com/v1beta",
             gpt: "https://api.openai.com/v1",
@@ -494,8 +393,7 @@ Window {
             copyNotice = useMock ? "Configuración simulada" : "Voz guardada para el próximo dictado."
             copyNoticeTimer.restart()
         }
-        function onSettingsFinished(source, model, endpoint, keySet, taskSettings, voiceCorrection, speech) {
-            voiceCorrectionEnabled = voiceCorrection
+        function onSettingsFinished(source, model, endpoint, keySet, taskSettings, speech) {
             advanced = taskSettings
             speechSettings = speech
             settingsProvider = source
@@ -527,8 +425,7 @@ Window {
             modelBox.currentIndex = selected ? availableModels.indexOf(selected) : (models.length ? 0 : -1)
             errorMessage = ""
         }
-        function onHealthFinished(available, source, voiceCorrection) {
-            voiceCorrectionEnabled = voiceCorrection
+        function onHealthFinished(available, source) {
             serviceAvailable = available
             provider = available ? source : "sin conexión"
             if (available && retryingService) {
@@ -536,7 +433,7 @@ Window {
                 retryingService = false
             }
         }
-        function onChatFinished(session, requestId, reply, source) { addReply(session, requestId, reply, source) }
+        function onChatFinished(session, requestId, reply, _source) { addReply(session, requestId, reply) }
         function onChatFailed(requestId, message) { failMessage(requestId, message) }
         function onChatsFinished(data) {
             if (!window.visible || !chatsDialog.visible || data.action === "dismiss") return
@@ -575,22 +472,6 @@ Window {
         function onOperationFailed(operation, requestId, message) {
             if (operation === "health") failService(message)
             else if (operation === "models") { modelsLoading = false; errorMessage = message }
-            else if (operation === "voice-correct") {
-                if (requestId !== voiceCorrectionId) return
-                voiceCorrectionPending = false
-                const autoSend = voiceCorrectionAutoSend
-                const localText = voiceCorrectionSource
-                voiceCorrectionAutoSend = false
-                voiceCorrectionId = ""
-                voiceCorrectionSource = ""
-                voiceCorrectionStart = -1
-                errorMessage = "No se pudo corregir el dictado con " + provider + ": " + message + " Se conserva la transcripción local."
-                if (autoSend && localText) {
-                    copyNotice = "Corrección remota fallida; enviando el dictado local."
-                    copyNoticeTimer.restart()
-                    submitMessage(localText, null, "voice")
-                }
-            }
             else if (operation === "settings" || operation === "save-settings" || operation === "save-stt") {
                 savingSettings = false
                 errorMessage = message
@@ -610,11 +491,6 @@ Window {
             }
         }
     }
-    Connections {
-        target: cli
-        function onVoiceCorrectionFinished(requestId, text) { finishVoiceCorrection(requestId, text) }
-    }
-
     ListModel { id: messages }
 
     Component.onCompleted: {
@@ -650,11 +526,8 @@ Window {
             visible: !window.useMock
             Label {
                 Layout.fillWidth: true
-                text: voiceCorrectionPending
-                    ? "Corrigiendo el dictado con " + provider + "; solo se envía el texto."
-                    : voice.status
-                color: voiceCorrectionPending ? theme.accent
-                    : voice.failure ? theme.danger : voice.listening ? theme.accent : theme.muted
+                text: voice.status
+                color: voice.failure ? theme.danger : voice.listening ? theme.accent : theme.muted
                 wrapMode: Text.Wrap
             }
             Button {
@@ -703,7 +576,7 @@ Window {
                         Layout.fillWidth: true
                         text: (savedId ? (useMock ? "Guardado en simulación." : "Guardado en este equipo.")
                                        : "Se descarta al ocultar el panel.")
-                            + (remoteProvider ? " La API de " + provider + " recibe tus mensajes y su contexto." : "")
+                            + (!useMock && serviceAvailable && provider !== "fake" ? " La API de " + provider + " recibe tus mensajes y su contexto." : "")
                         color: theme.muted
                         wrapMode: Text.Wrap
                     }
@@ -816,7 +689,7 @@ Window {
                         width: parent.width
                         Label {
                             text: messageRow.author + (messageRow.pending
-                                ? (window.approvalKind === "search" ? " · buscando en internet · " : " · esperando respuesta · ") + window.waitingSeconds + " s"
+                                ? " · esperando respuesta · " + window.waitingSeconds + " s"
                                 : messageRow.error ? " · error" : messageRow.edited ? " · editado" : "")
                             color: messageRow.pending ? theme.muted : (messageRow.error ? theme.danger : theme.accent)
                             font.bold: true
@@ -868,7 +741,6 @@ Window {
                 anchors.margins: 10
                 TextArea {
                     id: composer
-                    onTextChanged: window.dictatedDraft = ""
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     placeholderText: "Escribe un mensaje…"
@@ -1149,7 +1021,7 @@ Window {
             standardButton(Dialog.Ok).enabled = Qt.binding(function() {
                 if (!loaded || modelsLoading || window.busy) return false
                 if (editingVoice) return audioForm.valid
-                return modelBox.editText.trim() !== "" && !(advancedOnly.checked && keyField.localProvider)
+                return modelBox.editText.trim() !== ""
             })
             keyField.clear()
             audioForm.apiKey = ""
@@ -1159,11 +1031,11 @@ Window {
         onAccepted: {
             savingSettings = true
             if (editingVoice) {
-                transport().saveSpeech(audioForm.mode, audioForm.modelName.trim(),
+                transport().saveSpeech(audioForm.modelName.trim(),
                     audioForm.endpoint.trim(), audioForm.apiKey.trim())
             } else {
                 transport().saveSettings(providerBox.currentText, modelBox.editText.trim(),
-                    endpointField.text.trim(), keyField.valueForRequest, advancedOnly.checked, correctDictation.checked)
+                    endpointField.text.trim(), keyField.text.trim(), advancedOnly.checked)
             }
             keyField.clear()
             audioForm.apiKey = ""
@@ -1200,7 +1072,7 @@ Window {
                     ComboBox {
                         id: providerBox
                         Layout.fillWidth: true
-                        model: ["ollama", "deepseek", "gemini", "gpt", "grok"]
+                        model: ["deepseek", "gemini", "gpt", "grok"]
                         onCurrentTextChanged: if (settingsDialog.visible) window.resetProviderFields(currentText)
                     }
                     Label { text: "Modelo"; color: theme.text }
@@ -1209,38 +1081,25 @@ Window {
                         Layout.fillWidth: true
                         editable: true
                         model: availableModels
-                        onEditTextChanged: if (keyField && correctDictation) { keyField.text = ""; correctDictation.checked = false }
+                        onEditTextChanged: if (keyField) keyField.text = ""
                     }
                     Button { text: modelsLoading ? "Consultando…" : "Detectar modelos"; onClicked: refreshModels() }
                     Label { text: "Dirección del servicio"; color: theme.text }
-                    TextField { id: endpointField; Layout.fillWidth: true; placeholderText: "Endpoint"; onTextEdited: { keyField.text = ""; correctDictation.checked = false } }
+                    TextField { id: endpointField; Layout.fillWidth: true; placeholderText: "Endpoint"; onTextEdited: keyField.text = "" }
                     TextField {
                         id: keyField
                         Layout.fillWidth: true
-                        readonly property bool localProvider: providerBox.currentText === "ollama"
-                        readonly property string valueForRequest: localProvider ? "" : text.trim()
                         readonly property bool savedKey: advancedOnly.checked
                             ? advanced.keySet === true && providerBox.currentText === advanced.provider
                                 && modelBox.editText.trim() === advanced.model && endpointField.text.trim() === advanced.endpoint
                             : settingsApiKeySet && providerBox.currentText === settingsProvider
                                 && modelBox.editText.trim() === settingsModel && endpointField.text.trim() === settingsEndpoint
-                        enabled: !localProvider
-                        placeholderText: localProvider ? "Ollama no necesita clave" :
-                            (savedKey ? "Clave guardada (dejar vacío para conservarla)" : "API key")
+                        placeholderText: savedKey ? "Clave guardada (dejar vacío para conservarla)" : "API key"
                         echoMode: TextInput.Password
-                    }
-                    CheckBox {
-                        id: correctDictation
-                        visible: !window.useMock && !advancedOnly.checked && !keyField.localProvider
-                        text: "Corregir texto de Vosk con la API"
-                        Accessible.description: "Enviará el texto antes de pulsar Enviar. No incluye audio ni historial."
-                        ToolTip.visible: hovered
-                        ToolTip.text: Accessible.description
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: advancedOnly.checked ? "Elige una API externa. Se usará solo con tu permiso, sin cambiar el chat habitual."
-                            : keyField.localProvider ? "Ollama es local. API avanzada: " + (advanced.model || "sin configurar")
+                        text: advancedOnly.checked ? "Se usará para archivos, código, tareas complejas y búsquedas web. No cambia el chat habitual."
                             : "Elige el modelo antes de pegar la clave. Los mensajes nuevos se enviarán a esta API."
                         textFormat: Text.PlainText
                         color: theme.muted
@@ -1404,39 +1263,29 @@ Window {
         palette.window: theme.surface
         palette.windowText: theme.text
         anchors.centerIn: parent
-        readonly property bool applying: window.approvalKind === "apply"
         readonly property bool launching: window.approvalKind === "launch"
         readonly property bool desktop: window.approvalKind === "desktop"
         readonly property bool routine: window.approvalKind === "routine"
-        readonly property bool searching: window.approvalKind === "search"
         title: routine ? "Permiso persistente" : desktop ? "Confirmar cambio de escritorio"
-            : searching ? "Autorizar búsqueda web" : launching ? "Confirmar apertura"
-            : applying ? "Revisar cambio en el sistema" : "Autorizar uso de API"
+            : launching ? "Confirmar apertura" : "Revisar cambio en el sistema"
         modal: true
-        closePolicy: searching ? Popup.CloseOnEscape : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         width: Math.min(400, window.width - 24)
         height: Math.min((launching ? 350 : 500) + (voice.listening ? 60 : 0), window.height - 36)
         standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
             standardButton(Dialog.Ok).text = routine ? "Confirmar permiso" : desktop ? "Aplicar"
-                : searching ? "Buscar en internet" : launching ? "Abrir" : applying ? "Aplicar cambio" : "Enviar a la API"
+                : launching ? "Abrir" : "Aplicar cambio"
             standardButton(Dialog.Cancel).text = "Cancelar"
-            if (searching) reviewText.forceActiveFocus()
-            else standardButton(Dialog.Cancel).forceActiveFocus()
+            standardButton(Dialog.Cancel).forceActiveFocus()
             reviewScroll.contentItem.contentY = 0
-        }
-        Shortcut {
-            sequences: ["Ctrl+Return", "Ctrl+Enter"]
-            enabled: approvalDialog.opened && approvalDialog.searching && !window.busy
-            autoRepeat: false
-            onActivated: approvalDialog.accept()
         }
         contentItem: ColumnLayout {
             Label {
                 Layout.fillWidth: true
                 text: window.approvalReason
                 textFormat: Text.PlainText
-                color: approvalDialog.applying ? theme.danger : theme.accent
+                color: window.approvalKind === "apply" ? theme.danger : theme.accent
                 font.bold: true
                 wrapMode: Text.Wrap
             }
@@ -1459,12 +1308,10 @@ Window {
             }
             Label {
                 Layout.fillWidth: true
-                text: approvalDialog.searching ? "Pulsa Buscar en internet o Ctrl+Enter para autorizar solo esta consulta. No se abrirán enlaces ni se ejecutarán acciones en tu equipo."
-                    : approvalDialog.routine ? "Solo puedes cambiar permisos persistentes con los botones del panel."
+                text: approvalDialog.routine ? "Solo puedes cambiar permisos persistentes con los botones del panel."
                     : approvalDialog.desktop ? "Permiso de una sola vez. Revisa los pasos; no se modifica la configuración de Hyprland."
                     : approvalDialog.launching ? "Permiso de una sola vez. La apertura se resuelve localmente."
-                    : approvalDialog.applying ? "Autorizas solo esta operación. No se enviarán más datos a la API."
-                                              : "Enviar no autoriza cambios en tu equipo."
+                    : "Autorizas solo esta operación."
                 color: theme.muted
                 wrapMode: Text.Wrap
             }

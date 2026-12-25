@@ -3,6 +3,7 @@ import errno
 import secrets
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -18,13 +19,13 @@ from .apps import (
     system_catalog,
 )
 from .catalog import normalize
-from .config import API_TIMEOUT, OLLAMA_TIMEOUT
+from .config import API_TIMEOUT
 from .contracts import ChatsRequest
 from .files import FileError, Proposal, parse_action
 from .hyprland import DesktopStep, parse_desktop
 from .observability import execution_event
 from .policy import Capability
-from .providers import ADVANCED_PROMPT, ExternalProvider, ProviderError, RoutedProvider
+from .providers import ADVANCED_PROMPT, ProviderError, RoutedProvider
 from .web import search_query, web_search
 from .workflows import RoutineChange, Workflow, parse_workflow
 
@@ -33,33 +34,27 @@ from .workflows import RoutineChange, Workflow, parse_workflow
 class Approval:
     request_id: str
     message: str
-    planner: ExternalProvider | None = None
     proposal: Proposal | None = None
+    model: str = ""  # Who wrote the proposal.
     local_action: Launch | LaunchGroup | DesktopStep | RoutineChange | Workflow | None = None
-    local_timeout: bool = False
-    web_query: str | None = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
     desktop_session: dict[str, str] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)  # Learned only after approval.
 
     def __post_init__(self):
-        if ((self.local_action is None) == (self.planner is None)
-                or (self.local_action and (self.proposal or self.web_query))
-                or (self.proposal and self.web_query)):
+        if (self.local_action is None) == (self.proposal is None):
             raise ValueError("La autorización debe corresponder a una sola operación.")
 
     @property
     def kind(self) -> Capability:
-        if self.web_query:
-            return "search"
         if isinstance(self.local_action, RoutineChange):
             return "routine"
         if isinstance(self.local_action, (DesktopStep, Workflow)):
             return "desktop"
         if self.local_action:
             return "launch"
-        return "apply" if self.proposal else "send"
+        return "apply"
 
     def matches(self, request_id, message, decision, token):
         if message != self.message:
@@ -69,37 +64,33 @@ class Approval:
             and decision in {self.kind, "cancel"}
         )
 
-    def describe(self, provider) -> tuple[str, str]:
+    def describe(self) -> tuple[str, str]:
         if self.local_action:
             return self.local_action.describe()
-        assert self.planner is not None
-        model = f"{self.planner.name} · {self.planner.model}"
-        if self.proposal:
-            return (
-                f"Propuesta de {model}. ¿Autorizas este cambio local?",
-                self.proposal.preview(),
-            )
-        local = provider.local
-        if (local.name == self.planner.name and local.model == self.planner.model
-                and local.url == self.planner.url):
-            notice = f"Ya usas {model}. Usaré esa misma API para esta tarea."
-        else:
-            current = getattr(local, "model", None) or local.name
-            prefix = "Ollama agotó el tiempo de espera. Si aceptas, cambiaré" if self.local_timeout else "Cambiaré"
-            notice = f"{prefix} temporalmente de {current} a {model}."
-        if self.web_query:
-            return (
-                notice,
-                f"Enviaré solo esta consulta a {self.planner.url} para buscar en internet, "
-                "sin historial ni archivos. El proveedor puede realizar varias búsquedas "
-                "y cobrar por el uso de la API.\n\n" + self.web_query,
-            )
-        return (
-            notice,
-            f"Esta tarea puede implicar cambios en el sistema. Enviaré solo este mensaje "
-            f"a la API externa ({self.planner.url}), sin historial ni archivos. "
-            "Cualquier cambio requerirá otra autorización.\n\n" + self.message,
-        )
+        assert self.proposal is not None
+        return f"Propuesta de {self.model}. ¿Autorizas este cambio local?", self.proposal.preview()
+
+
+@contextmanager
+def _file_errors():
+    try:
+        yield
+    except FileError as exc:
+        raise ProviderError("file_error", str(exc)) from exc
+    except UnicodeError as exc:
+        raise ProviderError("file_error", "El texto no tiene una codificación UTF-8 válida.") from exc
+    except OSError as exc:
+        message = {
+            errno.ENOENT: "No se encontró la carpeta de trabajo o la ruta cambió.",
+            errno.EACCES: "No tengo permisos de acceso en esa ubicación.",
+            errno.EPERM: "El sistema no permite esta operación.",
+            errno.EROFS: "La ubicación es de solo lectura.",
+            errno.ENOSPC: "No hay suficiente espacio disponible.",
+            errno.ENAMETOOLONG: "El nombre o la ruta son demasiado largos.",
+            errno.EXDEV: "No se puede mover entre sistemas de archivos distintos.",
+            errno.EEXIST: "El destino ya existe. Elige otro nombre.",
+        }.get(exc.errno, f"No se pudo completar la operación (error del sistema: {exc.errno}).")
+        raise ProviderError("file_error", message) from exc
 
 
 @dataclass(frozen=True)
@@ -220,22 +211,16 @@ class ConversationStore:
 
             conversational = not (decision or approval_id)
             if not conversational:
-                if (not pending or (not pending.local_action and pending.planner is not self.provider.external)
-                        or not pending.matches(request_id, message, decision, approval_id)):
+                if not pending or not pending.matches(request_id, message, decision, approval_id):
                     raise ProviderError("approval_invalid", "Autorización inválida o vencida. Vuelve a solicitarla.")
                 session.pending = None
                 if decision == "cancel":
-                    reply = ("Búsqueda cancelada. No envié tu consulta." if pending.web_query
-                             else "Solicitud cancelada. No hice cambios.")
-                    result = (reply, "neutral", self.provider.name)
+                    result = ("Solicitud cancelada. No hice cambios.", "neutral", self.provider.name)
                 else:
                     with execution_event(request_id, pending.kind):
-                        result = await self._approved(pending, request_id)
+                        result = await self._approved(pending)
                     if self.sessions.get(session_id) is not session:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
-                    if isinstance(result, Approval):
-                        session.pending = result
-                        return result
             else:
                 if pending and pending.request_id == request_id:
                     return pending
@@ -308,7 +293,11 @@ class ConversationStore:
         if isinstance(self.provider, RoutedProvider):
             query = search_query(message)
             if query:
-                return Approval(request_id, message, self.provider.require_external(), web_query=query)
+                api = self.provider.require_external()
+                with execution_event(request_id, "search"):
+                    # Search output is display-only: never pass it through the file action parser.
+                    answer = await web_search(api, query)
+                return Turn(message, (answer, "neutral", api.name), False)
             try:
                 action = await parse_workflow(message, voice=voice) or parse_desktop(message)
                 if not action:
@@ -335,28 +324,34 @@ class ConversationStore:
                 )
             planner = self.provider.planner(message)
             if planner:
-                return Approval(request_id, message, planner)
+                with execution_event(request_id, "advanced"):
+                    return await self._advanced(planner, context, request_id, message)
+        turns = [*self._turns(context), {"role": "user", "content": message}]
+        reply, emotion = await self._complete(self.provider, turns)
+        return Turn(message, (reply, emotion, self.provider.name), True)
+
+    @staticmethod
+    def _turns(context) -> list[dict[str, str]]:
         turns = []
         for turn in context.values():
             # Never leak rejected messages or local file paths to a later chat API.
             if turn.conversational:
                 turns.append({"role": "user", "content": turn.message})
                 turns.append({"role": "assistant", "content": turn.result[0]})
-        turns.append({"role": "user", "content": message})
-        source = self.provider.name
-        try:
-            reply, emotion = await self._complete(self.provider, turns)
-        except ProviderError as exc:
-            if (exc.code != "timeout" or source != "ollama"
-                    or not isinstance(self.provider, RoutedProvider)
-                    or self.sessions.get(session_id) is not session):
-                raise
-            planner = self.provider.external
-            if not planner or not planner.url or not planner.model:
-                raise
-            self.provider.require_external()
-            return Approval(request_id, message, planner, local_timeout=True)
-        return Turn(message, (reply, emotion, source), True)
+        return turns
+
+    async def _advanced(self, planner, context, request_id, message) -> Turn | Approval:
+        chat = self.provider.chat
+        # A different API only receives this message, never the conversation.
+        shared = (chat.name, getattr(chat, "url", None)) == (planner.name, planner.url)
+        turns = [*(self._turns(context) if shared else []), {"role": "user", "content": message}]
+        reply, emotion = await self._complete(planner, turns, prompt=ADVANCED_PROMPT)
+        with _file_errors():
+            action = parse_action(reply)
+            if not action:
+                return Turn(message, (reply, emotion, planner.name), shared)
+            proposal = await asyncio.to_thread(Proposal.prepare, action)
+        return Approval(request_id, message, proposal, f"{planner.name} · {planner.model}")
 
     async def _apply_local(self, action, desktop_session=None):
         try:
@@ -372,12 +367,12 @@ class ConversationStore:
 
     async def _complete(self, provider, turns, **kwargs):
         try:
-            async with asyncio.timeout(OLLAMA_TIMEOUT if provider.name == "ollama" else API_TIMEOUT):
+            async with asyncio.timeout(API_TIMEOUT):
                 return await provider.complete(turns, **kwargs)
         except TimeoutError as exc:
             raise ProviderError("timeout", "Se agotó el tiempo de respuesta. Vuelve a intentarlo.") from exc
 
-    async def _approved(self, pending: Approval, request_id: str):
+    async def _approved(self, pending: Approval):
         if pending.local_action:
             reply, emotion, source = await self._apply_local(pending.local_action, pending.desktop_session)
             try:
@@ -387,40 +382,9 @@ class ConversationStore:
                 # The application was already opened. Never report that as a failure.
                 reply += f"\n\n{exc}"
             return reply, emotion, source
-        assert pending.planner is not None
-        if pending.web_query:
-            # Search output is display-only: never pass it through the file action parser.
-            answer = await web_search(pending.planner, pending.web_query)
-            return answer, "neutral", pending.planner.name
-        try:
-            if pending.proposal:
-                reply = await asyncio.to_thread(pending.proposal.apply)
-                return reply, "neutral", self.provider.name
-            reply, emotion = await self._complete(
-                pending.planner, [{"role": "user", "content": pending.message}],
-                prompt=ADVANCED_PROMPT,
-            )
-            action = parse_action(reply)
-            if not action:
-                return reply, emotion, pending.planner.name
-            proposal = await asyncio.to_thread(Proposal.prepare, action)
-            return Approval(request_id, pending.message, pending.planner, proposal)
-        except FileError as exc:
-            raise ProviderError("file_error", str(exc)) from exc
-        except UnicodeError as exc:
-            raise ProviderError("file_error", "El texto no tiene una codificación UTF-8 válida.") from exc
-        except OSError as exc:
-            message = {
-                errno.ENOENT: "No se encontró la carpeta de trabajo o la ruta cambió.",
-                errno.EACCES: "No tengo permisos de acceso en esa ubicación.",
-                errno.EPERM: "El sistema no permite esta operación.",
-                errno.EROFS: "La ubicación es de solo lectura.",
-                errno.ENOSPC: "No hay suficiente espacio disponible.",
-                errno.ENAMETOOLONG: "El nombre o la ruta son demasiado largos.",
-                errno.EXDEV: "No se puede mover entre sistemas de archivos distintos.",
-                errno.EEXIST: "El destino ya existe. Elige otro nombre.",
-            }.get(exc.errno, f"No se pudo completar la operación (error del sistema: {exc.errno}).")
-            raise ProviderError("file_error", message) from exc
+        with _file_errors():
+            reply = await asyncio.to_thread(pending.proposal.apply)
+        return reply, "neutral", self.provider.name
 
     def clear(self, session_id: str) -> None:
         if session_id.startswith("saved-"):

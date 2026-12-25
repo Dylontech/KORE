@@ -58,7 +58,7 @@ async def test_local_steam_approval_without_api_and_single_launch(desktop, tmp_p
     assert (await post(client)).json() == response
     approval = {"approval_id": response["approval_id"], "decision": "launch"}
     for change in (
-        {"approval_id": "bad"}, {"decision": "send"}, {"decision": "apply"},
+        {"approval_id": "bad"}, {"decision": "desktop"}, {"decision": "apply"},
         {"session_id": "other"}, {"request_id": "other"}, {"message": "abre otra terminal"},
         {"external_approved": True},
     ):
@@ -173,7 +173,7 @@ async def test_multiple_apps_report_partial_start(desktop, monkeypatch):
 async def test_fixed_new_window_and_no_external_call(desktop, message):
     client, provider, launches = desktop
     provider.external = ExternalProvider("https://example.invalid", "advanced", "key")
-    provider.local = provider.external
+    provider.chat = provider.external
     first = (await post(client, message=message)).json()
     assert first["approval_kind"] == "launch" and "ventana nueva" in first["approval_scope"]
     assert not launches
@@ -197,7 +197,7 @@ async def test_cancel_single_instance_and_no_history_leak(desktop, monkeypatch):
         assert turns == [{"role": "user", "content": "hola"}]
         return "hola", "neutral"
 
-    monkeypatch.setattr(provider.local, "complete", normal)
+    monkeypatch.setattr(provider.chat, "complete", normal)
     assert (await post(client, request_id="later", message="hola")).is_success
 
 
@@ -371,7 +371,7 @@ async def test_alias_question_never_traps_the_chat(desktop, monkeypatch):
         assert turns == [{"role": "user", "content": "qué hora es"}]
         return "respuesta", "neutral"
 
-    monkeypatch.setattr(provider.local, "complete", normal)
+    monkeypatch.setattr(provider.chat, "complete", normal)
     await ask(client, "1", "abre seta rara")
     assert "no abrí nada" in (await ask(client, "2", "Cancelar."))["reply"]
     await ask(client, "3", "abre seta rara")

@@ -4,16 +4,15 @@ import Quickshell.Io
 
 Item {
     id: bridge
-    signal healthFinished(bool available, string provider, bool voiceCorrection)
+    signal healthFinished(bool available, string provider)
     signal chatFinished(string sessionId, string requestId, string reply, string provider)
-    signal voiceCorrectionFinished(string requestId, string text)
     signal speechSaved(var speech)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
     signal chatsFinished(var data)
-    signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, bool voiceCorrection, var speech)
+    signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
     signal modelsFinished(string provider, var models)
 
     property string pendingSessionId: ""
@@ -45,8 +44,8 @@ Item {
         command: ["korectl", bridge.operation]
         stdinEnabled: true
         onStarted: {
-            // Allow korectl's 185 s chat deadline to report the underlying error first.
-            deadline.interval = ["chat", "voice-correct"].includes(bridge.operation) ? 187000 : 67000
+            // Allow korectl's 125 s chat deadline to report the underlying error first.
+            deadline.interval = bridge.operation === "chat" ? 127000 : 67000
             deadline.restart()
             if (bridge.inputLine) write(bridge.inputLine)
             bridge.inputLine = ""
@@ -68,25 +67,23 @@ Item {
                 if (data.ok && ((bridge.operation === "health" && data.api_version !== 1)
                     || (bridge.pendingSessionId && data.session_id !== bridge.pendingSessionId)
                     || (bridge.operation === "chat" && (data.request_id !== bridge.pendingRequestId || typeof data.reply !== "string"))
-                    || (bridge.operation === "voice-correct" && (data.request_id !== bridge.pendingRequestId || typeof data.text !== "string"))
                     || (bridge.operation === "clear" && data.cleared !== true))) {
                     bridge.fail("La respuesta no corresponde a la solicitud.")
                     return
                 }
                 bridge.responseReceived = true
                 if (data.ok === true) {
-                    if (bridge.operation === "health") bridge.healthFinished(true, data.provider, data.voice_correction === true)
+                    if (bridge.operation === "health") bridge.healthFinished(true, data.provider)
                     else if (bridge.operation === "save-stt") bridge.speechSaved(data.speech)
                     else if (bridge.operation === "settings" || bridge.operation === "save-settings") bridge.settingsFinished(data.provider, data.model || "", data.endpoint || "", data.api_key_set === true, {
                         provider: data.advanced_provider || "", model: data.advanced_model || "",
                         endpoint: data.advanced_endpoint || "", keySet: data.advanced_key_set === true
-                    }, data.voice_correction === true, data.speech || {mode: "local"})
+                    }, data.speech || {})
                     else if (bridge.operation === "models") bridge.modelsFinished(data.provider, data.models || [])
                     else if (bridge.operation === "chats") bridge.chatsFinished(data)
-                    else if (bridge.operation === "voice-correct") bridge.voiceCorrectionFinished(data.request_id, data.text)
                     else if (bridge.operation === "chat") {
                         if (data.requires_approval === true) {
-                            if (!["send", "apply", "launch", "search", "desktop", "routine"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
+                            if (!["apply", "launch", "desktop", "routine"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
                                 bridge.operationFailed("chat", data.request_id, "Solicitud de autorización incompleta. Actualiza kored.")
                                 return
                             }
@@ -125,9 +122,6 @@ Item {
     }
 
     function health() { call("health", null) }
-    function voiceCorrect(requestId, text) {
-        call("voice-correct", {request_id: requestId, text: text})
-    }
     function chat(sessionId, requestId, message, decision, token, resumeAfter, source) {
         if (typeof decision === "boolean" || (decision && !token)) {
             operationFailed("chat", requestId, "El panel y el puente tienen versiones distintas. Reinicia el panel de Kore.")
@@ -155,11 +149,11 @@ Item {
     function clear(sessionId) { call("clear", {session_id: sessionId}) }
     function chats(payload) { call("chats", payload) }
     function settings() { call("settings", null) }
-    function saveSpeech(mode, model, endpoint, apiKey) {
-        call("save-stt", {mode, model, endpoint, api_key: apiKey})
+    function saveSpeech(model, endpoint, apiKey) {
+        call("save-stt", {model, endpoint, api_key: apiKey})
     }
-    function saveSettings(provider, model, endpoint, apiKey, advancedOnly, voiceCorrection) {
-        call("save-settings", {provider: provider, model: model, endpoint: endpoint, advanced_only: advancedOnly === true, voice_correction: voiceCorrection, api_key: apiKey === "" ? null : apiKey})
+    function saveSettings(provider, model, endpoint, apiKey, advancedOnly) {
+        call("save-settings", {provider: provider, model: model, endpoint: endpoint, advanced_only: advancedOnly === true, api_key: apiKey === "" ? null : apiKey})
     }
     function models(provider, model, endpoint, apiKey) {
         call("models", {provider: provider, model: model === "" ? null : model, endpoint: endpoint === "" ? null : endpoint, api_key: apiKey === "" ? null : apiKey})

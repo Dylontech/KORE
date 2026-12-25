@@ -18,7 +18,7 @@ def _socket() -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="korectl")
-    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "settings", "save-settings", "save-stt", "models", "voice", "voice-correct"))
+    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "settings", "save-settings", "save-stt", "models", "voice"))
     args = parser.parse_args()
     if args.operation == "voice":
         from . import voice
@@ -26,7 +26,7 @@ def main() -> None:
         return
     try:
         transport = httpx.HTTPTransport(uds=str(_socket()))
-        timeout = CHAT_BRIDGE_TIMEOUT if args.operation in {"chat", "voice-correct"} else 65
+        timeout = CHAT_BRIDGE_TIMEOUT if args.operation == "chat" else 65
         with httpx.Client(transport=transport, base_url="http://kore", timeout=timeout) as client:
             if args.operation == "health":
                 response = client.get("/v1/health")

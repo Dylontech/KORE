@@ -27,16 +27,9 @@ from .contracts import (
     SettingsUpdate,
     SpeechResponse,
     SpeechUpdate,
-    VoiceCorrectionRequest,
-    VoiceCorrectionResponse,
 )
 from .core import Approval, ConversationStore
-from .providers import (
-    VOICE_CORRECTION_PROMPT,
-    ExternalProvider,
-    ProviderError,
-    RoutedProvider,
-)
+from .providers import ProviderError
 from .stt import DEEPSEEK_ASR_ENDPOINT, MAX_BYTES, SpeechAPI
 
 
@@ -56,12 +49,8 @@ def create_app(provider) -> FastAPI:
 
     def public_speech() -> SpeechResponse:
         speech = current_speech()
-        return SpeechResponse(mode=speech.mode, model=speech.model, endpoint=speech.endpoint,
+        return SpeechResponse(model=speech.model, endpoint=speech.endpoint,
                               api_key_set=bool(speech.api_key))
-
-    def correction_enabled() -> bool:
-        settings = getattr(provider, "settings", None)
-        return bool(settings and settings.voice_correction)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, _exc: RequestValidationError):
@@ -71,37 +60,19 @@ def create_app(provider) -> FastAPI:
             }})
         return JSONResponse(status_code=422, content={"ok": False, "request_id": None, "error": {"code": "invalid_request", "message": "La entrada no es válida.", "retryable": False}})
 
-    @app.get("/v1/health", response_model=HealthResponse, response_model_exclude_none=True)
+    @app.get("/v1/health", response_model=HealthResponse)
     async def health():
-        if provider.name == "ollama":
-            settings = provider.settings
-            if not settings.model:
-                raise HTTPException(
-                    status_code=503,
-                    detail={"code": "model_missing", "message": "No hay un modelo de Ollama configurado.", "retryable": False},
-                )
-            try:
-                await provider.local.list_models()
-            except ProviderError as exc:
-                status = {"timeout": 504, "provider_unavailable": 503, "invalid_response": 502}.get(exc.code, 503)
-                raise HTTPException(
-                    status_code=status,
-                    detail={"code": exc.code, "message": exc.message, "retryable": exc.code in {"timeout", "provider_unavailable"}},
-                ) from exc
-        return HealthResponse(provider=provider.name,
-                              voice_correction=correction_enabled() or None)
+        return HealthResponse(provider=provider.name)
 
     @app.get("/v1/settings", response_model=SettingsResponse)
     async def get_settings():
         settings = provider.settings
-        endpoint = settings.ollama_url if settings.provider == "ollama" else settings.external_url
-        model = settings.model if settings.provider == "ollama" else settings.external_model
+        endpoint, model = settings.external_url, settings.external_model
         advanced_key = credential_key(
             settings.advanced_provider, settings.advanced_model, settings.advanced_url
         )
         return SettingsResponse(
             speech=public_speech(),
-            voice_correction=settings.voice_correction,
             advanced_provider=settings.advanced_provider,
             advanced_model=settings.advanced_model,
             advanced_endpoint=settings.advanced_url,
@@ -124,9 +95,9 @@ def create_app(provider) -> FastAPI:
         api_key = (request.api_key or "").strip()
         if api_key and key_name:
             api_keys[key_name] = api_key
-        local = request.provider in {"ollama", "fake"}
+        fake = request.provider == "fake"
         if request.advanced_only:
-            if local:
+            if fake:
                 raise HTTPException(422, {"code": "invalid_request", "message": "Selecciona una API externa.", "retryable": False})
             settings = replace(
                 old, advanced_provider=request.provider, advanced_model=model,
@@ -136,25 +107,11 @@ def create_app(provider) -> FastAPI:
             settings = replace(
                 old,
                 provider=request.provider,
-                voice_correction=not local and (
-                    request.voice_correction if request.voice_correction is not None
-                    else old.voice_correction and key_name == credential_key(
-                        old.provider, old.external_model or old.model, old.external_url
-                    )
-                ),
                 model=model,
-                ollama_url=(endpoint or old.ollama_url) if request.provider == "ollama" else old.ollama_url,
-                external_url=old.external_url if local else (endpoint or default_endpoint(request.provider)),
-                external_model=old.external_model if local else model,
+                external_url=old.external_url if fake else (endpoint or default_endpoint(request.provider)),
+                external_model=old.external_model if fake else model,
                 api_keys=api_keys,
             )
-            # Keep the last API usable when switching back to local chat.
-            if local and not old.advanced_provider and old.provider not in {"ollama", "fake"}:
-                settings = replace(
-                    settings, advanced_provider=old.provider,
-                    advanced_url=old.external_url or default_endpoint(old.provider),
-                    advanced_model=old.external_model or old.model,
-                )
         try:
             save_settings(settings)
         except OSError as exc:
@@ -168,18 +125,14 @@ def create_app(provider) -> FastAPI:
     @app.post("/v1/models", response_model=ModelsResponse)
     async def list_models(request: ModelsRequest):
         current = provider.settings
-        if request.provider == "ollama":
-            endpoint = request.endpoint or current.ollama_url
-            api_key = None
-        else:
-            saved_url = current.external_url if request.provider == current.provider else None
-            if request.provider == current.advanced_provider and request.model == current.advanced_model:
-                saved_url = current.advanced_url
-            expected = saved_url or default_endpoint(request.provider)
-            endpoint = request.endpoint or expected
-            api_key = (request.api_key or "").strip()
-            if not api_key and endpoint and endpoint.rstrip("/") == (expected or "").rstrip("/"):
-                api_key = current.api_keys.get(credential_key(request.provider, request.model, endpoint))
+        saved_url = current.external_url if request.provider == current.provider else None
+        if request.provider == current.advanced_provider and request.model == current.advanced_model:
+            saved_url = current.advanced_url
+        expected = saved_url or default_endpoint(request.provider)
+        endpoint = request.endpoint or expected
+        api_key = (request.api_key or "").strip()
+        if not api_key and endpoint and endpoint.rstrip("/") == (expected or "").rstrip("/"):
+            api_key = current.api_keys.get(credential_key(request.provider, request.model, endpoint))
         try:
             models = await provider.list_models(request.provider, endpoint, api_key)
         except ProviderError as exc:
@@ -192,9 +145,8 @@ def create_app(provider) -> FastAPI:
         nonlocal saved_speech, speech_revision
         endpoint, model = request.endpoint, request.model.strip()
         deepseek_asr = endpoint.rstrip("/") == DEEPSEEK_ASR_ENDPOINT
-        if ((request.mode != "local" and not endpoint)
-                or (endpoint and not model and not deepseek_asr)
-                or (model and not endpoint)):
+        # Both empty turns dictation off.
+        if (endpoint and not model and not deepseek_asr) or (model and not endpoint):
             raise ProviderError("invalid_request", "Indica la URL y el modelo si el servicio lo requiere.")
         if deepseek_asr:
             model = ""
@@ -205,7 +157,7 @@ def create_app(provider) -> FastAPI:
         # stay in memory; neither chat nor advanced API credentials are reused.
         if not key and saved_speech and saved_speech.matches(endpoint, model):
             key = saved_speech.api_key
-        settings = SpeechSettings(request.mode, endpoint, model, key)
+        settings = SpeechSettings(endpoint, model, key)
         try:
             save_speech_settings(settings)
         except OSError as exc:
@@ -218,14 +170,13 @@ def create_app(provider) -> FastAPI:
     @app.get("/v1/stt")
     async def speech_settings():
         speech = current_speech()
-        return {"enabled": SpeechAPI.configured(speech) is not None, "mode": speech.mode,
-                "revision": speech_revision}
+        return {"enabled": SpeechAPI.configured(speech) is not None, "revision": speech_revision}
 
     @app.post("/v1/stt")
     async def transcribe(request: Request):
         speech = SpeechAPI.configured(current_speech())
         if speech is None:
-            raise ProviderError("voice_disabled", "La transcripción remota está desactivada.")
+            raise ProviderError("voice_disabled", "Configura la API de voz en ⚙ → Voz y audio.")
         revision = request.headers.get("x-kore-stt-revision", speech_revision)
         if request.headers.get("content-type") != "application/octet-stream":
             raise ProviderError("invalid_request", "Se requiere audio PCM de dictado.")
@@ -237,34 +188,6 @@ def create_app(provider) -> FastAPI:
         if revision != speech_revision:
             raise ProviderError("voice_disabled", "Cambió la API de voz. Repite el dictado.")
         return {"ok": True, "text": await speech.transcribe(bytes(pcm))}
-
-    @app.post("/v1/voice-correct", response_model=VoiceCorrectionResponse)
-    async def correct_voice(request: VoiceCorrectionRequest):
-        text = request.text.strip()
-        if not text:
-            raise HTTPException(
-                422,
-                {"code": "invalid_request", "message": "La transcripción está vacía.", "retryable": False},
-            )
-        selected = provider.local if isinstance(provider, RoutedProvider) else provider
-        if not isinstance(selected, ExternalProvider):
-            raise ProviderError(
-                "external_not_configured",
-                "La corrección de voz requiere un proveedor externo de chat.",
-            )
-        if not correction_enabled():
-            raise ProviderError("voice_disabled", "Activa la corrección remota de dictado en Ajustes.")
-        corrected, _ = await selected.complete(
-            [{"role": "user", "content": text}],
-            prompt=VOICE_CORRECTION_PROMPT,
-        )
-        corrected = corrected.strip()
-        if not corrected or len(corrected) > 2000:
-            raise ProviderError(
-                "invalid_response",
-                "El proveedor devolvió una corrección vacía o demasiado larga.",
-            )
-        return VoiceCorrectionResponse(request_id=request.request_id, text=corrected)
 
     @app.post("/v1/chats")
     async def chats(request: ChatsRequest):
@@ -283,7 +206,7 @@ def create_app(provider) -> FastAPI:
             desktop_session=request.desktop_session,
         )
         if isinstance(result, Approval):
-            reason, scope = result.describe(provider)
+            reason, scope = result.describe()
             return ChatResponse(
                 session_id=request.session_id, request_id=request.request_id,
                 reply=reason, provider=provider.name, emotion="neutral",

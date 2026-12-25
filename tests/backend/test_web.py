@@ -60,7 +60,7 @@ def test_search_intent(message, expected):
     assert search_query(message) == expected
 
 
-async def test_single_approval_query_only_no_actions_or_history(remote, monkeypatch):
+async def test_search_runs_directly_with_query_only(remote, monkeypatch):
     requests, _ = remote
     provider = RoutedProvider(FakeProvider(), API)
     monkeypatch.setattr("kore.core.parse_action", lambda *_: pytest.fail("No se ejecutan resultados web"))
@@ -70,23 +70,12 @@ async def test_single_approval_query_only_no_actions_or_history(remote, monkeypa
             return await client.post("/v1/chat", json={**request, **changes})
 
         assert (await post(request_id="before", message="privado")).is_success
-        review = (await post()).json()
-        assert review["requires_approval"] and review["approval_kind"] == "search"
-        assert "temporalmente de fake a deepseek · deepseek-flash" in review["approval_reason"]
-        assert API.url in review["approval_scope"] and review["approval_scope"].endswith(QUERY)
-        assert "privado" not in str(review) and API.api_key not in str(review)
-        assert (await post()).json() == review
-        approval = {"approval_id": review["approval_id"], "decision": "search"}
-        for change in ({"approval_id": "otro"}, {"session_id": "otra"}, {"request_id": "otro"},
-                       {"message": "/web otra"}, {"decision": "send"}, {"decision": "apply"}):
-            assert (await post(**{**approval, **change})).status_code == 409
-        assert (await post(external_approved=True)).status_code == 409
         assert not requests
-        result = (await post(**approval)).json()
+        result = (await post()).json()
         assert result["provider"] == "deepseek" and not result["requires_approval"]
         assert result["reply"] == "Arch Linux[1] es una distribución.\n\nFuentes web:\n[1] Sitio oficial\n" + URL
-        assert (await post(**approval)).json() == result
-        assert len(requests) == 1
+        assert (await post()).json() == result
+        assert len(requests) == 1  # A retry never pays for the search twice.
         sent = requests[0]
         assert str(sent.url) == API.url + "/chat/completions"
         assert sent.headers["authorization"] == "Bearer test-key"
@@ -100,22 +89,14 @@ async def test_single_approval_query_only_no_actions_or_history(remote, monkeypa
             assert [t["content"] for t in turns] == ["privado", "Prueba local: privado", "hola"]
             return "hola", "neutral"
 
-        monkeypatch.setattr(provider.local, "complete", check_context)
+        monkeypatch.setattr(provider.chat, "complete", check_context)
         assert (await post(request_id="after", message="hola")).is_success
 
 
-async def test_cancel_and_missing_config_do_not_send(remote):
+async def test_empty_query_or_missing_config_do_not_send(remote):
     requests, _ = remote
-    provider = RoutedProvider(API, API)
-    request = {"session_id": "s", "request_id": "r", "message": "busca en internet Arch Linux"}
+    provider = RoutedProvider(FakeProvider(), None)
     async with AsyncClient(transport=ASGITransport(app=create_app(provider)), base_url="http://kore") as client:
-        review = (await client.post("/v1/chat", json=request)).json()
-        assert "misma API" in review["approval_reason"]
-        request["approval_id"] = review["approval_id"]
-        for choice in ["cancel", "search"]:
-            result = await client.post("/v1/chat", json={**request, "decision": choice})
-            assert "cancelada" in result.json()["reply"]
-        provider.external = None
         for text, error in [("/web", "invalid_request"), ("/web noticias", "external_not_configured")]:
             result = await client.post("/v1/chat", json={"session_id": "s", "request_id": "next", "message": text})
             assert result.json()["error"]["code"] == error

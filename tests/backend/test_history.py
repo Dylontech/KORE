@@ -137,12 +137,12 @@ async def test_permissions_are_never_restored_or_sent_as_context():
     provider = Recorder()
     store = ConversationStore(RoutedProvider(provider, ExternalProvider("https://test.invalid", "m", None)))
     chat_id = store.manage_chats(ChatsRequest(action="create", title="Tareas"))["chat_id"]
-    request = (chat_id, "one", "Crea un archivo ejemplo.txt")
+    request = (chat_id, "one", "ve al escritorio 2")
     approval = await store.chat(*request)
     assert isinstance(approval, Approval)
     assert not store.manage_chats(ChatsRequest(action="open", chat_id=chat_id))["entries"]
     with pytest.raises(ProviderError, match="Autorización"):
-        await store.chat(*request, decision="send", approval_id=approval.token)
+        await store.chat(*request, decision="desktop", approval_id=approval.token)
     approval = await store.chat(*request)
     await store.chat(*request, decision="cancel", approval_id=approval.token)
     await ConversationStore(provider).chat(chat_id, "two", "hola")
@@ -156,10 +156,10 @@ async def test_hiding_discards_temp_and_revokes_pending_permission_but_keeps_sav
     chat_id = store.manage_chats(ChatsRequest(action="create", title="Tareas"))["chat_id"]
     await store.chat("panel-temp", "one", "temporal")
     await store.chat(chat_id, "one", "guardado")
-    request = (chat_id, "two", "Crea un archivo ejemplo.txt")
+    request = (chat_id, "two", "ve al escritorio 2")
     pending = await store.chat(*request)
     store.manage_chats(ChatsRequest(action="dismiss", chat_id=chat_id, source_id="panel-temp"))
     assert "panel-temp" not in store.sessions
     with pytest.raises(ProviderError, match="Autorización"):
-        await store.chat(*request, decision="send", approval_id=pending.token)
+        await store.chat(*request, decision="desktop", approval_id=pending.token)
     assert [row["question"] for row in history.open_chat(chat_id)["entries"]] == ["guardado"]

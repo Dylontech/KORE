@@ -2,7 +2,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 
-from .config import SpeechMode
 from .desktop import SESSION_OVERRIDE_KEYS
 from .policy import Capability, endpoint_allowed
 
@@ -42,7 +41,7 @@ class ChatResponse(StrictModel):
     session_id: str
     request_id: str
     reply: str
-    provider: Literal["fake", "ollama", "deepseek", "gemini", "gpt", "grok", "external"]
+    provider: Literal["fake", "deepseek", "gemini", "gpt", "grok", "external"]
     mode: Literal["natural"] = "natural"
     emotion: Literal["neutral", "happy"]
     requires_approval: bool = False
@@ -55,19 +54,16 @@ class ChatResponse(StrictModel):
 class HealthResponse(StrictModel):
     ok: Literal[True] = True
     api_version: Literal[1] = 1
-    voice_correction: bool | None = None
-    provider: Literal["fake", "ollama", "deepseek", "gemini", "gpt", "grok"]
+    provider: Literal["fake", "deepseek", "gemini", "gpt", "grok"]
 
 
 class SpeechResponse(StrictModel):
-    mode: SpeechMode
     model: str
     endpoint: str
     api_key_set: bool
 
 
 class SpeechUpdate(StrictModel):
-    mode: SpeechMode
     model: str = Field("", max_length=256)
     endpoint: str = Field("", max_length=2048)
     api_key: str = Field("", max_length=4096, repr=False)
@@ -83,7 +79,7 @@ class SpeechUpdate(StrictModel):
 
 class SettingsResponse(StrictModel):
     ok: Literal[True] = True
-    provider: Literal["fake", "ollama", "deepseek", "gemini", "gpt", "grok"]
+    provider: Literal["fake", "deepseek", "gemini", "gpt", "grok"]
     model: str | None = None
     endpoint: str | None = None
     api_key_set: bool = False
@@ -91,12 +87,11 @@ class SettingsResponse(StrictModel):
     advanced_model: str | None = None
     advanced_endpoint: str | None = None
     advanced_key_set: bool = False
-    voice_correction: bool = False
     speech: SpeechResponse
 
 
 class ModelsRequest(StrictModel):
-    provider: Literal["fake", "ollama", "deepseek", "gemini", "gpt", "grok"]
+    provider: Literal["fake", "deepseek", "gemini", "gpt", "grok"]
     model: str | None = None
     endpoint: str | None = None
     api_key: str | None = None
@@ -112,24 +107,12 @@ class ModelsRequest(StrictModel):
 
 class SettingsUpdate(ModelsRequest):
     advanced_only: StrictBool = False
-    voice_correction: StrictBool | None = None
 
 
 class ModelsResponse(StrictModel):
     ok: Literal[True] = True
-    provider: Literal["fake", "ollama", "deepseek", "gemini", "gpt", "grok"]
+    provider: Literal["fake", "deepseek", "gemini", "gpt", "grok"]
     models: list[str]
-
-
-class VoiceCorrectionRequest(StrictModel):
-    request_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
-    text: str = Field(min_length=1, max_length=2000)
-
-
-class VoiceCorrectionResponse(StrictModel):
-    ok: Literal[True] = True
-    request_id: str
-    text: str = Field(min_length=1, max_length=2000)
 
 
 class ClearResponse(StrictModel):

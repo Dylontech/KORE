@@ -1,1 +1,1 @@
-{"ok":false,"request_id":"turn-1","error":{"code":"provider_unavailable","message":"Ollama no está disponible.","retryable":true}}
+{"ok":false,"request_id":"turn-1","error":{"code":"provider_unavailable","message":"La API externa no está disponible.","retryable":true}}

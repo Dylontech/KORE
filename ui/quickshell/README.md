@@ -27,13 +27,10 @@ También puedes pulsar el icono de micrófono junto a **Enviar** para dictar una
 frase sin «Oye Kore». Si el micrófono estaba apagado, se apaga al terminar o
 cancelar el dictado; si ya estaba activo, vuelve al modo de espera.
 
-En **⚙ → Voz y audio** selecciona **Local**, **Híbrido** o **100 % API**.
-Para los dos últimos indica el modelo, la URL completa de transcripción y la clave
-del servicio, si se necesita. Pulsa **Guardar voz**: no cambia el modelo del chat.
-En híbrido se envían los dictados de baja confianza; en 100 % API se envía cada
-dictado antes de pulsar **Enviar**. Con esta última opción el botón 🎙 funciona sin
-Vosk, pero «Oye Kore» y los permisos por voz siguen requiriéndolo.
-Consulta [formatos, modos y privacidad](../../README.md#dictado-local-híbrido-o-100--api).
+En **⚙ → Voz y audio** indica la URL completa de transcripción y la clave del servicio,
+y el modelo si lo requiere. Pulsa **Guardar voz**: no cambia el modelo del chat. Cada
+dictado se envía a esa API. El botón 🎙 funciona sin Vosk, pero «Oye Kore» y los permisos
+por voz lo requieren. Consulta [formatos y privacidad](../../README.md#dictado-por-api).
 
 Para permisos de un solo uso, enfoca el aviso y di la frase que muestra o **«rechazo»**.
 Para [rutinas persistentes](../../README.md#hyprland-y-rutinas-con-permiso-persistente)
@@ -44,22 +41,19 @@ activación. Usa **Apagar mic.** para detenerla.
 
 ## Configuración y reapertura
 
-En **⚙ → Chat y tareas** se configura el proveedor de chat. Permite seleccionar `ollama`, `deepseek`,
+En **⚙ → Chat y tareas** se configura el proveedor de chat. Permite seleccionar `deepseek`,
 `gemini`, `gpt` o `grok`, indicar modelo, endpoint y clave. La clave se guarda únicamente
 en la configuración local de Kore con permisos privados.
 
-Para mantener el chat local, guarda primero Ollama. Después marca **Configurar API
-para tareas avanzadas** y guarda un modelo remoto. En el panel real, pide por ejemplo
-«Crea saludo.txt con el texto Hola». Revisa el modelo y el mensaje antes de pulsar
-**Enviar a la API**; luego verifica la ruta y el contenido antes de **Aplicar cambio**.
+Marca **Configurar API para tareas avanzadas** para usar otro modelo con archivos, código
+y búsquedas. En el panel real, pide por ejemplo «Crea saludo.txt con el texto Hola» y
+verifica la ruta y el contenido antes de **Aplicar cambio**.
 Cancelar no modifica archivos. El modo Simulación no realiza operaciones.
 Consulta el [alcance y la papelera](../../README.md#cambios-de-archivos-con-autorización).
 
 En modo real, **Web** añade `/web` a tu borrador sin enviarlo. Prueba
-`/web noticias de Linux`, pulsa **Enviar** y revisa la API, el modelo y la consulta
-antes de pulsar **Buscar en internet** o **Ctrl+Enter**. Para cancelar, pulsa
-**Cancelar** o **Esc**. Si no hay otro borrador, la consulta vuelve al editor para
-que puedas corregirla o reenviarla. No se envían archivos ni historial. Pulsa
+`/web noticias de Linux` y pulsa **Enviar**: la búsqueda empieza sin otro aviso.
+No se envían archivos ni historial. Pulsa
 una cita o una URL en **Fuentes web** para ver la dirección y confirmar si quieres
 abrirla. Consulta [configuración y privacidad](../../README.md#buscar-en-internet).
 
@@ -108,7 +102,6 @@ probar el backend real, inicia el atajo con `KORE_UI_MOCK=0`.
 - Los controles tienen nombres accesibles y el editor permite seleccionar texto.
 - Los errores de servicio muestran `Reintentar`; el botón distingue entre recuperar el servicio y repetir el último mensaje.
 - El transporte CLI informa JSON inválido, errores del servicio y salidas no exitosas de `korectl`.
-- El estado de conexión de Ollama comprueba que haya un modelo configurado y que el servicio responda.
 
 ## Prueba frontend
 

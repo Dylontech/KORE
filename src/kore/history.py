@@ -13,7 +13,7 @@ from .providers import ProviderError
 
 def context_key(provider) -> str:
     # A different destination can display the transcript, but must not receive it.
-    active = getattr(provider, "local", provider)
+    active = getattr(provider, "chat", provider)
     key = [active.name, getattr(active, "model", None), getattr(active, "url", None)]
     return hashlib.sha256(json.dumps(key).encode()).hexdigest()
 

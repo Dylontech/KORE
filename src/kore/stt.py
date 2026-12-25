@@ -25,7 +25,7 @@ class SpeechAPI:
     @classmethod
     def configured(cls, settings: SpeechSettings):
         deepseek = settings.endpoint.rstrip("/") == DEEPSEEK_ASR_ENDPOINT
-        if (settings.mode == "local" or (not settings.model and not deepseek)
+        if ((not settings.model and not deepseek)
                 or not endpoint_allowed(settings.endpoint)):
             return None
         return cls(settings.endpoint, settings.model, settings.api_key)

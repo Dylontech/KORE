@@ -43,21 +43,28 @@
                 voice.receive({event: "message", epoch: oldEpoch, text: "duplicado"})
                 break
             case 2:
-                check(messages.count === 1 && approvalKind === "send" && voice.mode === "review")
+                check(messages.count === 1 && approvalKind === "launch" && voice.mode === "review")
                 check(voice.phrase === "apruebo cinco tres" && composer.text === "")
                 voice.receive({event: "approve", epoch: oldEpoch})
-                check(approvalToken === "send")
+                check(approvalToken === "launch")
                 oldEpoch = voice.epoch
                 voice.receive({event: "approve", epoch: oldEpoch})
                 break
             case 3:
-                check(approvalKind === "apply" && voice.mode === "review")
-                voice.receive({event: "approve", epoch: oldEpoch})
-                check(approvalToken === "apply")
-                voice.receive({event: "reject", epoch: voice.epoch})
+                check(!approvalToken && messages.get(1).body === "hecho" && voice.mode === "wake")
+                composer.text = "otro archivo"
+                window.sendMessage()
                 break
             case 4:
-                check(!approvalToken && messages.get(1).body === "cancelada" && voice.mode === "wake")
+                if (voice.mode === "review") {
+                    // A decision from the previous dialog never applies to this one.
+                    voice.receive({event: "approve", epoch: oldEpoch})
+                    check(approvalToken === "launch")
+                    voice.receive({event: "reject", epoch: voice.epoch})
+                    --step
+                    break
+                }
+                check(!approvalToken && messages.get(3).body === "cancelada" && voice.mode === "wake")
                 voice.receive({event: "wake", epoch: voice.epoch})
                 break
             case 5:
@@ -76,18 +83,18 @@
                 break
             case 7:
                 check(voice.mode === "dictate")
-                voice.receive({event: "ready", epoch: voice.epoch, speech_mode: "api", phrase: ""})
-                check(voice.status.includes("100 % API"))
+                voice.receive({event: "ready", epoch: voice.epoch, phrase: ""})
+                check(voice.status === "Te escucho")
                 voice.receive({event: "transcribing", epoch: voice.epoch})
                 check(voice.transcribing && voice.mode === "dictate")
-                voice.receive({event: "message", epoch: voice.epoch, text: "dictado manual", transcription: "remote"})
+                voice.receive({event: "message", epoch: voice.epoch, text: "dictado manual"})
                 check(!voice.transcribing && !voice.listening)
-                check(copyNotice.includes("transcrito por API") && copyNotice.includes("enviado"))
+                check(copyNotice.includes("enviado"))
                 check(composer.text === "" && messages.count === 1)
                 check(messages.get(0).body === "dictado manual" && window.pendingSource === "voice")
                 break
             case 8:
-                check(approvalKind === "send")
+                check(approvalKind === "apply")
                 window.decideApproval("cancel")
                 break
             case 9:

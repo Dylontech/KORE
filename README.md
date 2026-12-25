@@ -1,7 +1,7 @@
 # Kore 0.1.0
 
 Asistente local para Linux con panel Quickshell, dictado, chat, aplicaciones y rutinas
-de escritorio. El contrato v1 admite fake, Ollama, DeepSeek, Gemini, GPT y Grok.
+de escritorio. El contrato v1 admite fake, DeepSeek, Gemini, GPT y Grok.
 No modifica end-4 ni escribe en la configuración activa de Hyprland.
 
 ## Desarrollo
@@ -31,17 +31,14 @@ printf '%s\n' '{"session_id":"panel-1","request_id":"turn-1","message":"Hola, Ko
 printf '%s\n' '{"session_id":"panel-1"}' | PYTHONPATH=src .venv/bin/python -m kore.korectl clear
 ```
 
-## Ollama
+## Conectar una API
 
-No descarga modelos. Configura un modelo instalado antes de iniciar:
+Kore no ejecuta modelos de lenguaje en tu equipo. Configura el proveedor, el modelo y la
+clave en **⚙ → Chat y tareas**, o inicia el servicio y guarda los datos desde el panel:
 
 ```bash
-KORE_PROVIDER=ollama KORE_MODEL=nombre-del-modelo PYTHONPATH=src .venv/bin/python -m kore.kored
+PYTHONPATH=src .venv/bin/python -m kore.kored
 ```
-
-Cada solicitud limita Ollama a 16 384 tokens de contexto y 2048 tokens de salida.
-Si se agota la espera de Ollama y hay una API avanzada configurada, Kore ofrece
-consultarla sin enviar el mensaje hasta que aceptes.
 
 ## Micrófono y «Oye Kore»
 
@@ -70,63 +67,48 @@ la frase de activación. **Apagar mic.** detiene la captura. No hay escucha en S
    `0600`). Borra ese archivo para olvidar las correcciones.
 3. Si aparece un permiso, revisa el alcance y mantén el panel enfocado. Di
    **«rechazo»** o la frase que muestre el aviso, por ejemplo **«apruebo cinco tres»**.
-   No repitas «Oye Kore» para decidir. Cada paso (enviar, aplicar, abrir o buscar)
+   No repitas «Oye Kore» para decidir. Cada paso (aplicar o abrir)
    necesita su propia autorización fuera de las rutinas guardadas. Para guardar o
    revocar permisos persistentes utiliza los botones del panel, no la voz.
    La voz no identifica al hablante: otra persona o un altavoz cercano pueden activar
    el chat. Apaga el micrófono si no controlas el entorno.
 
-### Dictado local, híbrido o 100 % API
+### Dictado por API
 
-En el panel real abre **⚙ → Voz y audio**. La pestaña **Chat y tareas** se guarda
-por separado: puedes usar un chat local y un modelo remoto para el audio o al revés.
+Todo el dictado se transcribe con una API de audio, que se configura en
+**⚙ → Voz y audio** por separado del chat. Vosk solo reconoce en tu equipo la frase
+«Oye Kore» y las respuestas a permisos, para no enviar a internet lo que el micrófono
+oye mientras espera.
 
-| Modo | Cómo se transcribe | Si falla la API de audio |
-| --- | --- | --- |
-| Local (predeterminado) | Vosk en español. No se envía audio. | No se usa. |
-| Híbrido | Vosk primero. Solo si hay texto y alguna palabra tiene confianza inferior a 0,80 se envía el dictado. | Se conserva el resultado local. |
-| 100 % API | Se envía cada dictado con actividad de sonido, sin pasar por Vosk. | Se muestra el error y se conserva el borrador previo, sin transcripción alternativa. |
-
-1. Para usar una API indica el **ID del modelo de audio**, la **URL completa de
-   transcripción** (por ejemplo, `https://voz.example.invalid/v1/audio/transcriptions`,
-   sustituye este ejemplo por tu servicio) y, si la requiere, su **clave**.
-   El servicio debe aceptar `POST multipart/form-data` con `file` WAV mono PCM de
-   16 kHz, `language=es` y `model`, y devolver JSON `{"text":"..."}`. No basta
-   con una URL de chat ni con un modelo que solo admite texto.
-2. Selecciona el modo y pulsa **Guardar voz**. Se aplica al próximo dictado sin
-   reiniciar. También puedes guardar el modelo en **Local** sin activar envíos.
+1. Indica la **URL completa de transcripción** y su **clave**. Para DeepSeek usa
+   `https://api.deepseek.com/v1/tools/asr`, que no necesita modelo y detecta el idioma
+   automáticamente. Para otro servicio indica también el **ID del modelo de audio**:
+   debe aceptar `POST multipart/form-data` con `file` WAV mono PCM de 16 kHz,
+   `language=es` y `model`, y devolver JSON `{"text":"..."}`. No basta con una URL de
+   chat ni con un modelo que solo admite texto.
+2. Pulsa **Guardar voz**. Se aplica al próximo dictado sin reiniciar.
 3. Pulsa **🎙** junto a **Enviar**, espera **Te escucho**, habla y haz una pausa.
-   En **100 % API**, el final se detecta por nivel de sonido y unos 1,2 s de silencio.
-   Hay un máximo de 15 s de captura y 8 s de espera de la API. El dictado manual en
-   este modo no requiere instalar Vosk. **Activar mic.** para «Oye Kore» y los
-   permisos por voz sí usan Vosk y se procesan localmente en todos los modos.
+   El final se detecta por nivel de sonido y unos 1,2 s de silencio. Hay un máximo de
+   15 s de captura y 8 s de espera de la API. Si falla, se muestra el error y se
+   conserva tu borrador.
 
-**Privacidad:** el envío a la API de audio ocurre antes de pulsar **Enviar**, sin
-historial ni clave del chat. Con el editor vacío, el texto resultante se envía también
-al chat; con un borrador, se agrega para revisarlo. Nunca autoriza acciones. Kore no guarda el audio en disco. Ocultar
-el panel cancela el dictado, pero no retira datos que ya se enviaron. Tu servicio
-puede cobrar y aplicar su propia política de retención.
-
-En **Chat y tareas**, **Corregir texto de Vosk con la API** permite enviar al
-proveedor del chat solo el texto local antes de pulsar **Enviar**. Es un permiso
-independiente y no se hace esta corrección si ya se intentó transcribir el audio por API.
+**Privacidad:** el audio se envía a la API al terminar de hablar, sin historial ni clave
+del chat. Con el editor vacío, el texto resultante se envía también al chat; con un
+borrador, se agrega para revisarlo. Nunca autoriza acciones. Kore no guarda el audio en
+disco. Ocultar el panel cancela el dictado, pero no retira datos que ya se enviaron. Tu
+servicio puede cobrar y aplicar su propia política de retención.
 
 La voz se guarda por separado en `$XDG_CONFIG_HOME/kore/speech.toml` (por defecto
 `~/.config/kore/speech.toml`, permisos `0600`, clave en texto plano). Dejar la clave
-vacía conserva la anterior solo para el mismo modelo y URL. Para quitar el modelo y
-la clave guardada, elige **Local**, vacía ambos campos y guarda. Para desactivar
-solo el envío de audio, basta con guardar en **Local**.
-
-Las instalaciones anteriores con `KORE_STT_FALLBACK=1`, `KORE_STT_URL` y
-`KORE_STT_MODEL` conservan el modo híbrido hasta el primer guardado de voz en el
-panel. `KORE_STT_API_KEY` se puede seguir usando para ese mismo modelo y URL sin
-copiar la clave de entorno al archivo.
+vacía conserva la anterior solo para el mismo modelo y URL. Para desactivar el dictado
+y borrar la clave, vacía los campos y guarda. También se admiten `KORE_STT_URL`,
+`KORE_STT_MODEL` y `KORE_STT_API_KEY` hasta el primer guardado de voz en el panel.
 
 ### Preparar la voz en una instalación nueva
 
-Para dictado manual **100 % API** necesitas PipeWire con `pw-record`, una sesión
+Para dictar con **🎙** necesitas PipeWire con `pw-record`, una sesión
 activa verificable con `loginctl` y el servicio `kored`, pero puedes omitir los pasos
-de Vosk. Para los demás modos y la activación de voz instala también Vosk
+de Vosk. Para «Oye Kore» y los permisos por voz instala también Vosk
 con `curl` y `unzip` desde la raíz del proyecto:
 
 ```bash
@@ -195,10 +177,11 @@ no cambia el proveedor ni las políticas de retención de una API externa.
 
 ## Proveedores y privacidad
 
-Selecciona el proveedor en el panel. Con Ollama el chat es local; al elegir una API
-externa, **también las conversaciones normales** se envían a esa API. Si Kore detecta
-una solicitud de archivos o una tarea compleja, pide autorización antes de consultar el
-modelo avanzado. No ejecuta texto del chat como comandos de shell.
+Selecciona el proveedor en el panel. **Todas las conversaciones** se envían a esa API sin
+pedir permiso cada vez, y las solicitudes de archivos, código o tareas complejas van a la
+API avanzada si configuraste una. No incluyas secretos. Kore sí pide autorización antes
+de cambiar archivos, abrir aplicaciones, mover ventanas o guardar rutinas. No ejecuta
+texto del chat como comandos de shell.
 
 ### Buscar en internet
 
@@ -207,13 +190,9 @@ escribir `/web últimas noticias de Arch Linux` o «Kore, busca en internet las 
 noticias de Arch Linux». Una pregunta normal no activa la búsqueda automáticamente.
 
 1. Kore usa la API para tareas avanzadas de ⚙ o, si no hay una separada, la del chat.
-   Con Ollama puedes conservar el chat local y configurar, por ejemplo,
-   [DeepSeek con búsqueda web](https://api-docs.deepseek.com/guides/web_tools/) y
-   el modelo `deepseek-flash`. El modelo y el servidor deben admitir búsquedas nativas.
-2. Revisa la consulta, la dirección de la API y si cambiará el modelo. Pulsa
-   **Buscar en internet** o **Ctrl+Enter** para autorizar solo esa consulta. Un clic
-   fuera del aviso no lo cierra. **Cancelar** o **Esc** evita el envío y recupera la
-   consulta en el editor si está vacío. Reenviarla requiere una autorización nueva.
+   Por ejemplo, [DeepSeek con búsqueda web](https://api-docs.deepseek.com/guides/web_tools/)
+   y el modelo `deepseek-flash`. El modelo y el servidor deben admitir búsquedas nativas.
+2. La búsqueda empieza al enviar o dictar la petición, sin otro aviso.
    No se adjuntan archivos ni historial. El proveedor puede realizar varias búsquedas
    y cobrar por ellas. Tu proveedor habitual no cambia.
 3. Pulsa una cita como **[1]** o un enlace en **Fuentes web** para revisar la dirección
@@ -282,21 +261,18 @@ procesos con acceso a esa cuenta. La enseñanza es explícita: no se graban háb
 
 ### Cambios de archivos con autorización
 
-1. Usa el panel real (`KORE_UI_MOCK=0`). En ⚙ configura el chat habitual, por ejemplo
-   Ollama. Vuelve a ⚙, marca **Configurar API para tareas avanzadas**, elige proveedor,
-   modelo, dirección y clave, y guarda. No sustituye al modelo del chat. Si no elegiste
-   una API avanzada, se usa la API del chat o la que se conservó al volver a Ollama.
+1. Usa el panel real (`KORE_UI_MOCK=0`) con el chat configurado en ⚙. Si quieres otro
+   modelo para estas tareas, marca **Configurar API para tareas avanzadas**, elige
+   proveedor, modelo, dirección y clave, y guarda. No sustituye al modelo del chat.
 2. Prueba con «Crea notas.txt con el contenido Hola», «Añade mundo a notas.txt»,
    «Renombra notas.txt a prueba.txt» o «Borra prueba.txt». La detección usa palabras
    clave y longitud (1200 caracteres); empieza con `/api` para forzar la ruta avanzada.
-   Incluye todos los datos en el mismo mensaje.
-3. **Enviar a la API** muestra el cambio temporal de modelo, el destino y el mensaje.
-   Solo se comparte ese mensaje, sin historial ni archivos del equipo. No incluyas secretos.
-   Si ya usas el mismo modelo, se indica en vez de anunciar un cambio ficticio.
-4. **Aplicar cambio** muestra la operación, las rutas y el texto propuesto cuando corresponde.
-   Puedes cancelar en ambos pasos. No se ejecutan respuestas de texto libre. Cada permiso
+   Si la API avanzada es la misma del chat, recibe también la conversación; si es otra,
+   solo ese mensaje. No se envían archivos del equipo.
+3. **Aplicar cambio** muestra la operación, las rutas y el texto propuesto cuando corresponde.
+   Puedes cancelar. No se ejecutan respuestas de texto libre. Cada permiso
    caduca en cinco minutos y se invalida al iniciar otro turno, limpiar la sesión o cambiar
-   la configuración. Las solicitudes avanzadas no se agregan al contexto del chat normal.
+   la configuración.
 
 Se permite una operación por propuesta: crear una carpeta o archivo, sobrescribir,
 añadir texto, reemplazar una coincidencia literal (UTF-8 de hasta 8 MiB), copiar,
@@ -316,25 +292,25 @@ No hay borrado recursivo, elevación de privilegios ni ejecución de órdenes ge
 
 El puente sigue usando `chat`. Si responde `requires_approval: true`, reenvía el mismo
 `session_id`, `request_id` y `message` con el `approval_id` devuelto y `decision` igual
-a `approval_kind` (`send`, `apply`, `launch`, `search`, `desktop` o `routine`) o `cancel`.
+a `approval_kind` (`apply`, `launch`, `desktop` o `routine`) o `cancel`.
 No se admite `external_approved: true`. El origen `source` es `text` por defecto y
-`voice` para un dictado intacto; no concede permisos. Las búsquedas usan
-`search` y la apertura local usa `launch`. Las operaciones de archivos piden `send` y
-después `apply` con otro identificador.
+`voice` para un dictado; no concede permisos. Las operaciones de archivos usan `apply`,
+la apertura de aplicaciones `launch`, y los cambios de escritorio y las rutinas dictadas
+`desktop`.
 
 El servicio mantiene en RAM hasta 32 sesiones con 10 pares de mensajes cada una.
 Al cambiar de configuración se vacía esa caché. En un chat guardado, el historial
 sigue visible, pero solo se recuperan como contexto los turnos normales recientes
 del mismo chat, proveedor, modelo y dirección. Los reintentos usan el identificador
-original. El límite del chat es de 180 s para Ollama y 120 s para la API.
-El puente espera 185 s y el panel 187 s para permitir que el servicio informe el error.
+original. El límite del chat es de 120 s.
+El puente espera 125 s y el panel 127 s para permitir que el servicio informe el error.
 
 Elige el modelo antes de pegar la clave. Se guarda en texto plano con permisos 0600 en
 `$XDG_CONFIG_HOME/kore/config.toml` (por defecto `~/.config/kore/config.toml`).
 La tabla `api_keys` separa proveedor y modelo, por ejemplo
 `"deepseek:deepseek-chat" = "tu-clave"`. Las direcciones personalizadas guardan claves
 independientes: si usabas una antes de esta versión, vuelve a introducir su clave.
-Cambiar de modelo limpia el campo sin borrar claves guardadas. Ollama no usa claves.
+Cambiar de modelo limpia el campo sin borrar claves guardadas.
 Las variables de entorno del proceso pueden sustituir la configuración al reiniciar.
 Usa HTTPS o HTTP en localhost, 127.0.0.1 o [::1], sin credenciales, parámetros ni
 fragmentos en la URL. El servicio emite metadatos JSON de ejecución a stderr
@@ -349,7 +325,6 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 - La suite de pytest incluye pruebas del socket Unix y, si hay Quickshell, del panel
   sin pantalla con el puente real y configuración temporal. Requiere poder crear sockets Unix.
 - El flujo de CI ejecuta Ruff y pytest en Python 3.11 y 3.14; el panel requiere Quickshell para no omitirse.
-- Ollama: disponible mediante `KORE_PROVIDER=ollama` y `KORE_MODEL`; las consultas avanzadas no cambian el proveedor habitual.
 - Panel Quickshell aislado: cargado correctamente con el smoke test frontend.
 - El panel incluye copiar respuestas, confirmación de limpieza, scroll, nombres accesibles y reintento de mensajes/servicio.
 - La fase de integración end-4 tiene un staging opcional, informe de compatibilidad y reversión protegida; no modifica la configuración activa.

@@ -17,7 +17,6 @@ HEADERS = {"content-type": "application/octet-stream"}
 @pytest.fixture
 def speech(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setenv("KORE_STT_FALLBACK", "1")
     monkeypatch.setenv("KORE_STT_URL", "https://speech.invalid/v1/audio/transcriptions")
     monkeypatch.setenv("KORE_STT_MODEL", "test-audio")
     monkeypatch.setenv("KORE_STT_API_KEY", "private")
@@ -33,11 +32,11 @@ def speech(monkeypatch, tmp_path):
     return calls
 
 
-async def test_hybrid_is_separate_from_chat_and_sends_only_bounded_wav(speech):
+async def test_speech_is_separate_from_chat_and_sends_only_bounded_wav(speech):
     app = create_app(FakeProvider())
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://kore") as client:
         status = (await client.get("/v1/stt")).json()
-        assert status["enabled"] and status["mode"] == "hybrid"
+        assert status["enabled"]
         for data in (b"", b"x", b"x" * (MAX_BYTES + 2)):
             assert (await client.post("/v1/stt", content=data, headers=HEADERS)).status_code == 422
         assert (await client.post("/v1/stt", json={"text": "no"})).status_code == 422
@@ -56,14 +55,14 @@ async def test_hybrid_is_separate_from_chat_and_sends_only_bounded_wav(speech):
 
 
 @pytest.mark.parametrize(("variable", "value"), [
-    ("KORE_STT_FALLBACK", "0"), ("KORE_STT_MODEL", ""), ("KORE_STT_URL", "http://speech.invalid"),
+    ("KORE_STT_MODEL", ""), ("KORE_STT_URL", "http://speech.invalid"),
 ])
 async def test_disabled_or_misconfigured_speech_never_uploads(speech, monkeypatch, variable, value):
     monkeypatch.setenv(variable, value)
     app = create_app(FakeProvider())
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://kore") as client:
         status = (await client.get("/v1/stt")).json()
-        assert not status["enabled"] and status["mode"] == "local"
+        assert not status["enabled"]
         assert (await client.post("/v1/stt", content=PCM, headers=HEADERS)).status_code == 403
     assert not speech
 
@@ -77,8 +76,8 @@ def service(settings):
 async def test_audio_settings_are_independent_persistent_and_destination_bound(speech, monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.delenv("KORE_PROVIDER", raising=False)
-    audio = {"mode": "api", "model": "voice-1", "endpoint": "https://audio.invalid/transcribe"}
-    settings = Settings(provider="ollama", model="local-model", advanced_provider="gpt",
+    audio = {"model": "voice-1", "endpoint": "https://audio.invalid/transcribe"}
+    settings = Settings(provider="deepseek", external_model="chat-0", advanced_provider="gpt",
                         advanced_model="chat-1", advanced_url="https://chat.invalid")
     async with service(settings) as client:
         before = (await client.get("/v1/stt")).json()
@@ -86,7 +85,7 @@ async def test_audio_settings_are_independent_persistent_and_destination_bound(s
         assert result.is_success and "test-key" not in result.text
         assert result.json()["speech"] == {**audio, "api_key_set": True}
         chat = (await client.get("/v1/settings")).json()
-        assert chat["model"] == "local-model" and chat["advanced_model"] == "chat-1"
+        assert chat["model"] == "chat-0" and chat["advanced_model"] == "chat-1"
         assert not (tmp_path / "kore/config.toml").exists()
         assert not speech
         # A dictation captured for the old destination must not reach the new one.
@@ -97,7 +96,7 @@ async def test_audio_settings_are_independent_persistent_and_destination_bound(s
     assert (tmp_path / "kore/speech.toml").stat().st_mode & 0o777 == 0o600
     assert "test-key" not in (tmp_path / "kore/config.toml").read_text()
     async with service(load_settings()) as client:
-        assert (await client.get("/v1/stt")).json()["mode"] == "api"
+        assert (await client.get("/v1/stt")).json()["enabled"]
         assert (await client.get("/v1/settings")).json()["speech"] == {**audio, "api_key_set": True}
         assert (await client.put("/v1/stt", json=audio)).is_success
         assert (await client.post("/v1/stt", content=PCM, headers=HEADERS)).is_success
@@ -110,7 +109,7 @@ async def test_audio_settings_are_independent_persistent_and_destination_bound(s
             assert not changed.json()["speech"]["api_key_set"]
             assert (await client.post("/v1/stt", content=PCM, headers=HEADERS)).is_success
             assert "authorization" not in speech[-1].headers
-        assert (await client.put("/v1/stt", json={"mode": "local"})).is_success
+        assert (await client.put("/v1/stt", json={})).is_success
     async with service(load_settings()) as client:
         assert not (await client.get("/v1/stt")).json()["enabled"]
         assert (await client.post("/v1/stt", content=PCM, headers=HEADERS)).status_code == 403
@@ -121,7 +120,7 @@ async def test_legacy_key_never_written_by_panel(speech, monkeypatch, tmp_path):
     async with service(Settings(provider="fake")) as client:
         data = (await client.get("/v1/settings")).json()["speech"]
         assert data.pop("api_key_set") and "private" not in str(data)
-        result = await client.put("/v1/stt", json={**data, "mode": "api"})
+        result = await client.put("/v1/stt", json=data)
         assert result.json()["speech"]["api_key_set"]
         assert "private" not in (tmp_path / "kore/speech.toml").read_text()
         assert (await client.post("/v1/stt", content=PCM, headers=HEADERS)).is_success
@@ -129,14 +128,25 @@ async def test_legacy_key_never_written_by_panel(speech, monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("change", [
-    {"mode": "invalid"}, {"model": " "}, {"endpoint": ""}, {"endpoint": "http://insecure.invalid"},
+    {"mode": "local"}, {"model": " "}, {"endpoint": ""}, {"endpoint": "http://insecure.invalid"},
     {"endpoint": "https://name:secret@server.invalid"}, {"api_key": "a\nb"}, {"provider": "gpt"},
 ])
-async def test_invalid_voice_settings_leave_previous_mode_intact(speech, tmp_path, monkeypatch, change):
+async def test_invalid_voice_settings_leave_previous_target_intact(speech, tmp_path, monkeypatch, change):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     async with service(Settings(provider="fake")) as client:
-        data = {"mode": "api", "model": "audio", "endpoint": "https://voice.invalid", **change}
+        data = {"model": "audio", "endpoint": "https://voice.invalid", **change}
         result = await client.put("/v1/stt", json=data)
         assert result.status_code == 422 and "secret" not in result.text
-        assert (await client.get("/v1/stt")).json()["mode"] == "hybrid"
+        assert (await client.get("/v1/settings")).json()["speech"]["model"] == "test-audio"
         assert not list(tmp_path.iterdir()) and not speech
+
+
+async def test_deepseek_needs_no_model_and_ignores_retired_mode(speech, tmp_path):
+    (tmp_path / "kore").mkdir()
+    (tmp_path / "kore/speech.toml").write_text(
+        'mode = "api"\nendpoint = "https://api.deepseek.com/v1/tools/asr"\nmodel = ""\napi_key = "k"\n'
+    )
+    async with service(Settings(provider="fake")) as client:
+        assert (await client.get("/v1/stt")).json()["enabled"]
+        assert (await client.post("/v1/stt", content=PCM, headers=HEADERS)).json()["text"] == "abre Steam"
+    assert speech[0].headers["authorization"] == "Bearer k" and b'name="model"' not in speech[0].content
