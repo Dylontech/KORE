@@ -56,24 +56,24 @@ class Workflow(BaseModel):
             plan.append(launch_for(entry))
         return plan
 
-    def apply(self) -> str:
+    def apply(self, *, session_environment: dict[str, str] | None = None) -> str:
         plan = self.resolve()
         # Check outputs before opening anything. Windows may only exist after a launch.
         for step in plan:
             if isinstance(step, Launch):
-                step.validate()
+                step.validate(session_environment)
             else:
-                step.preflight()
+                step.preflight(session_environment)
         started = False
         for i, step in enumerate(plan, 1):
             try:
                 if _load().get(self.name) != self:
                     raise AppError("La autorización de la rutina cambió.")
                 if isinstance(step, Launch):
-                    step.apply()
+                    step.apply(session_environment=session_environment)
                     started = True
                 else:
-                    step.apply(wait=started)
+                    step.apply(wait=started, session_environment=session_environment)
             except AppError as exc:
                 raise AppError(f"Paso {i}: {exc} Pasos previos solicitados: {i - 1}.") from exc
         return f"Rutina «{self.name}»: envié {len(plan)} solicitudes al escritorio."

@@ -2,6 +2,7 @@
 import os
 import stat
 from pathlib import Path
+from typing import Mapping
 
 from .catalog import AppError
 
@@ -16,9 +17,23 @@ _SESSION_KEYS = (
     "LC_MESSAGES", "LC_MONETARY", "LC_NAME", "LC_NUMERIC", "LC_PAPER", "LC_TELEPHONE", "LC_TIME",
 )
 
+SESSION_OVERRIDE_KEYS = frozenset({
+    "WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID",
+    "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP",
+    "HYPRLAND_INSTANCE_SIGNATURE", "DBUS_SESSION_BUS_ADDRESS", "XDG_DATA_DIRS",
+    "XDG_CONFIG_DIRS", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
+    "XDG_STATE_HOME",
+})
 
-def launch_environment() -> dict[str, str]:
+
+def launch_environment(session_environment: Mapping[str, str] | None = None) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k in _SESSION_KEYS}
+    if session_environment:
+        if any(key not in SESSION_OVERRIDE_KEYS or not isinstance(value, str)
+               or len(value) > 2048 or any(ord(char) < 32 or ord(char) == 127 for char in value)
+               for key, value in session_environment.items()):
+            raise AppError("El contexto de sesión gráfica no es válido.")
+        env.update(session_environment)
     env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
     if display := env.get("WAYLAND_DISPLAY"):
         path = Path(display)

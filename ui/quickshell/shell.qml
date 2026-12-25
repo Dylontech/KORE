@@ -54,7 +54,7 @@ Window {
         reviewing: !!window.approvalToken && window.approvalKind !== "routine"
             && approvalDialog.opened && window.visible && window.active
         paused: window.busy || (!!window.approvalToken && !reviewing)
-            || settingsDialog.visible || chatsDialog.visible || clearDialog.visible
+            || window.voiceCorrectionPending || settingsDialog.visible || chatsDialog.visible || clearDialog.visible
             || sourceDialog.visible || editDialog.visible || deleteDialog.visible
         onWake: {
             window.visible = true
@@ -65,6 +65,32 @@ Window {
         }
         onMessage: function(text) {
             if (!window.visible || window.busy || window.approvalToken) return
+            if (!composer.text.trim()) {
+                composer.clear()
+                dictatedDraft = ""
+                errorMessage = ""
+                if (voice.transcription) {
+                    copyNotice = voice.transcription === "remote"
+                        ? "Dictado transcrito por API y enviado automáticamente."
+                        : "API de voz no disponible; dictado local enviado automáticamente."
+                    copyNoticeTimer.restart()
+                    submitMessage(text, null, "voice")
+                } else if (window.remoteProvider && window.voiceCorrectionEnabled) {
+                    voiceCorrectionId = newRequestId()
+                    voiceCorrectionPending = true
+                    voiceCorrectionAutoSend = true
+                    voiceCorrectionSource = text
+                    voiceCorrectionStart = -1
+                    cli.voiceCorrect(voiceCorrectionId, text)
+                    copyNotice = "Corrigiendo y enviando el dictado con " + provider + "."
+                    copyNoticeTimer.restart()
+                } else {
+                    copyNotice = "Dictado enviado automáticamente."
+                    copyNoticeTimer.restart()
+                    submitMessage(text, null, "voice")
+                }
+                return
+            }
             const separator = composer.text.length && !composer.text.endsWith("\n") ? "\n" : ""
             voiceCorrectionStart = composer.length + separator.length
             voiceCorrectionSource = text
@@ -76,15 +102,16 @@ Window {
             if (voice.transcription) {
                 errorMessage = ""
                 copyNotice = voice.transcription === "remote"
-                    ? "Dictado transcrito por API. Revisa antes de Enviar."
-                    : "Falló la API de voz. Se conserva el dictado local."
+                    ? "Dictado transcrito por API y agregado al borrador."
+                    : "Falló la API de voz; el dictado local se agregó al borrador."
             } else if (window.remoteProvider && window.voiceCorrectionEnabled) {
                 voiceCorrectionId = newRequestId()
                 voiceCorrectionPending = true
+                voiceCorrectionAutoSend = false
                 cli.voiceCorrect(voiceCorrectionId, text)
                 copyNotice = "Enviando solo el texto del dictado a " + provider + " para corregirlo."
             } else {
-                copyNotice = "Dictado listo para revisar; pulsa Enviar."
+                copyNotice = "Dictado agregado al borrador; pulsa Enviar cuando esté listo."
             }
             copyNoticeTimer.restart()
         }
@@ -131,10 +158,11 @@ Window {
     readonly property string dictationPrivacy:
         "La activación y los permisos son locales. En modo 100 % API se envía cada dictado; en híbrido, solo si hay poca confianza."
         + (voiceCorrectionEnabled && remoteProvider ? " El texto local se puede enviar a " + provider + " para corregirlo." : "")
-        + " Revisa el borrador antes de Enviar."
+        + " Un dictado sin borrador se envía al terminar; si ya escribiste texto, se agrega para revisión."
     property string dictatedDraft: ""
     property string pendingSource: "text"
     property bool voiceCorrectionPending: false
+    property bool voiceCorrectionAutoSend: false
     property string voiceCorrectionId: ""
     property string voiceCorrectionSource: ""
     property int voiceCorrectionStart: -1
@@ -169,12 +197,25 @@ Window {
         voiceCorrectionPending = false
         voiceCorrectionId = ""
         const correction = text.trim()
+        const autoSend = voiceCorrectionAutoSend
+        voiceCorrectionAutoSend = false
         const start = voiceCorrectionStart
         const source = voiceCorrectionSource
         voiceCorrectionSource = ""
         voiceCorrectionStart = -1
         if (!correction) {
             errorMessage = "El proveedor devolvió una corrección vacía; se conserva la transcripción local."
+            if (autoSend && source) {
+                copyNotice = "Corrección vacía; enviando el dictado local."
+                copyNoticeTimer.restart()
+                submitMessage(source, null, "voice")
+            }
+            return
+        }
+        if (autoSend) {
+            copyNotice = "Dictado corregido y enviado automáticamente."
+            copyNoticeTimer.restart()
+            submitMessage(correction, null, "voice")
             return
         }
         const end = start + source.length
@@ -226,6 +267,7 @@ Window {
         retryingService = false
         copyNotice = ""
         voiceCorrectionPending = false
+        voiceCorrectionAutoSend = false
         voiceCorrectionId = ""
         voiceCorrectionSource = ""
         voiceCorrectionStart = -1
@@ -536,10 +578,18 @@ Window {
             else if (operation === "voice-correct") {
                 if (requestId !== voiceCorrectionId) return
                 voiceCorrectionPending = false
+                const autoSend = voiceCorrectionAutoSend
+                const localText = voiceCorrectionSource
+                voiceCorrectionAutoSend = false
                 voiceCorrectionId = ""
                 voiceCorrectionSource = ""
                 voiceCorrectionStart = -1
                 errorMessage = "No se pudo corregir el dictado con " + provider + ": " + message + " Se conserva la transcripción local."
+                if (autoSend && localText) {
+                    copyNotice = "Corrección remota fallida; enviando el dictado local."
+                    copyNoticeTimer.restart()
+                    submitMessage(localText, null, "voice")
+                }
             }
             else if (operation === "settings" || operation === "save-settings" || operation === "save-stt") {
                 savingSettings = false

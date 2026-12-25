@@ -24,8 +24,8 @@ _COMMANDS = (
 )
 
 
-def _session() -> dict[str, str]:
-    env = launch_environment()
+def _session(session_environment: dict[str, str] | None = None) -> dict[str, str]:
+    env = launch_environment(session_environment)
     signature = env.get("HYPRLAND_INSTANCE_SIGNATURE", "")
     runtime = env.get("XDG_RUNTIME_DIR")
     if (not runtime or not env.get("WAYLAND_DISPLAY")
@@ -41,19 +41,19 @@ def _session() -> dict[str, str]:
     return env
 
 
-def _hyprctl(*args: str) -> str:
+def _hyprctl(*args: str, session_environment: dict[str, str] | None = None) -> str:
     try:
         return subprocess.run(
-            ["/usr/bin/hyprctl", *args], env=_session(), stdin=subprocess.DEVNULL,
+            ["/usr/bin/hyprctl", *args], env=_session(session_environment), stdin=subprocess.DEVNULL,
             capture_output=True, text=True, check=True, timeout=2,
         ).stdout.strip()
     except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
         raise AppError("Hyprland no confirmó la operación. Comprueba la sesión.") from exc
 
 
-def _query(resource: str) -> list[dict]:
+def _query(resource: str, session_environment: dict[str, str] | None = None) -> list[dict]:
     try:
-        rows = json.loads(_hyprctl("-j", resource))
+        rows = json.loads(_hyprctl("-j", resource, session_environment=session_environment))
         if isinstance(rows, list) and all(isinstance(row, dict) for row in rows):
             return rows
     except ValueError:
@@ -61,8 +61,8 @@ def _query(resource: str) -> list[dict]:
     raise AppError("Respuesta de Hyprland no válida.")
 
 
-def _monitor(name: str) -> str:
-    matches = [m["name"] for m in _query("monitors")
+def _monitor(name: str, session_environment: dict[str, str] | None = None) -> str:
+    matches = [m["name"] for m in _query("monitors", session_environment)
                if isinstance(m.get("name"), str) and m["name"].casefold() == name.casefold()
                and re.fullmatch(_MONITOR, m["name"]) and not m.get("disabled")]
     if len(matches) != 1:
@@ -70,10 +70,10 @@ def _monitor(name: str) -> str:
     return matches[0]
 
 
-def _window_address(name: str, wait: bool) -> str:
+def _window_address(name: str, wait: bool, session_environment: dict[str, str] | None = None) -> str:
     deadline = time.monotonic() + (4 if wait else 0)
     while True:
-        matches = [w.get("address") for w in _query("clients")
+        matches = [w.get("address") for w in _query("clients", session_environment)
                    if w.get("mapped") is True and isinstance(w.get("class"), str)
                    and w["class"].casefold() == name.casefold()]
         if matches or time.monotonic() >= deadline:
@@ -109,25 +109,25 @@ class DesktopStep(BaseModel):
     def describe(self) -> tuple[str, str]:
         return "¿Autorizas este cambio en Hyprland?", self.summary()
 
-    def preflight(self) -> None:
+    def preflight(self, session_environment: dict[str, str] | None = None) -> None:
         if self.monitor:
-            _monitor(self.monitor)
+            _monitor(self.monitor, session_environment)
         else:
-            _session()
+            _session(session_environment)
 
-    def apply(self, *, wait: bool = False) -> str:
+    def apply(self, *, wait: bool = False, session_environment: dict[str, str] | None = None) -> str:
         # Build only fixed Lua forms. Values crossing this boundary are bounded
         # integers, exact output names and validated addresses, never chat text.
-        target = (f'monitor = "{_monitor(self.monitor)}"' if self.monitor
+        target = (f'monitor = "{_monitor(self.monitor, session_environment)}"' if self.monitor
                   else f'workspace = "{self.workspace}"')
         if self.window:
-            address = _window_address(self.window, wait)
+            address = _window_address(self.window, wait, session_environment)
             command = f'hl.dsp.window.move({{ window = "address:{address}", {target}, follow = false }})'
         elif self.monitor and self.workspace:
             command = f'hl.dsp.workspace.move({{ workspace = "{self.workspace}", {target} }})'
         else:
             command = f"hl.dsp.focus({{ {target} }})"
-        if _hyprctl("dispatch", command) not in {"ok", ""}:
+        if _hyprctl("dispatch", command, session_environment=session_environment) not in {"ok", ""}:
             raise AppError("Hyprland rechazó la operación. Comprueba el destino y la versión.")
         return "Solicitud enviada a Hyprland: " + self.summary()
 

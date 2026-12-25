@@ -70,14 +70,14 @@ class Launch:
             action = f"Abrir {self.name} en tu escritorio."
         return f"¿Autorizas abrir {self.name}?", f"{action}\n\nLanzador: {self.desktop.name}"
 
-    def validate(self) -> dict[str, str]:
+    def validate(self, session_environment: dict[str, str] | None = None) -> dict[str, str]:
         if identity(self.desktop) != self.identity:
             raise AppError("El lanzador cambió. Vuelve a solicitar la apertura.")
-        return launch_environment()
+        return launch_environment(session_environment)
 
-    def apply(self) -> str:
+    def apply(self, *, session_environment: dict[str, str] | None = None) -> str:
         try:
-            env = self.validate()
+            env = self.validate(session_environment)
             command = self.command
             # A scope keeps GUI children independent of kored. For a direct program,
             # wait only until systemd confirms exec, not until the window is closed.
@@ -110,13 +110,13 @@ class LaunchGroup:
             + "\n\nSi un inicio falla, las aplicaciones anteriores podrían haberse abierto.",
         )
 
-    def apply(self) -> str:
+    def apply(self, *, session_environment: dict[str, str] | None = None) -> str:
         for launch in self.launches:
-            launch.validate()
+            launch.validate(session_environment)
         started: list[str] = []
         for launch in self.launches:
             try:
-                launch.apply()
+                launch.apply(session_environment=session_environment)
             except AppError as exc:
                 if not started:
                     raise

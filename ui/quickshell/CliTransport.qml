@@ -134,8 +134,22 @@ Item {
         }
         const payload = {session_id: sessionId, request_id: requestId, message: message,
                          source: source || "text", decision: decision || null, approval_id: token || null}
+        payload.desktop_session = desktopSession()
         if (typeof resumeAfter === "string") payload.resume_after = resumeAfter
         call("chat", payload)
+    }
+    function desktopSession() {
+        const keys = ["WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR",
+                      "XDG_SESSION_ID", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP",
+                      "XDG_SESSION_DESKTOP", "HYPRLAND_INSTANCE_SIGNATURE",
+                      "DBUS_SESSION_BUS_ADDRESS", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS",
+                      "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]
+        const session = {}
+        for (const key of keys) {
+            const value = Quickshell.env(key)
+            if (value && value.length <= 2048) session[key] = value
+        }
+        return session
     }
     function clear(sessionId) { call("clear", {session_id: sessionId}) }
     function chats(payload) { call("chats", payload) }

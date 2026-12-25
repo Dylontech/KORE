@@ -275,6 +275,7 @@ def create_app(provider) -> FastAPI:
         result = await store.chat(
             request.session_id, request.request_id, message, voice=request.source == "voice",
             approval_id=request.approval_id, decision=request.decision, resume_after=request.resume_after,
+            desktop_session=request.desktop_session,
         )
         if isinstance(result, Approval):
             reason, scope = result.describe(provider)

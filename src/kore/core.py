@@ -30,6 +30,7 @@ class Approval:
     web_query: str | None = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
+    desktop_session: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         if ((self.local_action is None) == (self.planner is None)
@@ -175,7 +176,7 @@ class ConversationStore:
     async def chat(
         self, session_id: str, request_id: str, message: str, *, voice: bool = False,
         approval_id: str | None = None, decision: str | None = None,
-        resume_after: str | None = None,
+        resume_after: str | None = None, desktop_session: dict[str, str] | None = None,
     ) -> tuple[str, str, str] | Approval:
         if resume_after is not None and (decision or approval_id):
             raise ProviderError("request_conflict", "Una edición requiere una solicitud nueva.")
@@ -224,7 +225,9 @@ class ConversationStore:
                     else:
                         while session.results and next(reversed(session.results)) != resume_after:
                             session.results.popitem()
-                result = await self._route(session_id, session, request_id, message, context, voice)
+                result = await self._route(
+                    session_id, session, request_id, message, context, voice, desktop_session or {},
+                )
                 if isinstance(result, Approval):
                     if self.sessions.get(session_id) is not session:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
@@ -247,7 +250,8 @@ class ConversationStore:
                 session.results.popitem(last=False)
             return result
 
-    async def _route(self, session_id, session, request_id, message, context, voice) -> Turn | Approval:
+    async def _route(self, session_id, session, request_id, message, context, voice,
+                     desktop_session) -> Turn | Approval:
         if isinstance(self.provider, RoutedProvider):
             query = search_query(message)
             if query:
@@ -264,10 +268,12 @@ class ConversationStore:
             if isinstance(action, Workflow):
                 # Only the local registry returns a previously authorized Workflow.
                 with execution_event(request_id, "routine"):
-                    result = await self._apply_local(action)
+                    result = await self._apply_local(action, desktop_session)
                 return Turn(message, result, False)
             if action:
-                return Approval(request_id, message, local_action=action)
+                return Approval(
+                    request_id, message, local_action=action, desktop_session=desktop_session,
+                )
             planner = self.provider.planner(message)
             if planner:
                 return Approval(request_id, message, planner)
@@ -293,9 +299,14 @@ class ConversationStore:
             return Approval(request_id, message, planner, local_timeout=True)
         return Turn(message, (reply, emotion, source), True)
 
-    async def _apply_local(self, action):
+    async def _apply_local(self, action, desktop_session=None):
         try:
-            reply = await asyncio.to_thread(action.apply)
+            if isinstance(action, (Launch, LaunchGroup, DesktopStep, Workflow)):
+                reply = await asyncio.to_thread(
+                    action.apply, session_environment=desktop_session or {},
+                )
+            else:
+                reply = await asyncio.to_thread(action.apply)
         except AppError as exc:
             raise ProviderError("app_error", str(exc)) from exc
         return reply, "neutral", self.provider.name
@@ -309,7 +320,7 @@ class ConversationStore:
 
     async def _approved(self, pending: Approval, request_id: str):
         if pending.local_action:
-            return await self._apply_local(pending.local_action)
+            return await self._apply_local(pending.local_action, pending.desktop_session)
         assert pending.planner is not None
         if pending.web_query:
             # Search output is display-only: never pass it through the file action parser.

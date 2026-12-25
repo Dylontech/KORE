@@ -1,8 +1,9 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 
 from .config import SpeechMode
+from .desktop import SESSION_OVERRIDE_KEYS
 from .policy import Capability, endpoint_allowed
 
 
@@ -17,9 +18,19 @@ class ChatRequest(StrictModel):
     # An edit resumes after the preceding reply. Empty means the first turn.
     resume_after: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{0,64}$")
     source: Literal["text", "voice"] = "text"
+    desktop_session: dict[str, StrictStr] = Field(default_factory=dict, max_length=16)
     external_approved: StrictBool = False  # Legacy clients get a conflict, never permission.
     approval_id: str | None = Field(None, min_length=1, max_length=128)
     decision: Capability | Literal["cancel"] | None = None
+
+    @field_validator("desktop_session")
+    @classmethod
+    def validate_desktop_session(cls, value: dict[str, str]) -> dict[str, str]:
+        if any(key not in SESSION_OVERRIDE_KEYS or len(item) > 2048
+               or any(ord(char) < 32 or ord(char) == 127 for char in item)
+               for key, item in value.items()):
+            raise ValueError("Contexto de sesión gráfica no válido")
+        return value
 
 
 class ClearRequest(StrictModel):
