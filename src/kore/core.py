@@ -4,7 +4,7 @@ import secrets
 import time
 from collections import OrderedDict
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import history
@@ -19,10 +19,11 @@ from .apps import (
     system_catalog,
 )
 from .catalog import normalize
+from .commands import CommandAction, parse_command
 from .config import API_TIMEOUT
 from .contracts import ChatsRequest
 from .files import FileError, Proposal, parse_action
-from .hyprland import DesktopStep, parse_desktop
+from .hyprland import DesktopStep, WindowStep, parse_desktop
 from .observability import execution_event
 from .policy import Capability
 from .providers import ADVANCED_PROMPT, ProviderError, RoutedProvider
@@ -36,7 +37,8 @@ class Approval:
     message: str
     proposal: Proposal | None = None
     model: str = ""  # Who wrote the proposal.
-    local_action: Launch | LaunchGroup | DesktopStep | RoutineChange | Workflow | None = None
+    local_action: (Launch | LaunchGroup | DesktopStep | WindowStep | RoutineChange | Workflow
+                   | CommandAction | None) = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
     desktop_session: dict[str, str] = field(default_factory=dict)
@@ -50,11 +52,20 @@ class Approval:
     def kind(self) -> Capability:
         if isinstance(self.local_action, RoutineChange):
             return "routine"
-        if isinstance(self.local_action, (DesktopStep, Workflow)):
+        if isinstance(self.local_action, CommandAction):
+            return "command"
+        if isinstance(self.local_action, (DesktopStep, WindowStep, Workflow)):
             return "desktop"
         if self.local_action:
             return "launch"
         return "apply"
+
+    @property
+    def needs_consent(self) -> bool:
+        """What still asks in sudo-only mode: root, and permissions that outlive the turn."""
+        if isinstance(self.local_action, CommandAction):
+            return self.local_action.elevated
+        return isinstance(self.local_action, RoutineChange)
 
     def matches(self, request_id, message, decision, token):
         if message != self.message:
@@ -106,7 +117,11 @@ class AliasQuestion:
     term: str
     message: str
     desktop_session: dict[str, str]
+    request_id: str  # The turn that asked.
+    options: tuple[tuple[str, str], ...]
+    suggested: int
     aliases: dict[str, str] = field(default_factory=dict)
+    token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
 
 
 @dataclass
@@ -119,8 +134,9 @@ class Session:
 
 
 class ConversationStore:
-    def __init__(self, provider: Any):
+    def __init__(self, provider: Any, *, sudo_only: bool = False):
         self.provider = provider
+        self.sudo_only = sudo_only
         self.sessions: OrderedDict[str, Session] = OrderedDict()
 
     def manage_chats(self, request: ChatsRequest) -> dict:
@@ -187,10 +203,20 @@ class ConversationStore:
         self.sessions.move_to_end(session_id)
         return self.sessions[session_id]
 
+    def question(self, session_id: str, request_id: str) -> dict | None:
+        """The options the panel can show inside the reply of that turn."""
+        session = self.sessions.get(session_id)
+        asked = session.pending_alias if session else None
+        if not asked or asked.request_id != request_id:
+            return None
+        return {"id": asked.token, "suggested": asked.suggested,
+                "options": [{"id": key, "label": label} for key, label in asked.options]}
+
     async def chat(
         self, session_id: str, request_id: str, message: str, *, voice: bool = False,
         approval_id: str | None = None, decision: str | None = None,
         resume_after: str | None = None, desktop_session: dict[str, str] | None = None,
+        question_id: str | None = None, answer: str | None = None,
     ) -> tuple[str, str, str] | Approval:
         if resume_after is not None and (decision or approval_id):
             raise ProviderError("request_conflict", "Una edición requiere una solicitud nueva.")
@@ -208,6 +234,12 @@ class ConversationStore:
                 session.pending = pending = None
             if pending and pending.request_id == request_id and pending.message != message:
                 raise ProviderError("request_conflict", "El mensaje de la solicitud cambió.")
+
+            if question_id or answer:
+                asked = session.pending_alias
+                if (not asked or asked.token != question_id or decision or approval_id or resume_after is not None
+                        or answer not in {key for key, _ in asked.options}):
+                    raise ProviderError("approval_invalid", "La pregunta ya no está vigente. Repite tu petición.")
 
             conversational = not (decision or approval_id)
             if not conversational:
@@ -236,7 +268,7 @@ class ConversationStore:
                 question, session.pending_alias = session.pending_alias, None
                 result = None
                 if question and resume_after is None:
-                    result = await self._answer_alias(session, question, request_id, message)
+                    result = await self._answer_alias(session, question, request_id, message, answer)
                 if result is None:
                     result = await self._route(
                         session_id, session, request_id, message, context, voice, desktop_session or {},
@@ -244,8 +276,11 @@ class ConversationStore:
                 if isinstance(result, Approval):
                     if self.sessions.get(session_id) is not session:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
-                    session.pending = result
-                    return result
+                    if not self.sudo_only or result.needs_consent:
+                        session.pending = result
+                        return result
+                    with execution_event(request_id, result.kind):
+                        result = Turn(message, await self._approved(result), False)
                 conversational = result.conversational
                 result = result.result
 
@@ -263,22 +298,40 @@ class ConversationStore:
                 session.results.popitem(last=False)
             return result
 
-    async def _answer_alias(self, session, question, request_id, message) -> Turn | Approval | None:
+    @staticmethod
+    def _ask_app(term, message, desktop_session, request_id, catalog, aliases=None) -> AliasQuestion:
+        options, suggested = catalog.choices(term)
+        return AliasQuestion(term, message, desktop_session, request_id, options, suggested, aliases or {})
+
+    async def _answer_alias(self, session, question, request_id, message, answer) -> Turn | Approval | None:
         """Handle the reply to «¿A qué aplicación te refieres?». None means it was not a reply."""
-        if normalize(message).strip("¿?¡!., ") in {"cancelar", "cancela", "no", "ninguna", "olvidalo"}:
+        if not answer and normalize(message).strip("¿?¡!., ") in {"cancelar", "cancela", "no", "ninguna", "olvidalo"}:
             return Turn(message, ("De acuerdo, no abrí nada.", "neutral", self.provider.name), False)
         try:
             catalog = await asyncio.to_thread(system_catalog)
-            app = await asyncio.to_thread(resolve_app_answer, catalog, message)
+            if answer:
+                app = catalog.entries.get(answer)
+                if app is None:
+                    raise AppError("Esa aplicación ya no está instalada. Repite tu petición.")
+            else:
+                app = await asyncio.to_thread(resolve_app_answer, catalog, message)
             if app is None:
-                return None
+                name = normalize(message).strip("¿?¡!., ")
+                if not catalog.containing(name):
+                    return None
+                # Part of a name: offer the matches instead of sending it to the chat.
+                session.pending_alias = replace(
+                    question, request_id=request_id, token=secrets.token_urlsafe(24),
+                    **dict(zip(("options", "suggested"), catalog.choices(name), strict=True)),
+                )
+                return Turn(message, (f"¿Cuál de estas es «{question.term}»?", "neutral", self.provider.name), False)
             aliases = {**question.aliases, question.term: app.desktop.stem}
             action = await parse_launch(
                 question.message, voice=True, catalog=catalog, confirmed=aliases,
             )
         except UnknownAppError as exc:
-            session.pending_alias = AliasQuestion(
-                exc.term, question.message, question.desktop_session, aliases,
+            session.pending_alias = self._ask_app(
+                exc.term, question.message, question.desktop_session, request_id, catalog, aliases,
             )
             return Turn(message, (str(exc), "neutral", self.provider.name), False)
         except AppError as exc:
@@ -304,7 +357,10 @@ class ConversationStore:
                     try:
                         action = await parse_launch(message, voice=voice)
                     except UnknownAppError as exc:  # Only raised for dictation.
-                        session.pending_alias = AliasQuestion(exc.term, message, desktop_session)
+                        catalog = await asyncio.to_thread(system_catalog)
+                        session.pending_alias = self._ask_app(
+                            exc.term, message, desktop_session, request_id, catalog,
+                        )
                         return Turn(message, (str(exc), "neutral", self.provider.name), False)
             except AppError as exc:
                 raise ProviderError("app_error", str(exc)) from exc
@@ -325,7 +381,7 @@ class ConversationStore:
             planner = self.provider.planner(message)
             if planner:
                 with execution_event(request_id, "advanced"):
-                    return await self._advanced(planner, context, request_id, message)
+                    return await self._advanced(planner, context, request_id, message, desktop_session)
         turns = [*self._turns(context), {"role": "user", "content": message}]
         reply, emotion = await self._complete(self.provider, turns)
         return Turn(message, (reply, emotion, self.provider.name), True)
@@ -340,12 +396,18 @@ class ConversationStore:
                 turns.append({"role": "assistant", "content": turn.result[0]})
         return turns
 
-    async def _advanced(self, planner, context, request_id, message) -> Turn | Approval:
+    async def _advanced(self, planner, context, request_id, message, desktop_session) -> Turn | Approval:
         chat = self.provider.chat
         # A different API only receives this message, never the conversation.
         shared = (chat.name, getattr(chat, "url", None)) == (planner.name, planner.url)
         turns = [*(self._turns(context) if shared else []), {"role": "user", "content": message}]
         reply, emotion = await self._complete(planner, turns, prompt=ADVANCED_PROMPT)
+        try:
+            command = parse_command(reply)
+        except AppError as exc:
+            raise ProviderError("app_error", str(exc)) from exc
+        if command:
+            return Approval(request_id, message, local_action=command, desktop_session=desktop_session)
         with _file_errors():
             action = parse_action(reply)
             if not action:
@@ -355,7 +417,7 @@ class ConversationStore:
 
     async def _apply_local(self, action, desktop_session=None):
         try:
-            if isinstance(action, (Launch, LaunchGroup, DesktopStep, Workflow)):
+            if isinstance(action, (Launch, LaunchGroup, DesktopStep, WindowStep, Workflow, CommandAction)):
                 reply = await asyncio.to_thread(
                     action.apply, session_environment=desktop_session or {},
                 )

@@ -21,6 +21,9 @@ class ChatRequest(StrictModel):
     external_approved: StrictBool = False  # Legacy clients get a conflict, never permission.
     approval_id: str | None = Field(None, min_length=1, max_length=128)
     decision: Capability | Literal["cancel"] | None = None
+    # Both together answer a question with one of the options it offered.
+    question_id: str | None = Field(None, min_length=1, max_length=128)
+    answer: str | None = Field(None, min_length=1, max_length=255)
 
     @field_validator("desktop_session")
     @classmethod
@@ -36,6 +39,17 @@ class ClearRequest(StrictModel):
     session_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
 
+class QuestionOption(StrictModel):
+    id: str
+    label: str
+
+
+class Question(StrictModel):
+    id: str
+    options: list[QuestionOption]
+    suggested: int  # The first options are likely matches.
+
+
 class ChatResponse(StrictModel):
     ok: Literal[True] = True
     session_id: str
@@ -49,6 +63,7 @@ class ChatResponse(StrictModel):
     approval_scope: str | None = None
     approval_id: str | None = None
     approval_kind: Capability | None = None
+    question: Question | None = None
 
 
 class HealthResponse(StrictModel):
@@ -88,6 +103,11 @@ class SettingsResponse(StrictModel):
     advanced_endpoint: str | None = None
     advanced_key_set: bool = False
     speech: SpeechResponse
+    sudo_only: bool = False
+
+
+class PermissionsUpdate(StrictModel):
+    sudo_only: StrictBool
 
 
 class ModelsRequest(StrictModel):

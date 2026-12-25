@@ -10,6 +10,8 @@ QtObject {
     signal clearFinished(string sessionId)
     signal chatsFinished(var data)
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
+    signal permissionsFinished(bool sudoOnly, bool saved)
+    signal questionAsked(string sessionId, string requestId, var question)
     signal modelsFinished(string provider, var models)
 
     function health() {
@@ -60,7 +62,15 @@ QtObject {
     }
 
     property var speechSettings: ({})
-    function settings() { settingsFinished("fake", "fake", "", false, {}, speechSettings) }
+    property bool sudoOnly: false
+    function savePermissions(value) {
+        sudoOnly = value
+        permissionsFinished(value, true)
+    }
+    function settings() {
+        permissionsFinished(sudoOnly, false)
+        settingsFinished("fake", "fake", "", false, {}, speechSettings)
+    }
     function saveSpeech(model, endpoint, apiKey) {
         speechSettings = {model, endpoint, api_key_set: false}
         speechSaved(speechSettings)

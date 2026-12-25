@@ -23,6 +23,14 @@
             }
             return null
         }
+        function findField(item) {
+            if (item?.objectName === "questionSearch") return item
+            for (const child of item?.children || []) {
+                const found = findField(child)
+                if (found) return found
+            }
+            return null
+        }
         function check(condition) {
             if (!condition) {
                 console.error("Fallo en paso", step - 1, approvalReason, approvalKind, errorMessage, chatsDialog.failure,
@@ -509,6 +517,65 @@
                 break
             case 88:
                 check(!speechSettings.endpoint && provider === "fake")
+                settingsDialog.open()
+                break
+            case 89:
+                settingsTabs.itemAt(2).click()
+                check(permissionsForm.visible && !chatForm.visible && !audioForm.visible && !sudoOnlyBox.checked)
+                check(settingsDialog.standardButton(Dialog.Ok).text === "Guardar permisos")
+                sudoOnlyBox.click()
+                settingsDialog.standardButton(Dialog.Ok).click()
+                break
+            case 90:
+                check(provider === "fake" && copyNotice.includes("sudo"))
+                sudoOnlyBox.checked = false
+                settingsDialog.open()
+                break
+            case 91:
+                check(sudoOnlyBox.checked)
+                settingsTabs.itemAt(2).click()
+                sudoOnlyBox.click()
+                settingsDialog.standardButton(Dialog.Ok).click()
+                break
+            case 92:
+                check(copyNotice.includes("cada acción"))
+                composer.text = "guarda rutina otra: cierra kitty"
+                sendMessage()
+                break
+            case 93:
+                check(approvalDialog.routine && approvalScope.includes("Cerrar todas las ventanas de kitty"))
+                clickDecision(Dialog.Cancel)
+                break
+            case 94:
+                check(!approvalToken)
+                submitMessage("abre seta rara", null, "voice")
+                break
+            case 95: {
+                check(question && question.options.length > 0)
+                history.positionViewAtEnd()
+                const row = history.itemAtIndex(messages.count - 1)
+                const search = findField(row)
+                check(search && search.visible && row.height > 150 && findButton(row, "Ninguna"))
+                const option = question.options[question.options.length - 1]
+                search.text = option.label
+                const button = findButton(row, option.label)
+                check(button)
+                button.click()
+                break
+            }
+            case 96:
+                check(!question && approvalDialog.launching && approvalReason.includes("abrir"))
+                clickDecision(Dialog.Cancel)
+                break
+            case 97:
+                submitMessage("abre seta rara", null, "voice")
+                break
+            case 98:
+                history.positionViewAtEnd()
+                findButton(history.itemAtIndex(messages.count - 1), "Ninguna").click()
+                break
+            case 99:
+                check(!question && messages.get(messages.count - 1).body.includes("no abrí nada"))
                 console.log("PANEL_OK")
                 Qt.quit()
             }

@@ -13,6 +13,8 @@ Item {
     signal clearFinished(string sessionId)
     signal chatsFinished(var data)
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
+    signal permissionsFinished(bool sudoOnly, bool saved)
+    signal questionAsked(string sessionId, string requestId, var question)
     signal modelsFinished(string provider, var models)
 
     property string pendingSessionId: ""
@@ -73,8 +75,10 @@ Item {
                 }
                 bridge.responseReceived = true
                 if (data.ok === true) {
+                    if (bridge.operation === "settings") bridge.permissionsFinished(data.sudo_only === true, false)
                     if (bridge.operation === "health") bridge.healthFinished(true, data.provider)
                     else if (bridge.operation === "save-stt") bridge.speechSaved(data.speech)
+                    else if (bridge.operation === "save-permissions") bridge.permissionsFinished(data.sudo_only === true, true)
                     else if (bridge.operation === "settings" || bridge.operation === "save-settings") bridge.settingsFinished(data.provider, data.model || "", data.endpoint || "", data.api_key_set === true, {
                         provider: data.advanced_provider || "", model: data.advanced_model || "",
                         endpoint: data.advanced_endpoint || "", keySet: data.advanced_key_set === true
@@ -83,14 +87,17 @@ Item {
                     else if (bridge.operation === "chats") bridge.chatsFinished(data)
                     else if (bridge.operation === "chat") {
                         if (data.requires_approval === true) {
-                            if (!["apply", "launch", "desktop", "routine"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
+                            if (!["apply", "launch", "desktop", "routine", "command"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
                                 bridge.operationFailed("chat", data.request_id, "Solicitud de autorización incompleta. Actualiza kored.")
                                 return
                             }
                             bridge.approvalRequired(data.session_id, data.request_id, data.approval_reason || data.reply,
                                                     data.approval_scope, data.approval_kind, data.approval_id)
-                        } else
+                        } else {
                             bridge.chatFinished(data.session_id, data.request_id, data.reply, data.provider)
+                            if (data.question?.id && Array.isArray(data.question.options))
+                                bridge.questionAsked(data.session_id, data.request_id, data.question)
+                        }
                     }
                     else bridge.clearFinished(data.session_id)
                 } else {
@@ -122,7 +129,7 @@ Item {
     }
 
     function health() { call("health", null) }
-    function chat(sessionId, requestId, message, decision, token, resumeAfter, source) {
+    function chat(sessionId, requestId, message, decision, token, resumeAfter, source, answer) {
         if (typeof decision === "boolean" || (decision && !token)) {
             operationFailed("chat", requestId, "El panel y el puente tienen versiones distintas. Reinicia el panel de Kore.")
             return
@@ -131,6 +138,10 @@ Item {
                          source: source || "text", decision: decision || null, approval_id: token || null}
         payload.desktop_session = desktopSession()
         if (typeof resumeAfter === "string") payload.resume_after = resumeAfter
+        if (answer) {
+            payload.question_id = answer.question
+            payload.answer = answer.option
+        }
         call("chat", payload)
     }
     function desktopSession() {
@@ -152,6 +163,7 @@ Item {
     function saveSpeech(model, endpoint, apiKey) {
         call("save-stt", {model, endpoint, api_key: apiKey})
     }
+    function savePermissions(sudoOnly) { call("save-permissions", {sudo_only: sudoOnly}) }
     function saveSettings(provider, model, endpoint, apiKey, advancedOnly) {
         call("save-settings", {provider: provider, model: model, endpoint: endpoint, advanced_only: advancedOnly === true, api_key: apiKey === "" ? null : apiKey})
     }

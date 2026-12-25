@@ -23,7 +23,7 @@ Window {
     IpcHandler {
         id: panelIpc
         target: "kore"
-        function approvalProtocol(): string { return "apply-launch-desktop-routine-v2" }
+        function approvalProtocol(): string { return "apply-launch-desktop-routine-command-v3" }
         function chatMode(): string { return window.savedId ? "saved" : "temporary" }
         function voiceStatus(): string {
             if (voice.failure) return "error"
@@ -123,6 +123,8 @@ Window {
         "Cada dictado se envía a la API de voz. La frase de activación y los permisos por voz se reconocen en este equipo."
         + " Un dictado sin borrador se envía al terminar; si ya escribiste texto, se agrega para revisión."
     property string pendingSource: "text"
+    property var question: null  // {id, requestId, options, suggested}
+    property var pendingAnswer: null
     property string approvalScope: ""
     property string approvalReason: ""
     property string approvalKind: ""
@@ -153,6 +155,8 @@ Window {
         voice.cancelDictation()
         if (messages.count || views[temporaryId])
             dismissedChats = {action: "dismiss", source_id: temporaryId, chat_id: savedId || null}
+        question = null
+        pendingAnswer = null
         approvalToken = ""
         approvalReason = ""
         approvalScope = ""
@@ -202,6 +206,8 @@ Window {
             views[sessionId] = {rows, draft: composer.text, pendingSource, error: errorMessage,
                                 retry: retryingService, requestId: pendingRequestId, after: pendingResumeAfter}
         }
+        question = null
+        pendingAnswer = null
         savedId = id
         currentTitle = title
         const view = views[sessionId]
@@ -257,7 +263,13 @@ Window {
         editField.text = original.body
         editDialog.open()
     }
-    function submitMessage(message, resumeAfter, source) {
+    function answerQuestion(option) {
+        if (!question || busy || approvalToken) return
+        submitMessage(option.label, null, "text", {question: question.id, option: option.id})
+    }
+    function submitMessage(message, resumeAfter, source, answer) {
+        question = null
+        pendingAnswer = answer || null
         pendingSource = source || "text"
         const requestId = newRequestId()
         pendingRequestId = requestId
@@ -266,7 +278,7 @@ Window {
         errorMessage = ""
         messages.append({author: "Tú", body: message, pending: true, error: false,
                          edited: resumeAfter !== null, turnId: requestId})
-        transport().chat(sessionId, requestId, message, null, null, resumeAfter, pendingSource)
+        transport().chat(sessionId, requestId, message, null, null, resumeAfter, pendingSource, pendingAnswer)
         Qt.callLater(history.showLatest)
     }
     function clearConversation() {
@@ -321,7 +333,7 @@ Window {
         errorMessage = ""
         retryingService = false
         pending = true
-        transport().chat(sessionId, pendingRequestId, last.body, null, null, pendingResumeAfter, pendingSource)
+        transport().chat(sessionId, pendingRequestId, last.body, null, null, pendingResumeAfter, pendingSource, pendingAnswer)
     }
     function retryError() {
         if (retryingService) {
@@ -393,6 +405,15 @@ Window {
             copyNotice = useMock ? "Configuración simulada" : "Voz guardada para el próximo dictado."
             copyNoticeTimer.restart()
         }
+        function onPermissionsFinished(sudoOnly, saved) {
+            sudoOnlyBox.checked = sudoOnly
+            if (!saved) return
+            savingSettings = false
+            errorMessage = ""
+            copyNotice = useMock ? "Configuración simulada"
+                : sudoOnly ? "Solo pediré autorización para sudo." : "Pediré autorización para cada acción."
+            copyNoticeTimer.restart()
+        }
         function onSettingsFinished(source, model, endpoint, keySet, taskSettings, speech) {
             advanced = taskSettings
             speechSettings = speech
@@ -434,6 +455,11 @@ Window {
             }
         }
         function onChatFinished(session, requestId, reply, _source) { addReply(session, requestId, reply) }
+        function onQuestionAsked(session, requestId, asked) {
+            if (session !== sessionId || requestId !== pendingRequestId) return
+            question = {id: asked.id, requestId, options: asked.options, suggested: asked.suggested}
+            Qt.callLater(history.showLatest)
+        }
         function onChatFailed(requestId, message) { failMessage(requestId, message) }
         function onChatsFinished(data) {
             if (!window.visible || !chatsDialog.visible || data.action === "dismiss") return
@@ -472,7 +498,7 @@ Window {
         function onOperationFailed(operation, requestId, message) {
             if (operation === "health") failService(message)
             else if (operation === "models") { modelsLoading = false; errorMessage = message }
-            else if (operation === "settings" || operation === "save-settings" || operation === "save-stt") {
+            else if (operation === "settings" || operation === "save-settings" || operation === "save-stt" || operation === "save-permissions") {
                 savingSettings = false
                 errorMessage = message
             } else if (operation === "chats") {
@@ -485,6 +511,7 @@ Window {
         }
         function onClearFinished(session) {
             if (session === sessionId) {
+                question = null
                 messages.clear()
                 errorMessage = ""
                 retryingService = false
@@ -675,6 +702,7 @@ Window {
                 required property bool pending
                 required property bool error
                 required property bool edited
+                required property string turnId
                 required property int index
                 width: history.width - history.barSpace
                 radius: theme.radius
@@ -718,6 +746,20 @@ Window {
                         onSourceRequested: function(address) {
                             sourceDialog.address = address
                             sourceDialog.open()
+                        }
+                    }
+                    Loader {
+                        id: questionLoader
+                        width: parent.width
+                        active: messageRow.author === "Kore" && !!window.question
+                            && window.question.requestId === messageRow.turnId
+                        visible: active
+                        enabled: !window.busy && !window.approvalToken
+                        sourceComponent: QuestionCard {
+                            question: window.question || {options: [], suggested: 0}
+                            colors: theme
+                            onChosen: option => window.answerQuestion(option)
+                            onCancelled: window.submitMessage("Ninguna", null, "text")
                         }
                     }
                 }
@@ -1011,16 +1053,19 @@ Window {
         height: Math.min(570, window.height - 24)
         standardButtons: Dialog.Cancel | Dialog.Ok
         readonly property bool editingVoice: settingsTabs.currentIndex === 1
+        readonly property bool editingPermissions: settingsTabs.currentIndex === 2
         property bool loaded: false
         onOpened: {
             loaded = false
             settingsTabs.currentIndex = 0
             advancedOnly.checked = false
-            standardButton(Dialog.Ok).text = Qt.binding(() => editingVoice ? "Guardar voz" : "Guardar chat")
+            standardButton(Dialog.Ok).text = Qt.binding(() => editingVoice ? "Guardar voz"
+                : editingPermissions ? "Guardar permisos" : "Guardar chat")
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Ok).enabled = Qt.binding(function() {
                 if (!loaded || modelsLoading || window.busy) return false
                 if (editingVoice) return audioForm.valid
+                if (editingPermissions) return true
                 return modelBox.editText.trim() !== ""
             })
             keyField.clear()
@@ -1033,6 +1078,8 @@ Window {
             if (editingVoice) {
                 transport().saveSpeech(audioForm.modelName.trim(),
                     audioForm.endpoint.trim(), audioForm.apiKey.trim())
+            } else if (editingPermissions) {
+                transport().savePermissions(sudoOnlyBox.checked)
             } else {
                 transport().saveSettings(providerBox.currentText, modelBox.editText.trim(),
                     endpointField.text.trim(), keyField.text.trim(), advancedOnly.checked)
@@ -1048,6 +1095,7 @@ Window {
                 enabled: settingsDialog.loaded && !modelsLoading
                 TabButton { text: "Chat y tareas" }
                 TabButton { text: "Voz y audio" }
+                TabButton { text: "Permisos" }
                 onCurrentIndexChanged: if (settingsScroll?.contentItem) settingsScroll.contentItem.contentY = 0
             }
             ScrollView {
@@ -1055,14 +1103,15 @@ Window {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 contentWidth: availableWidth
-                contentHeight: settingsDialog.editingVoice ? audioForm.implicitHeight : chatForm.implicitHeight
+                contentHeight: settingsDialog.editingVoice ? audioForm.implicitHeight
+                    : settingsDialog.editingPermissions ? permissionsForm.implicitHeight : chatForm.implicitHeight
                 clip: true
                 enabled: settingsDialog.loaded && !modelsLoading
                 ColumnLayout {
                     id: chatForm
                     width: settingsScroll.availableWidth
                     spacing: 6
-                    visible: !settingsDialog.editingVoice
+                    visible: !settingsDialog.editingVoice && !settingsDialog.editingPermissions
                     CheckBox {
                         id: advancedOnly
                         text: "Configurar API para tareas avanzadas"
@@ -1103,6 +1152,26 @@ Window {
                             : "Elige el modelo antes de pegar la clave. Los mensajes nuevos se enviarán a esta API."
                         textFormat: Text.PlainText
                         color: theme.muted
+                        wrapMode: Text.Wrap
+                    }
+                }
+                ColumnLayout {
+                    id: permissionsForm
+                    width: settingsScroll.availableWidth
+                    spacing: 6
+                    visible: settingsDialog.editingPermissions
+                    CheckBox {
+                        id: sudoOnlyBox
+                        text: "Pedir autorización solo para sudo"
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: sudoOnlyBox.checked
+                            ? "Kore abrirá, cerrará y moverá programas, cambiará archivos y ejecutará comandos sin preguntar, también por voz. "
+                                + "Un comando sin sudo puede borrar tus archivos personales. Solo preguntará antes de usar sudo y al guardar o revocar rutinas."
+                            : "Kore preguntará antes de cada acción. Las rutinas guardadas se ejecutan al escribirlas."
+                        textFormat: Text.PlainText
+                        color: sudoOnlyBox.checked ? theme.danger : theme.muted
                         wrapMode: Text.Wrap
                     }
                 }
@@ -1266,8 +1335,9 @@ Window {
         readonly property bool launching: window.approvalKind === "launch"
         readonly property bool desktop: window.approvalKind === "desktop"
         readonly property bool routine: window.approvalKind === "routine"
+        readonly property bool command: window.approvalKind === "command"
         title: routine ? "Permiso persistente" : desktop ? "Confirmar cambio de escritorio"
-            : launching ? "Confirmar apertura" : "Revisar cambio en el sistema"
+            : launching ? "Confirmar apertura" : command ? "Confirmar comando" : "Revisar cambio en el sistema"
         modal: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         width: Math.min(400, window.width - 24)
@@ -1275,7 +1345,7 @@ Window {
         standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
             standardButton(Dialog.Ok).text = routine ? "Confirmar permiso" : desktop ? "Aplicar"
-                : launching ? "Abrir" : "Aplicar cambio"
+                : launching ? "Abrir" : command ? "Ejecutar" : "Aplicar cambio"
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Cancel).forceActiveFocus()
             reviewScroll.contentItem.contentY = 0
@@ -1285,7 +1355,7 @@ Window {
                 Layout.fillWidth: true
                 text: window.approvalReason
                 textFormat: Text.PlainText
-                color: window.approvalKind === "apply" ? theme.danger : theme.accent
+                color: window.approvalKind === "apply" || approvalDialog.command ? theme.danger : theme.accent
                 font.bold: true
                 wrapMode: Text.Wrap
             }

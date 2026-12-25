@@ -46,7 +46,7 @@ _OPEN = re.compile(
     r"(?:(?:hola |oye )?kore[, :]+)?[¿¡]?(?:por favor[, ]+)?"
     r"(?:(?:me )?(?:puedes|podrias) |quiero que |quiero )?"
     r"(?:abre|abreme|abrir|abrirme|abras|lanza|lanzar|inicia|iniciar|ejecuta|ejecutar) "
-    r"(?P<target>.+?)(?:,? (?:por favor|porfa))?"
+    r"(?P<target>(?!(?:el |la |un |una |este )?(?:comandos?|scripts?|orden|actualizacion)\b).+?)(?:,? (?:por favor|porfa))?"
 )
 _NEW = re.compile(
     r"(?:(?:una )?(?:nueva |otra )?(?:ventana|instancia)(?: nueva)? de |otr[oa] )(.+)"
@@ -138,7 +138,7 @@ class UnknownAppError(AppError):
         self.term = term
         super().__init__(
             f'No reconocí «{term}». ¿A qué aplicación te refieres? '
-            "Responde con el nombre de la aplicación."
+            "Elígela o responde con su nombre."
         )
 
 
@@ -192,7 +192,8 @@ def _resolve(
         if target in learned:
             candidates.append(learned[target])
     for candidate in candidates:
-        if app := catalog.exact(candidate):
+        # Learned corrections store the launcher ID with its original case.
+        if app := catalog.entries.get(candidate) or catalog.exact(candidate):
             return app
         for preferred in _ALIASES.get(candidate, ()):
             if preferred in catalog.entries:
@@ -222,6 +223,22 @@ def resolve_app_answer(catalog: AppCatalog, answer: str) -> AppEntry | None:
 
 def system_catalog() -> AppCatalog:
     return AppCatalog(_DIRECTORIES)
+
+
+def window_names(target: str) -> set[str]:
+    """Window classes that may belong to an application the user named."""
+    target = normalize(target)
+    catalog = system_catalog()
+    names = {target}
+    for alias in (SPEECH_ALIASES.get(target), _learned_aliases().get(target)):
+        if alias:
+            names.add(normalize(alias))
+    for name in tuple(names):
+        names.update(normalize(key) for key in _ALIASES.get(name, ()))
+    for name in tuple(names):
+        for key in catalog.ids.get(name, set()) | catalog.names.get(name, set()):
+            names.update((normalize(key), normalize(catalog.entries[key].wm_class)))
+    return names - {""}
 
 
 def _parse_targets(

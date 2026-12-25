@@ -147,6 +147,20 @@ def load_speech_settings() -> SpeechSettings | None:
     return SpeechSettings(endpoint, model, key)
 
 
+def save_permissions(sudo_only: bool) -> None:
+    write_private(config_path().with_name("permissions.toml"),
+                  f"sudo_only = {'true' if sudo_only else 'false'}\n")
+
+
+def load_permissions() -> bool:
+    """True skips approvals except for sudo. Anything unreadable keeps asking."""
+    try:
+        with config_path().with_name("permissions.toml").open("rb") as stream:
+            return tomllib.load(stream).get("sudo_only") is True
+    except (OSError, ValueError):
+        return False
+
+
 def load_settings() -> Settings:
     data: dict[str, object] = {}
     path = _config_path()

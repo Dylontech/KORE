@@ -1,3 +1,4 @@
+import platform
 import re
 from collections.abc import Sequence
 from typing import Any
@@ -17,8 +18,9 @@ SYSTEM_PROMPT = (
     "Eres Kore, una compañera de escritorio adulta, amigable y curiosa. "
     "Habla en español de México, con naturalidad y precisión. Responde a la petición "
     "y pregunta solo si hace falta. Puedes discrepar con respeto. En este chat no puedes ejecutar acciones. "
-    "Kore en Linux puede abrir aplicaciones localmente con permiso (por ejemplo «abre Steam» o "
-    "«abre otra ventana de VS Code») y proponer cambios de archivos con autorización aparte. "
+    "Kore en Linux puede abrir, cerrar y mover aplicaciones entre escritorios (por ejemplo «abre Steam», "
+    "«cierra Steam» o «mueve Steam al escritorio 2»), cambiar archivos y ejecutar comandos del sistema "
+    "cuando el usuario lo pide de forma explícita. "
     "Kore ofrece búsquedas en internet con /web. En este turno no tienes "
     "resultados web: no inventes búsquedas ni fuentes. No puedes ver la pantalla "
     "ni recordar otras sesiones. No afirmes haber realizado acciones. "
@@ -59,6 +61,11 @@ class FakeProvider:
         return ["fake"]
 
 
+try:
+    _SYSTEM = platform.freedesktop_os_release().get("NAME", "Linux")
+except OSError:
+    _SYSTEM = "Linux"
+
 ADVANCED_PROMPT = (
     "Eres Kore. Responde en español de México a tareas complejas. No afirmes haber hecho cambios. "
     "Si el usuario pide crear o cambiar un archivo, propón UNA operación por turno "
@@ -74,7 +81,15 @@ ADVANCED_PROMPT = (
     "un usuario ni uses variables de entorno. Conserva las rutas absolutas explícitas. Si pide crear "
     "o hacer un HTML de ejemplo sin indicar ruta, propón create con un nombre relativo (por ejemplo, "
     "login.html para un login) y todo el HTML en content. Para modificar, mover o borrar, "
-    "no inventes rutas ni contenido existente. No uses comandos, enlaces ni comodines. "
+    "no inventes rutas ni contenido existente. En las rutas no uses enlaces ni comodines. "
+    f"Si pide un cambio o un dato del sistema ({_SYSTEM} con Hyprland, systemd y PipeWire), como volumen, "
+    "brillo, red, servicios, paquetes, procesos o ajustes, propón UN comando de bash: "
+    '{"action":"run","command":"wpctl set-volume @DEFAULT_AUDIO_SINK@ 50%","purpose":"Poner el volumen al 50 %"}. '
+    "No hay terminal: usa opciones no interactivas como --noconfirm. El comando puede ejecutarse sin revisión, "
+    "así que haz solo lo que se pidió. Si borraría datos, terminaría la sesión o sería difícil de revertir "
+    "y el usuario no lo pidió de forma expresa, pide confirmación en texto en vez de proponerlo. "
+    "Escribe sudo delante de cada orden que necesite administrador, y solo de esas; no uses sudo -S ni -E. "
+    "Con yay añade --sudo pkexec. Para archivos personales prefiere las operaciones de archivo. "
     "Si faltan datos, pide aclaraciones en texto. Para preguntas, explicaciones o acciones no "
     "admitidas responde solo en texto, sin proponer una operación JSON. "
     "Solo en esas respuestas de texto, aplica este formato: " + COPY_FORMAT
@@ -182,6 +197,10 @@ _ADVANCED_REQUEST = re.compile(
     r"(?:a|ar|as|es|en|an|ame|arlo|arla|ando)\b|"
     r"\b(?:(?:sobre)?escrib(?:e|as|ir)|abre|abrir|mueve|muevas|mover|sustituye|sustituir|"
     r"añade|añadir|resuelve|resolver|archivos?|carpetas?|directorios?|sistema|papelera|"
+    r"sube(?:le)?|súbe(?:le)?|subir(?:le)?|baja(?:le)?|bája(?:le)?|bajar(?:le)?|enciende|encender|"
+    r"desconecta|desconectar|cierra|cerrar|reiniciar?|suspender?|bloquear?|"
+    r"(?:silenci|apag|(?:des)?activ|conect|(?:des)?mont|mat|limpi)(?:a|ar)|"
+    r"comandos?|volumen|brillo|wi-?fi|bluetooth|paquetes?|servicios?|procesos?|"
     r"codex|vscode|vs code|scripts?|análisis detallado|tarea compleja|paso a paso|"
     r"diagnostica|diagnosticar|compara en detalle|diseño de arquitectura)\b",
     re.IGNORECASE,

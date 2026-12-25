@@ -6,9 +6,11 @@ import stat
 import subprocess
 import time
 from pathlib import Path
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .apps import window_names
 from .catalog import AppError, normalize
 from .desktop import launch_environment
 
@@ -21,6 +23,20 @@ _COMMANDS = (
     rf"(?:ve al|cambia al|enfoca el|enfoca) (?:{_SPACE}|{_OUTPUT})",
     rf"mueve (?:el )?{_SPACE} al {_OUTPUT}",
     rf"mueve (?:la )?ventana de (?P<window>{_CLASS}) al (?:{_SPACE}|{_OUTPUT})",
+)
+_APP = r"[^\W_][\w .+-]{0,79}"
+_WINDOWS = (
+    r"(?:(?P<active>(?:esta|la) ventana(?: activa| actual)?)"
+    r"|(?:(?P<one>(?:la |una )?ventana de )|(?:todas )?las ventanas de )?"
+    r"(?:el programa |la aplicacion |la app |el |la )?"
+    r"(?P<apps>(?!(?:el |la )?(?:escritorio|workspace|monitor|ventanas?|sesion|archivos? |pestanas?|carpetas?|"
+    r"sistema|chat|panel|conexion|puerto|procesos?|esta|este|esto|tod[oa]s?|l[oa]s)\b)[\w .,+-]+?))"
+)
+_ASK = r"(?:por favor[, ]+)?(?:(?:me )?(?:puedes|podrias) |quiero que |quiero )?"
+_WINDOW_COMMANDS = (
+    ("close", rf"{_ASK}(?:cierra|cierrame|cerrar|cierres) {_WINDOWS}(?:,? (?:por favor|porfa))?"),
+    ("move", (rf"{_ASK}(?:mueve|mover|muevas|pasa|pasar|manda|mandar|lleva|llevar|envia|enviar) {_WINDOWS} "
+              rf"(?:al|a el) (?:{_SPACE}|{_OUTPUT})(?:,? (?:por favor|porfa))?")),
 )
 
 
@@ -70,17 +86,30 @@ def _monitor(name: str, session_environment: dict[str, str] | None = None) -> st
     return matches[0]
 
 
+def _belongs(row: dict, names: set[str]) -> bool:
+    name = row.get("class")
+    return isinstance(name, str) and bool({normalize(name), normalize(name.rsplit(".", 1)[-1])} & names)
+
+
+def _valid_address(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"0x[0-9a-fA-F]{1,16}", value) is not None
+
+
+def _dispatch(command: str, session_environment: dict[str, str] | None) -> None:
+    if _hyprctl("dispatch", command, session_environment=session_environment) not in {"ok", ""}:
+        raise AppError("Hyprland rechazó la operación. Comprueba el destino y la versión.")
+
+
 def _window_address(name: str, wait: bool, session_environment: dict[str, str] | None = None) -> str:
     deadline = time.monotonic() + (4 if wait else 0)
+    names = window_names(name)
     while True:
         matches = [w.get("address") for w in _query("clients", session_environment)
-                   if w.get("mapped") is True and isinstance(w.get("class"), str)
-                   and w["class"].casefold() == name.casefold()]
+                   if w.get("mapped") is True and _belongs(w, names)]
         if matches or time.monotonic() >= deadline:
             break
         time.sleep(0.2)
-    if (len(matches) != 1 or not isinstance(matches[0], str)
-            or not re.fullmatch(r"0x[0-9a-fA-F]{1,16}", matches[0])):
+    if len(matches) != 1 or not _valid_address(matches[0]):
         raise AppError(f"Necesito una sola ventana visible de clase {name}.")
     return matches[0]
 
@@ -127,13 +156,96 @@ class DesktopStep(BaseModel):
             command = f'hl.dsp.workspace.move({{ workspace = "{self.workspace}", {target} }})'
         else:
             command = f"hl.dsp.focus({{ {target} }})"
-        if _hyprctl("dispatch", command, session_environment=session_environment) not in {"ok", ""}:
-            raise AppError("Hyprland rechazó la operación. Comprueba el destino y la versión.")
+        _dispatch(command, session_environment)
         return "Solicitud enviada a Hyprland: " + self.summary()
 
 
-def parse_desktop(message: str) -> DesktopStep | None:
-    text = re.sub(r"^(?:oye )?kore[, :]+", "", normalize(message).strip("¿?¡!. "))
+class WindowStep(BaseModel):
+    """Close or move application windows. No application means the last focused window."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    operation: Literal["close", "move"]
+    apps: tuple[Annotated[str, Field(pattern=f"^{_APP}$")], ...] = Field((), max_length=8)
+    every: bool = False
+    workspace: int | None = Field(None, ge=1, le=999)
+    monitor: str | None = Field(None, pattern=f"^{_MONITOR}$")
+
+    @model_validator(mode="after")
+    def validate_target(self):
+        destinations = (self.workspace is not None) + (self.monitor is not None)
+        if destinations != (self.operation == "move"):
+            raise ValueError("Se necesita un destino válido.")
+        return self
+
+    def summary(self) -> str:
+        if not self.apps:
+            what = "la última ventana que usaste"
+        else:
+            what = ("todas las ventanas" if self.every else "la ventana más reciente") + " de " + ", ".join(self.apps)
+        if self.operation == "close":
+            return f"Cerrar {what}."
+        return f"Mover {what} al " + (f"monitor {self.monitor}." if self.monitor else f"escritorio {self.workspace}.")
+
+    def describe(self) -> tuple[str, str]:
+        return "¿Autorizas este cambio en Hyprland?", self.summary()
+
+    def preflight(self, session_environment: dict[str, str] | None = None) -> None:
+        if self.monitor:
+            _monitor(self.monitor, session_environment)
+        else:
+            _session(session_environment)
+
+    def _addresses(self, wait: bool, session_environment: dict[str, str] | None) -> list[str]:
+        targets = [(app, window_names(app)) for app in self.apps]
+        deadline = time.monotonic() + (4 if wait else 0)
+        while True:
+            # The panel itself has focus while the user types. Never target it.
+            rows = [w for w in _query("clients", session_environment)
+                    if w.get("mapped") is True and _valid_address(w.get("address"))
+                    and not _belongs(w, {"quickshell"})]
+            rows.sort(key=lambda w: w["focusHistoryID"] if isinstance(w.get("focusHistoryID"), int) else 9999)
+            found, missing = rows[:1] if not targets else [], []
+            for app, names in targets:
+                matches = [w for w in rows if _belongs(w, names)]
+                found.extend(matches if self.every else matches[:1])
+                if not matches:
+                    missing.append(app)
+            if (found and not missing) or time.monotonic() >= deadline:
+                break
+            time.sleep(0.2)
+        if missing or not found:
+            raise AppError(f"No hay ventanas abiertas de {', '.join(missing)}. No hice cambios."
+                           if missing else "No hay ninguna ventana abierta.")
+        return list(dict.fromkeys(w["address"] for w in found))
+
+    def apply(self, *, wait: bool = False, session_environment: dict[str, str] | None = None) -> str:
+        target = (f', monitor = "{_monitor(self.monitor, session_environment)}"' if self.monitor
+                  else f', workspace = "{self.workspace}"')
+        for address in self._addresses(wait, session_environment):
+            # Close asks the application politely; it may still prompt for unsaved work.
+            command = (f'hl.dsp.window.close({{ window = "address:{address}" }})' if self.operation == "close"
+                       else f'hl.dsp.window.move({{ window = "address:{address}"{target}, follow = false }})')
+            _dispatch(command, session_environment)
+        return "Solicitud enviada a Hyprland: " + self.summary()
+
+
+def _parse_windows(text: str) -> WindowStep | None:
+    for operation, pattern in _WINDOW_COMMANDS:
+        if match := re.fullmatch(pattern, text):
+            names = re.split(r"\s*,\s*(?:(?:y|e) )?| (?:y|e) ", match["apps"] or "")
+            apps = tuple(re.sub(r"^(?:el|la) ", "", name.strip()) for name in names if name.strip())
+            if len(apps) > 8 or not all(re.fullmatch(_APP, app) for app in apps):
+                raise AppError("Indica hasta ocho aplicaciones por su nombre.")
+            place = match.groupdict()
+            return WindowStep(
+                operation=operation, apps=apps, every=bool(apps) and not match["one"],
+                workspace=int(place["workspace"]) if place.get("workspace") else None,
+                monitor=place.get("monitor"),
+            )
+    return None
+
+
+def parse_desktop(message: str) -> DesktopStep | WindowStep | None:
+    text = re.sub(r"^(?:oye )?kore[, :]+[¿¡]?", "", normalize(message).strip("¿?¡!. "))
     # Vosk spells out numbers. Only translate a workspace ID, never a window class.
     text = re.sub(r"\b(escritorio|workspace) (" + "|".join(_NUMBERS) + r")\b",
                   lambda m: f"{m[1]} {_NUMBERS.index(m[2]) + 1}", text)
@@ -143,6 +255,8 @@ def parse_desktop(message: str) -> DesktopStep | None:
             if "workspace" in values:
                 values["workspace"] = int(values["workspace"])
             return DesktopStep(**values)
+    if step := _parse_windows(text):
+        return step
     if re.match(r"(?:(?:ve al|cambia al|enfoca|mueve) (?:el |la )?(?:escritorio|workspace|monitor|ventana))\b", text):
         raise AppError("Destino no válido. Ejemplo: mueve la ventana de kitty al escritorio 2.")
     return None

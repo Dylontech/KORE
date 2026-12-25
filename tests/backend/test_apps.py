@@ -2,12 +2,14 @@ import configparser
 import socket
 import subprocess
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from kore import apps
 from kore.api import create_app
+from kore.catalog import _writable_by_others
 from kore.providers import ExternalProvider, FakeProvider, RoutedProvider
 
 REQUEST = {"session_id": "p", "request_id": "r", "message": "kore puedes abrir steam"}
@@ -401,3 +403,35 @@ async def test_unsaved_alias_does_not_hide_a_successful_launch(desktop, monkeypa
     prompt = await ask(client, "2", "Steam")
     result = await ask(client, "2", "Steam", decision="launch", approval_id=prompt["approval_id"])
     assert result["ok"] and "No pude guardar" in result["reply"] and len(launches) == 1
+
+
+async def test_question_offers_options_and_learns_the_choice(desktop, tmp_path):
+    client, _, launches = desktop
+    question = (await ask(client, "1", "abre visual estudio"))["question"]
+    first = question["options"][0]
+    assert first == {"id": "com.microsoft.VSCode", "label": "Visual Studio Code"} and question["suggested"] >= 1
+    assert len(question["options"]) == 5  # Every launcher can still be found.
+    for bad in ({"question_id": "otra"}, {"answer": "no-instalada"}, {"question_id": None}):
+        assert not (await ask(client, "2", first["label"], **{
+            "question_id": question["id"], "answer": first["id"], **bad}))["ok"]
+    prompt = await ask(client, "2", first["label"], question_id=question["id"], answer=first["id"])
+    assert "com.microsoft.VSCode.desktop" in prompt["approval_scope"] and prompt["question"] is None
+    assert (await ask(client, "2", first["label"], decision="launch", approval_id=prompt["approval_id"]))["ok"]
+    assert len(launches) == 1
+    # The learned ID keeps its case and works without asking again.
+    assert "Visual Studio Code" in (await ask(client, "3", "abre visual estudio"))["approval_reason"]
+
+
+async def test_partial_name_asks_again_instead_of_reaching_the_chat(desktop):
+    client, _, launches = desktop
+    await ask(client, "1", "abre seta rara")
+    again = await ask(client, "2", "visual studio")
+    assert again["question"]["options"][0]["id"] == "com.microsoft.VSCode" and not launches
+    assert "Visual Studio Code" in (await ask(client, "3", "vscode"))["approval_reason"]
+
+
+@pytest.mark.parametrize(("mode", "gid", "writable"), [
+    (0o100775, 0, False), (0o100775, 1000, True), (0o100666, 0, True), (0o100644, 1000, False),
+])
+def test_root_group_launchers_are_trusted(mode, gid, writable):
+    assert _writable_by_others(SimpleNamespace(st_mode=mode, st_gid=gid)) is writable

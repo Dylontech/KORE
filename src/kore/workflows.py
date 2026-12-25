@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .apps import MAX_LAUNCHES, Launch, LaunchGroup, launch_for, parse_launch, system_catalog
 from .catalog import AppError, normalize
 from .config import config_path, write_private
-from .hyprland import DesktopStep, parse_desktop
+from .hyprland import DesktopStep, WindowStep, parse_desktop
 
 _NAME = r"[a-z0-9][a-z0-9 -]{0,39}"
 _registry_lock = Lock()
@@ -32,7 +32,7 @@ class AppStep(BaseModel):
 class Workflow(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     name: str = Field(pattern=f"^{_NAME}$")
-    steps: tuple[AppStep | DesktopStep, ...] = Field(min_length=1, max_length=MAX_LAUNCHES)
+    steps: tuple[AppStep | DesktopStep | WindowStep, ...] = Field(min_length=1, max_length=MAX_LAUNCHES)
 
     def preview(self) -> str:
         return "\n".join(f"{i}. {step.summary()}" for i, step in enumerate(self.steps, 1))
@@ -44,11 +44,11 @@ class Workflow(BaseModel):
         # Detect accidental changes to the reviewed plan, not attacks by the account owner.
         return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
 
-    def resolve(self) -> list[Launch | DesktopStep]:
+    def resolve(self) -> list[Launch | DesktopStep | WindowStep]:
         catalog = None
         plan = []
         for step in self.steps:
-            if isinstance(step, DesktopStep):
+            if isinstance(step, (DesktopStep, WindowStep)):
                 plan.append(step)
                 continue
             if catalog is None:
@@ -164,7 +164,7 @@ async def _prepare(name: str, actions: str, voice: bool) -> Workflow:
             catalog = await asyncio.to_thread(system_catalog)
         launch = await parse_launch(part, voice=voice, catalog=catalog)
         if not launch:
-            raise AppError("Solo se permiten aperturas de aplicaciones y movimientos de Hyprland.")
+            raise AppError("Solo se permiten abrir, cerrar y mover aplicaciones o escritorios.")
         for app in launch.launches if isinstance(launch, LaunchGroup) else (launch,):
             if app.new_window or app.desktop in seen:
                 raise AppError("Usa aperturas normales sin repetir aplicaciones en una rutina.")

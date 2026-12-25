@@ -61,8 +61,9 @@ la frase de activación. **Apagar mic.** detiene la captura. No hay escucha en S
    «stim», «es tim», «ting» o «sean» para Steam; «clon jiro» para Clone Hero; y
    «crom» para Chrome. Las aperturas directas requieren autorización.
    Si dictas «abre» y un nombre que no reconoce, Kore pregunta a qué aplicación te
-   refieres. Responde con su nombre o di «cancelar»; cualquier otro mensaje sigue como
-   chat normal. La corrección se guarda solo si autorizas la apertura, en
+   refieres y muestra dentro del mensaje las opciones más parecidas y un buscador de las
+   instaladas. Elige una, responde con su nombre o pulsa **Ninguna**; cualquier otro
+   mensaje sigue como chat normal. La corrección se guarda solo si autorizas la apertura, en
    `$XDG_DATA_HOME/kore/app_aliases.json` (por defecto `~/.local/share/kore/`, modo
    `0600`). Borra ese archivo para olvidar las correcciones.
 3. Si aparece un permiso, revisa el alcance y mantén el panel enfocado. Di
@@ -178,10 +179,34 @@ no cambia el proveedor ni las políticas de retención de una API externa.
 ## Proveedores y privacidad
 
 Selecciona el proveedor en el panel. **Todas las conversaciones** se envían a esa API sin
-pedir permiso cada vez, y las solicitudes de archivos, código o tareas complejas van a la
+pedir permiso cada vez, y las solicitudes de archivos, código, cambios del sistema o tareas complejas van a la
 API avanzada si configuraste una. No incluyas secretos. Kore sí pide autorización antes
-de cambiar archivos, abrir aplicaciones, mover ventanas o guardar rutinas. No ejecuta
-texto del chat como comandos de shell.
+de cambiar archivos, abrir aplicaciones, cerrar o mover ventanas, ejecutar comandos o guardar
+rutinas, salvo que actives el modo siguiente.
+
+### Pedir autorización solo para sudo
+
+En **⚙ → Permisos** marca **Pedir autorización solo para sudo** y pulsa **Guardar permisos**.
+Viene desactivado. Al activarlo, Kore abre, cierra y mueve programas, cambia archivos y ejecuta
+comandos **sin preguntar, también por voz**, aunque la voz no identifica a quien habla. Solo
+pregunta antes de un comando con `sudo` (o `pkexec`, `doas`, `su`, `run0`) y al guardar o revocar rutinas.
+
+Un comando sin sudo puede borrar tus archivos personales: el modelo tiene la instrucción de
+preguntar antes de algo difícil de revertir que no pediste, pero eso no es una garantía.
+Se guarda en `$XDG_CONFIG_HOME/kore/permissions.toml`; si no se puede leer, Kore vuelve a preguntar siempre.
+
+### Comandos del sistema
+
+Pide el cambio con tus palabras: «sube el volumen al 60 %», «apaga el bluetooth», «ejecuta el
+comando df -h» o «actualiza el sistema». La API avanzada propone un comando de bash.
+
+- Los comandos sin sudo se ejecutan con `no_new_privs`: aunque Kore no detecte un `sudo`
+  oculto, el kernel impide que obtenga permisos de administrador por esa vía. Algunos servicios
+  del sistema pueden mostrar además su propio diálogo de polkit.
+- Con sudo, tras aprobar el comando, `pkexec` pide la contraseña en el diálogo del escritorio.
+  Kore no la recibe. Necesitas un agente polkit activo (end-4 incluye uno).
+- No hay terminal interactiva. La respuesta muestra el código de salida y el final de la salida,
+  que no se envía a la API. Si tarda más de 45 s, sigue en segundo plano y Kore indica dónde queda su registro.
 
 ### Buscar en internet
 
@@ -228,13 +253,19 @@ En el panel real puedes enviar, por ejemplo:
 - `ve al escritorio 2` o `enfoca el monitor DP-1`.
 - `mueve el workspace 2 al monitor DP-1`.
 - `mueve la ventana de kitty al escritorio 2` o `mueve la ventana de kitty al monitor DP-1`.
+- `mueve Chrome y kitty al escritorio 3` o `manda esta ventana al escritorio 4`.
+- `cierra Steam`, `cierra la ventana de kitty` o `cierra esta ventana`.
 
-Cada orden directa pide confirmación. Se necesita `hyprctl` con
+«Cierra Steam» y «mueve Steam» afectan a todas sus ventanas; «la ventana de», a una sola. «Esta
+ventana» es la última que usaste fuera de Kore. Cerrar equivale al botón de cerrar: la aplicación
+puede preguntar por cambios sin guardar o seguir en la bandeja, como Steam.
+Las aplicaciones se reconocen por el nombre del menú, sus alias o la clase de ventana.
+
+Cada orden directa pide confirmación, salvo en el modo solo sudo. Se necesita `hyprctl` con
 [dispatchers Lua](https://wiki.hypr.land/configuring/core/dispatchers/),
 `HYPRLAND_INSTANCE_SIGNATURE` y el socket de la sesión. Usa números del 1 al 999,
-el nombre de un monitor conectado y la clase exacta de una única ventana mapeada
-(sin distinguir mayúsculas). Puedes consultarlos con `hyprctl -j monitors` y
-`hyprctl -j clients`. No se aceptan comandos de shell o Lua del chat.
+el nombre de un monitor conectado y una aplicación con ventanas abiertas. Puedes consultarlos con `hyprctl -j monitors` y
+`hyprctl -j clients`.
 
 1. Envía `guarda rutina trabajo: ve al escritorio 2; abre la terminal y VS Code`.
    Separa pasos con `;` o «y luego». También puedes dictar «guarda rutina trabajo
@@ -288,14 +319,14 @@ Comprueba la ruta completa en **Aplicar cambio** antes de confirmar.
 Las carpetas padre deben existir. Los destinos nuevos no se sobrescriben; si el archivo
 cambió desde la propuesta, vuelve a solicitarla. Borrar mueve a `.kore-trash` dentro
 de la raíz; para recuperar el archivo, muévelo desde la ruta indicada en la respuesta.
-No hay borrado recursivo, elevación de privilegios ni ejecución de órdenes generadas.
+Estas operaciones no incluyen borrado recursivo ni elevación de privilegios.
 
 El puente sigue usando `chat`. Si responde `requires_approval: true`, reenvía el mismo
 `session_id`, `request_id` y `message` con el `approval_id` devuelto y `decision` igual
-a `approval_kind` (`apply`, `launch`, `desktop` o `routine`) o `cancel`.
+a `approval_kind` (`apply`, `launch`, `desktop`, `command` o `routine`) o `cancel`.
 No se admite `external_approved: true`. El origen `source` es `text` por defecto y
 `voice` para un dictado; no concede permisos. Las operaciones de archivos usan `apply`,
-la apertura de aplicaciones `launch`, y los cambios de escritorio y las rutinas dictadas
+la apertura de aplicaciones `launch`, los comandos `command`, y los cambios de escritorio y las rutinas dictadas
 `desktop`.
 
 El servicio mantiene en RAM hasta 32 sesiones con 10 pares de mensajes cada una.

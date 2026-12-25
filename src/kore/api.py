@@ -10,7 +10,9 @@ from .config import (
     api_key_for,
     credential_key,
     default_endpoint,
+    load_permissions,
     load_speech_settings,
+    save_permissions,
     save_settings,
     save_speech_settings,
 )
@@ -23,6 +25,7 @@ from .contracts import (
     HealthResponse,
     ModelsRequest,
     ModelsResponse,
+    PermissionsUpdate,
     SettingsResponse,
     SettingsUpdate,
     SpeechResponse,
@@ -35,7 +38,7 @@ from .stt import DEEPSEEK_ASR_ENDPOINT, MAX_BYTES, SpeechAPI
 
 def create_app(provider) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None)
-    store = ConversationStore(provider)
+    store = ConversationStore(provider, sudo_only=load_permissions())
     legacy_speech = SpeechSettings.from_environment()
     saved_speech = load_speech_settings()
     speech_revision = secrets.token_hex(12)
@@ -73,6 +76,7 @@ def create_app(provider) -> FastAPI:
         )
         return SettingsResponse(
             speech=public_speech(),
+            sudo_only=store.sudo_only,
             advanced_provider=settings.advanced_provider,
             advanced_model=settings.advanced_model,
             advanced_endpoint=settings.advanced_url,
@@ -120,6 +124,15 @@ def create_app(provider) -> FastAPI:
             # Never forward prior turns to a newly selected destination.
             store.sessions.clear()
             provider.configure(settings)
+        return await get_settings()
+
+    @app.put("/v1/permissions", response_model=SettingsResponse)
+    async def update_permissions(request: PermissionsUpdate):
+        try:
+            save_permissions(request.sudo_only)
+        except OSError as exc:
+            raise HTTPException(500, {"code": "save_failed", "message": "No pude guardar los permisos.", "retryable": True}) from exc
+        store.sudo_only = request.sudo_only
         return await get_settings()
 
     @app.post("/v1/models", response_model=ModelsResponse)
@@ -204,6 +217,7 @@ def create_app(provider) -> FastAPI:
             request.session_id, request.request_id, message, voice=request.source == "voice",
             approval_id=request.approval_id, decision=request.decision, resume_after=request.resume_after,
             desktop_session=request.desktop_session,
+            question_id=request.question_id, answer=request.answer,
         )
         if isinstance(result, Approval):
             reason, scope = result.describe()
@@ -214,7 +228,8 @@ def create_app(provider) -> FastAPI:
                 approval_kind=result.kind, approval_id=result.token,
             )
         reply, emotion, source = result
-        return ChatResponse(session_id=request.session_id, request_id=request.request_id, reply=reply, provider=source, emotion=emotion)
+        return ChatResponse(session_id=request.session_id, request_id=request.request_id, reply=reply, provider=source, emotion=emotion,
+                            question=store.question(request.session_id, request.request_id))
 
     @app.post("/v1/clear", response_model=ClearResponse)
     async def clear(request: ClearRequest):
