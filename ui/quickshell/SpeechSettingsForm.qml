@@ -13,6 +13,8 @@ ColumnLayout {
     property alias endpoint: speechEndpoint.text
     property alias apiKey: speechKey.text
     readonly property string mode: speechModeBox.values[modeIndex]
+    readonly property bool deepseek: endpoint.trim().replace(/\/+$/, "")
+        === "https://api.deepseek.com/v1/tools/asr"
     readonly property bool savedKey: !!saved.api_key_set
         && modelName.trim() === saved.model && endpoint.trim() === saved.endpoint
 
@@ -24,9 +26,11 @@ ColumnLayout {
     }
 
     readonly property bool local: mode === "local"
-    readonly property bool complete: !!speechModel.text.trim() && !!speechEndpoint.text.trim()
-    readonly property bool valid: complete || (local && !speechModel.text.trim()
-        && !speechEndpoint.text.trim() && !speechKey.text.trim())
+    readonly property bool complete: !!speechEndpoint.text.trim()
+        && (deepseek || !!speechModel.text.trim())
+    readonly property bool valid: local
+        ? complete || (!speechModel.text.trim() && !speechEndpoint.text.trim() && !speechKey.text.trim())
+        : complete && (!deepseek || !!speechKey.text.trim() || savedKey)
     Label { text: "Transcripción del dictado"; color: audioForm.colors.text }
     ComboBox {
         id: speechModeBox
@@ -44,20 +48,28 @@ ColumnLayout {
             ? "Vosk primero. Si hay poca confianza, se envía el audio a la API antes de pulsar Enviar."
             : "Cada dictado se envía a la API antes de pulsar Enviar, sin transcripción local. El botón 🎙 funciona sin Vosk."
     }
-    Label { text: "Modelo de audio"; color: audioForm.colors.text }
+    Label { visible: !audioForm.deepseek; text: "Modelo de audio"; color: audioForm.colors.text }
     TextField {
         id: speechModel
+        visible: !audioForm.deepseek
         Layout.fillWidth: true
         Accessible.name: "Modelo de audio"
         placeholderText: "ID del modelo de transcripción"
         onTextChanged: if (speechKey) speechKey.clear()
+    }
+    Label {
+        visible: audioForm.deepseek
+        Layout.fillWidth: true
+        color: audioForm.colors.muted
+        wrapMode: Text.Wrap
+        text: "DeepSeek ASR detecta el idioma automáticamente; no requiere nombre de modelo."
     }
     Label { text: "URL completa de transcripción"; color: audioForm.colors.text }
     TextField {
         id: speechEndpoint
         Layout.fillWidth: true
         Accessible.name: "URL de la API de audio"
-        placeholderText: "https://…/v1/audio/transcriptions"
+        placeholderText: "https://api.deepseek.com/v1/tools/asr o …/v1/audio/transcriptions"
         onTextChanged: if (speechKey) speechKey.clear()
     }
     TextField {
@@ -67,6 +79,7 @@ ColumnLayout {
         echoMode: TextInput.Password
         enabled: !audioForm.simulated && audioForm.complete
         placeholderText: audioForm.simulated ? "Sin credenciales en Simulación"
+            : audioForm.deepseek ? "Clave de API de DeepSeek"
             : audioForm.savedKey ? "Clave guardada · deja vacío para conservar"
             : "Clave de la API de audio (opcional)"
     }

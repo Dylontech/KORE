@@ -37,7 +37,7 @@ from .providers import (
     ProviderError,
     RoutedProvider,
 )
-from .stt import MAX_BYTES, SpeechAPI
+from .stt import DEEPSEEK_ASR_ENDPOINT, MAX_BYTES, SpeechAPI
 
 
 def create_app(provider) -> FastAPI:
@@ -191,8 +191,13 @@ def create_app(provider) -> FastAPI:
     async def update_speech(request: SpeechUpdate):
         nonlocal saved_speech, speech_revision
         endpoint, model = request.endpoint, request.model.strip()
-        if (request.mode != "local" or model or endpoint) and not (model and endpoint):
-            raise ProviderError("invalid_request", "Indica el modelo y la URL completa de transcripción.")
+        deepseek_asr = endpoint.rstrip("/") == DEEPSEEK_ASR_ENDPOINT
+        if ((request.mode != "local" and not endpoint)
+                or (endpoint and not model and not deepseek_asr)
+                or (model and not endpoint)):
+            raise ProviderError("invalid_request", "Indica la URL y el modelo si el servicio lo requiere.")
+        if deepseek_asr:
+            model = ""
         key = request.api_key.strip()
         if key and (not endpoint or not key.isascii() or not key.isprintable()):
             raise ProviderError("invalid_request", "Revisa la clave de la API de voz y su dirección.")

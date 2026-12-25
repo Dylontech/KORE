@@ -13,6 +13,7 @@ from .providers import ProviderError
 SAMPLE_RATE = 16_000
 MAX_BYTES = SAMPLE_RATE * 2 * 15
 TIMEOUT = 8
+DEEPSEEK_ASR_ENDPOINT = "https://api.deepseek.com/v1/tools/asr"
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,9 @@ class SpeechAPI:
 
     @classmethod
     def configured(cls, settings: SpeechSettings):
-        if settings.mode == "local" or not settings.model or not endpoint_allowed(settings.endpoint):
+        deepseek = settings.endpoint.rstrip("/") == DEEPSEEK_ASR_ENDPOINT
+        if (settings.mode == "local" or (not settings.model and not deepseek)
+                or not endpoint_allowed(settings.endpoint)):
             return None
         return cls(settings.endpoint, settings.model, settings.api_key)
 
@@ -37,10 +40,12 @@ class SpeechAPI:
             audio.setframerate(SAMPLE_RATE)
             audio.writeframes(pcm)
         headers = {"authorization": f"Bearer {self.key}"} if self.key else {}
+        deepseek = self.url.rstrip("/") == DEEPSEEK_ASR_ENDPOINT
+        data = {} if deepseek else {"model": self.model, "language": "es"}
         try:
             async with asyncio.timeout(TIMEOUT), httpx.AsyncClient(timeout=TIMEOUT) as client:
                 response = await client.post(
-                    self.url, headers=headers, data={"model": self.model, "language": "es"},
+                    self.url, headers=headers, data=data,
                     files={"file": ("dictado.wav", buffer.getvalue(), "audio/wav")},
                 )
                 if response.status_code in (401, 403):
