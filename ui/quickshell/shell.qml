@@ -1461,7 +1461,7 @@ Window {
                 Layout.fillWidth: true
                 text: approvalDialog.searching ? "Pulsa Buscar en internet o Ctrl+Enter para autorizar solo esta consulta. No se abrirán enlaces ni se ejecutarán acciones en tu equipo."
                     : approvalDialog.routine ? "Solo puedes cambiar permisos persistentes con los botones del panel."
-                    : approvalDialog.desktop ? "Permiso de una sola vez. No se modifica la configuración de Hyprland."
+                    : approvalDialog.desktop ? "Permiso de una sola vez. Revisa los pasos; no se modifica la configuración de Hyprland."
                     : approvalDialog.launching ? "Permiso de una sola vez. La apertura se resuelve localmente."
                     : approvalDialog.applying ? "Autorizas solo esta operación. No se enviarán más datos a la API."
                                               : "Enviar no autoriza cambios en tu equipo."

@@ -23,7 +23,8 @@
                 step++
                 return
             }
-            if (window.busy || !voice.ready || (approvalToken && !approvalDialog.opened)) return
+            // Steps 8 and 9 run after a manual dictation, with the microphone off.
+            if (window.busy || (!voice.ready && step !== 8 && step !== 9) || (approvalToken && !approvalDialog.opened)) return
             switch (step++) {
             case 0:
                 check(!window.visible && voice.mode === "wake")
@@ -80,15 +81,24 @@
                 voice.receive({event: "transcribing", epoch: voice.epoch})
                 check(voice.transcribing && voice.mode === "dictate")
                 voice.receive({event: "message", epoch: voice.epoch, text: "dictado manual", transcription: "remote"})
-                check(!voice.transcribing && window.dictatedDraft === "dictado manual")
-                check(copyNotice.includes("transcrito por API"))
-                check(composer.text === "dictado manual" && !messages.count && !voice.listening)
-                manualMicButton.click()
+                check(!voice.transcribing && !voice.listening)
+                check(copyNotice.includes("transcrito por API") && copyNotice.includes("enviado"))
+                check(composer.text === "" && messages.count === 1)
+                check(messages.get(0).body === "dictado manual" && window.pendingSource === "voice")
                 break
             case 8:
+                check(approvalKind === "send")
+                window.decideApproval("cancel")
+                break
+            case 9:
+                check(!approvalToken && messages.count === 2)
+                composer.text = "dictado manual"
+                manualMicButton.click()
+                break
+            case 10:
                 check(voice.mode === "dictate")
                 voice.receive({event: "dictation_failed", epoch: voice.epoch, text: "Falló la API de voz."})
-                check(!voice.listening && composer.text === "dictado manual" && !messages.count)
+                check(!voice.listening && composer.text === "dictado manual" && messages.count === 2)
                 check(errorMessage.includes("Falló la API de voz"))
                 manualMicButton.click()
                 check(voice.manualPending)

@@ -52,9 +52,9 @@ la frase de activación. **Apagar mic.** detiene la captura. No hay escucha en S
 1. Di **«Oye Kore»** y haz una pausa. El panel se muestra sin cerrarse si ya
    estaba abierto. Espera **Te escucho** antes de hablar.
 2. Dicta una pregunta o una petición, por ejemplo **«abre la terminal»**.
-   Kore agrupa los fragmentos separados por pausas breves y agrega la transcripción
-   al final del editor para que la revises antes de pulsar **Enviar**. Conserva tu
-   borrador. Tienes 15 segundos; para otro dictado, repite «Oye Kore». Ocultar el
+   Kore agrupa los fragmentos separados por pausas breves. Si el editor está vacío,
+   **envía el dictado automáticamente**; si ya tenías un borrador, lo conserva y agrega
+   la transcripción al final para que la revises. Tienes 15 segundos; para otro dictado, repite «Oye Kore». Ocultar el
    panel durante el dictado lo cancela.
    También puedes pulsar el icono de micrófono junto a **Enviar** para dictar
    directamente, sin decir «Oye Kore». Es una captura de una frase; si el micrófono
@@ -63,6 +63,11 @@ la frase de activación. **Apagar mic.** detiene la captura. No hay escucha en S
    En un dictado sin editar, Kore admite variantes de reconocimiento exactas como
    «stim», «es tim», «ting» o «sean» para Steam; «clon jiro» para Clone Hero; y
    «crom» para Chrome. Las aperturas directas requieren autorización.
+   Si dictas «abre» y un nombre que no reconoce, Kore pregunta a qué aplicación te
+   refieres. Responde con su nombre o di «cancelar»; cualquier otro mensaje sigue como
+   chat normal. La corrección se guarda solo si autorizas la apertura, en
+   `$XDG_DATA_HOME/kore/app_aliases.json` (por defecto `~/.local/share/kore/`, modo
+   `0600`). Borra ese archivo para olvidar las correcciones.
 3. Si aparece un permiso, revisa el alcance y mantén el panel enfocado. Di
    **«rechazo»** o la frase que muestre el aviso, por ejemplo **«apruebo cinco tres»**.
    No repitas «Oye Kore» para decidir. Cada paso (enviar, aplicar, abrir o buscar)
@@ -97,8 +102,8 @@ por separado: puedes usar un chat local y un modelo remoto para el audio o al re
    permisos por voz sí usan Vosk y se procesan localmente en todos los modos.
 
 **Privacidad:** el envío a la API de audio ocurre antes de pulsar **Enviar**, sin
-historial ni clave del chat. El resultado se agrega al editor para revisarlo; no
-envía el mensaje ni autoriza acciones. Kore no guarda el audio en disco. Ocultar
+historial ni clave del chat. Con el editor vacío, el texto resultante se envía también
+al chat; con un borrador, se agrega para revisarlo. Nunca autoriza acciones. Kore no guarda el audio en disco. Ocultar
 el panel cancela el dictado, pero no retira datos que ya se enviaron. Tu servicio
 puede cobrar y aplicar su propia política de retención.
 
@@ -259,8 +264,9 @@ el nombre de un monitor conectado y la clase exacta de una única ventana mapead
 2. Revisa el plan y confirma el permiso persistente **con el botón del panel**.
    Guardar no ejecuta nada. Solo admite aperturas normales sin duplicados y las
    acciones de escritorio anteriores. No autoriza web, archivos, correo ni otras rutinas.
-3. Al enviar `ejecuta rutina trabajo` se ejecutan esos pasos **sin pedir otro permiso**,
-   también después de reiniciar. Decirlo solo deja un borrador. Si un lanzador
+3. Al escribir y enviar `ejecuta rutina trabajo` se ejecutan esos pasos **sin pedir otro permiso**,
+   también después de reiniciar. Si la dictas, Kore muestra los pasos y pide confirmación
+   cada vez, porque la voz no identifica a quien habla. Si un lanzador
    cambió, se bloquea la rutina. Si falla un paso, los anteriores no se revierten.
    Para colocar una ventana recién abierta añade, por ejemplo,
    `; mueve la ventana de kitty al escritorio 2`. Se espera brevemente a que aparezca;

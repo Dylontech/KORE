@@ -21,8 +21,8 @@ encuentra una instancia activa.
 Tras [preparar Vosk y PipeWire](../../README.md#micrófono-y-oye-kore), pulsa
 **Activar mic.** en el panel real o inicia `./integrations/hyprland/kore-toggle.sh --voice`
 desde la raíz para esperar con la ventana oculta. Di **«Oye Kore»**, espera
-**Te escucho** y dicta un mensaje. La transcripción se agrega al editor para
-revisarla antes de pulsar **Enviar**; el borrador existente se conserva.
+**Te escucho** y dicta un mensaje. Con el editor vacío se envía al terminar; si hay un
+borrador, se conserva y la transcripción se agrega para revisarla.
 También puedes pulsar el icono de micrófono junto a **Enviar** para dictar una
 frase sin «Oye Kore». Si el micrófono estaba apagado, se apaga al terminar o
 cancelar el dictado; si ya estaba activo, vuelve al modo de espera.
@@ -37,7 +37,7 @@ Consulta [formatos, modos y privacidad](../../README.md#dictado-local-híbrido-o
 
 Para permisos de un solo uso, enfoca el aviso y di la frase que muestra o **«rechazo»**.
 Para [rutinas persistentes](../../README.md#hyprland-y-rutinas-con-permiso-persistente)
-usa los botones del panel. Por ejemplo: `guarda rutina trabajo: ve al escritorio 2; abre la terminal`,
+usa los botones del panel. Una rutina dictada pide confirmación cada vez que se ejecuta. Por ejemplo: `guarda rutina trabajo: ve al escritorio 2; abre la terminal`,
 `ejecuta rutina trabajo`, `mis rutinas` y `olvida rutina trabajo`.
 Ocultar la ventana cancela el dictado y los permisos, pero no la escucha de
 activación. Usa **Apagar mic.** para detenerla.

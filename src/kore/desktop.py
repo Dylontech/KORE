@@ -1,8 +1,8 @@
 """Session checks for graphical launches; no compositor command is needed for GIO."""
 import os
 import stat
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Mapping
 
 from .catalog import AppError
 

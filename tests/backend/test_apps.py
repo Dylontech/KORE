@@ -17,6 +17,7 @@ REQUEST = {"session_id": "p", "request_id": "r", "message": "kore puedes abrir s
 async def desktop(tmp_path, monkeypatch):
     launches = []
     monkeypatch.setattr(apps, "_DIRECTORIES", (tmp_path,))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.setenv("DISPLAY", ":99")
     monkeypatch.setenv("KORE_EXTERNAL_API_KEY", "private")
@@ -337,3 +338,66 @@ async def test_wayland_and_direct_environment(desktop, monkeypatch):
     assert "--setenv=HYPRLAND_INSTANCE_SIGNATURE" in command
     assert kwargs["env"]["WAYLAND_DISPLAY"] == "wayland-test"
     assert "OTHER_API_KEY" not in kwargs["env"]
+
+
+async def ask(client, rid, message, **extra):
+    return (await post(client, request_id=rid, message=message, source="voice", **extra)).json()
+
+
+async def test_unknown_dictated_app_is_learned_only_after_approval(desktop, tmp_path):
+    client, _, launches = desktop
+    path = tmp_path / "data/kore/app_aliases.json"
+    question = await ask(client, "1", "abre seta rara")
+    assert "seta rara" in question["reply"] and not question["requires_approval"]
+
+    prompt = await ask(client, "2", "Steam")
+    assert prompt["approval_kind"] == "launch" and "steam.desktop" in prompt["approval_scope"]
+    await ask(client, "2", "Steam", decision="cancel", approval_id=prompt["approval_id"])
+    assert not launches and not path.exists()
+
+    await ask(client, "3", "abre seta rara")
+    prompt = await ask(client, "4", "Steam")
+    result = await ask(client, "4", "Steam", decision="launch", approval_id=prompt["approval_id"])
+    assert result["ok"] and len(launches) == 1
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert "Steam" in (await ask(client, "5", "abre seta rara"))["approval_reason"]
+    assert (await post(client, request_id="6", message="abre seta rara")).status_code == 409
+
+
+async def test_alias_question_never_traps_the_chat(desktop, monkeypatch):
+    client, provider, launches = desktop
+
+    async def normal(turns):
+        assert turns == [{"role": "user", "content": "qué hora es"}]
+        return "respuesta", "neutral"
+
+    monkeypatch.setattr(provider.local, "complete", normal)
+    await ask(client, "1", "abre seta rara")
+    assert "no abrí nada" in (await ask(client, "2", "Cancelar."))["reply"]
+    await ask(client, "3", "abre seta rara")
+    assert (await ask(client, "4", "qué hora es"))["reply"] == "respuesta"
+    assert not launches
+
+
+async def test_several_unknown_apps_are_asked_one_by_one(desktop):
+    client, _, launches = desktop
+    assert "seta rara" in (await ask(client, "1", "abre seta rara y cosa nueva"))["reply"]
+    assert "cosa nueva" in (await ask(client, "2", "Steam"))["reply"]
+    prompt = await ask(client, "3", "Chrome")
+    assert "Steam" in prompt["approval_scope"] and "Google Chrome" in prompt["approval_scope"]
+    assert not launches
+    result = await ask(client, "3", "Chrome", decision="launch", approval_id=prompt["approval_id"])
+    assert result["ok"] and len(launches) == 2
+
+
+async def test_unsaved_alias_does_not_hide_a_successful_launch(desktop, monkeypatch):
+    client, _, launches = desktop
+
+    def full(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(apps, "write_private", full)
+    await ask(client, "1", "abre seta rara")
+    prompt = await ask(client, "2", "Steam")
+    result = await ask(client, "2", "Steam", decision="launch", approval_id=prompt["approval_id"])
+    assert result["ok"] and "No pude guardar" in result["reply"] and len(launches) == 1

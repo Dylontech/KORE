@@ -7,7 +7,17 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import history
-from .apps import AppError, Launch, LaunchGroup, parse_launch
+from .apps import (
+    AppError,
+    Launch,
+    LaunchGroup,
+    UnknownAppError,
+    learn_alias,
+    parse_launch,
+    resolve_app_answer,
+    system_catalog,
+)
+from .catalog import normalize
 from .config import API_TIMEOUT, OLLAMA_TIMEOUT
 from .contracts import ChatsRequest
 from .files import FileError, Proposal, parse_action
@@ -25,12 +35,13 @@ class Approval:
     message: str
     planner: ExternalProvider | None = None
     proposal: Proposal | None = None
-    local_action: Launch | LaunchGroup | DesktopStep | RoutineChange | None = None
+    local_action: Launch | LaunchGroup | DesktopStep | RoutineChange | Workflow | None = None
     local_timeout: bool = False
     web_query: str | None = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
     desktop_session: dict[str, str] = field(default_factory=dict)
+    aliases: dict[str, str] = field(default_factory=dict)  # Learned only after approval.
 
     def __post_init__(self):
         if ((self.local_action is None) == (self.planner is None)
@@ -44,7 +55,7 @@ class Approval:
             return "search"
         if isinstance(self.local_action, RoutineChange):
             return "routine"
-        if isinstance(self.local_action, DesktopStep):
+        if isinstance(self.local_action, (DesktopStep, Workflow)):
             return "desktop"
         if self.local_action:
             return "launch"
@@ -98,11 +109,21 @@ class Turn:
     conversational: bool
 
 
+@dataclass(frozen=True)
+class AliasQuestion:
+    """A dictated launch waiting for the user to say which application they meant."""
+    term: str
+    message: str
+    desktop_session: dict[str, str]
+    aliases: dict[str, str] = field(default_factory=dict)
+
+
 @dataclass
 class Session:
     results: OrderedDict[str, Turn] = field(default_factory=OrderedDict)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     pending: Approval | None = None
+    pending_alias: AliasQuestion | None = None
     resume_after: str | None = None
 
 
@@ -121,6 +142,7 @@ class ConversationStore:
                 self.sessions.pop(request.source_id, None)
             if request.chat_id in self.sessions:
                 self.sessions[request.chat_id].pending = None
+                self.sessions[request.chat_id].pending_alias = None
             return {}
         chat_id = request.source_id if request.action == "create" else request.chat_id
         session = self.sessions.get(chat_id) if chat_id else None
@@ -149,6 +171,7 @@ class ConversationStore:
         elif session:
             # Opening a transcript never revives a pending permission.
             session.pending = None
+            session.pending_alias = None
         return history.open_chat(chat_id)
 
     def _saved_turns(self, chat_id: str, after: str | None = None) -> OrderedDict[str, Turn]:
@@ -225,9 +248,14 @@ class ConversationStore:
                     else:
                         while session.results and next(reversed(session.results)) != resume_after:
                             session.results.popitem()
-                result = await self._route(
-                    session_id, session, request_id, message, context, voice, desktop_session or {},
-                )
+                question, session.pending_alias = session.pending_alias, None
+                result = None
+                if question and resume_after is None:
+                    result = await self._answer_alias(session, question, request_id, message)
+                if result is None:
+                    result = await self._route(
+                        session_id, session, request_id, message, context, voice, desktop_session or {},
+                    )
                 if isinstance(result, Approval):
                     if self.sessions.get(session_id) is not session:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
@@ -250,6 +278,31 @@ class ConversationStore:
                 session.results.popitem(last=False)
             return result
 
+    async def _answer_alias(self, session, question, request_id, message) -> Turn | Approval | None:
+        """Handle the reply to «¿A qué aplicación te refieres?». None means it was not a reply."""
+        if normalize(message).strip("¿?¡!., ") in {"cancelar", "cancela", "no", "ninguna", "olvidalo"}:
+            return Turn(message, ("De acuerdo, no abrí nada.", "neutral", self.provider.name), False)
+        try:
+            catalog = await asyncio.to_thread(system_catalog)
+            app = await asyncio.to_thread(resolve_app_answer, catalog, message)
+            if app is None:
+                return None
+            aliases = {**question.aliases, question.term: app.desktop.stem}
+            action = await parse_launch(
+                question.message, voice=True, catalog=catalog, confirmed=aliases,
+            )
+        except UnknownAppError as exc:
+            session.pending_alias = AliasQuestion(
+                exc.term, question.message, question.desktop_session, aliases,
+            )
+            return Turn(message, (str(exc), "neutral", self.provider.name), False)
+        except AppError as exc:
+            raise ProviderError("app_error", str(exc)) from exc
+        return Approval(
+            request_id, message, local_action=action,
+            desktop_session=question.desktop_session, aliases=aliases,
+        )
+
     async def _route(self, session_id, session, request_id, message, context, voice,
                      desktop_session) -> Turn | Approval:
         if isinstance(self.provider, RoutedProvider):
@@ -257,15 +310,21 @@ class ConversationStore:
             if query:
                 return Approval(request_id, message, self.provider.require_external(), web_query=query)
             try:
-                action = (await parse_workflow(message, voice=voice)
-                          or parse_desktop(message) or await parse_launch(message, voice=voice))
+                action = await parse_workflow(message, voice=voice) or parse_desktop(message)
+                if not action:
+                    try:
+                        action = await parse_launch(message, voice=voice)
+                    except UnknownAppError as exc:  # Only raised for dictation.
+                        session.pending_alias = AliasQuestion(exc.term, message, desktop_session)
+                        return Turn(message, (str(exc), "neutral", self.provider.name), False)
             except AppError as exc:
                 raise ProviderError("app_error", str(exc)) from exc
             if self.sessions.get(session_id) is not session:
                 raise ProviderError("approval_invalid", "La sesión cambió.")
             if isinstance(action, str):  # Local routine listing, never context for the model.
                 return Turn(message, (action, "neutral", self.provider.name), False)
-            if isinstance(action, Workflow):
+            # Voice does not identify the speaker, so a dictated routine asks each time.
+            if isinstance(action, Workflow) and not voice:
                 # Only the local registry returns a previously authorized Workflow.
                 with execution_event(request_id, "routine"):
                     result = await self._apply_local(action, desktop_session)
@@ -320,7 +379,14 @@ class ConversationStore:
 
     async def _approved(self, pending: Approval, request_id: str):
         if pending.local_action:
-            return await self._apply_local(pending.local_action, pending.desktop_session)
+            reply, emotion, source = await self._apply_local(pending.local_action, pending.desktop_session)
+            try:
+                for alias, desktop_id in pending.aliases.items():
+                    await asyncio.to_thread(learn_alias, alias, desktop_id)
+            except AppError as exc:
+                # The application was already opened. Never report that as a failure.
+                reply += f"\n\n{exc}"
+            return reply, emotion, source
         assert pending.planner is not None
         if pending.web_query:
             # Search output is display-only: never pass it through the file action parser.

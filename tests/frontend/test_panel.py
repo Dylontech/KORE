@@ -153,7 +153,7 @@ elif operation == "chat":
         kind = "apply" if decision else "send"
         reply.update(requires_approval=True, approval_id=kind, approval_kind=kind, approval_scope="prueba")
     else:
-        assert decision == "cancel" and data["approval_id"] == "apply"
+        assert decision == "cancel" and data["approval_id"] in {"send", "apply"}
         reply["reply"] = "cancelada"
     print(json.dumps(reply))
 else:
@@ -167,7 +167,7 @@ else:
 
 
 @pytest.mark.skipif(not shutil.which("qs"), reason="Quickshell no instalado")
-def test_voice_correction_uses_only_transcript_and_keeps_it_as_draft():
+def test_voice_correction_uses_only_transcript_and_respects_drafts():
     with TemporaryDirectory() as temp:
         directory = Path(temp)
         bridge = directory / "korectl"

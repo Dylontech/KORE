@@ -33,7 +33,7 @@ def local(tmp_path, monkeypatch):
     async def no_chat(*args, **kwargs):
         pytest.fail("Una rutina no debe consultar el chat")
 
-    def ipc(*args):
+    def ipc(*args, session_environment=None):
         if args == ("-j", "clients"):
             return '[{"address":"0xabc123","class":"Kitty","mapped":true}]'
         if args == ("-j", "monitors"):
@@ -74,7 +74,7 @@ async def test_grant_restart_execute_revoke(local, tmp_path, monkeypatch):
         assert "command" not in path.read_text() and "approval_id" not in path.read_text()
     async with client() as api:
         assert "kitty.desktop" in (await request(api, "list", "mis rutinas"))["reply"]
-        assert (await request(api, "r", RUN, source="voice"))["requires_approval"] is False
+        assert (await request(api, "r", RUN))["requires_approval"] is False
         assert (await request(api, "r", RUN))["ok"]  # same turn never doubles the launch
         assert len(local) == 3
         assert local[0] == 'hl.dsp.focus({ workspace = "2" })'
@@ -90,6 +90,32 @@ async def test_grant_restart_execute_revoke(local, tmp_path, monkeypatch):
 
         monkeypatch.setattr(FakeProvider, "complete", normal)
         assert (await request(api, "chat", "hola"))["ok"]
+
+
+async def test_spoken_routine_asks_every_time(local):
+    async with client() as api:
+        assert (await authorize(api, "s", SAVE))["ok"]
+        prompt = await request(api, "v", RUN, source="voice")
+        assert prompt["requires_approval"] and prompt["approval_kind"] == "desktop"
+        assert "kitty.desktop" in prompt["approval_scope"] and not local
+        cancel = {"source": "voice", "decision": "cancel", "approval_id": prompt["approval_id"]}
+        assert (await request(api, "v", RUN, **cancel))["ok"] and not local
+        prompt = await request(api, "v2", RUN, source="voice")
+        run = {"source": "voice", "decision": "desktop", "approval_id": prompt["approval_id"]}
+        assert (await request(api, "v2", RUN, **run))["ok"] and len(local) == 3
+        assert (await request(api, "v3", RUN, source="voice"))["requires_approval"]
+        assert len(local) == 3
+
+
+async def test_unknown_app_in_spoken_routine_does_not_start_a_question(local, monkeypatch):
+    async def normal(self, turns):
+        return "respuesta", "neutral"
+
+    async with client() as api:
+        result = await request(api, "s", "guarda rutina prueba: abre seta rara", source="voice")
+        assert result["error"]["code"] == "app_error"
+        monkeypatch.setattr(FakeProvider, "complete", normal)
+        assert (await request(api, "n", "kitty"))["reply"] == "respuesta"
 
 
 async def test_cancel_or_changed_launcher_never_grants(local, tmp_path):
@@ -140,7 +166,7 @@ async def test_spoken_routine_preflights_monitors_before_launch(local):
 
 
 async def test_revocation_stops_subsequent_steps(local, tmp_path, monkeypatch):
-    def revoke_on_first_step(*args):
+    def revoke_on_first_step(*args, session_environment=None):
         assert args[0] == "dispatch"
         (tmp_path / "kore/routines.json").unlink()
         return "ok"
@@ -170,7 +196,7 @@ async def test_direct_dispatch_needs_a_fresh_approval(local, message, expected):
 
 @pytest.mark.parametrize("addresses", [[], ["0x12", "0x22"], ['0x1"; bad'], [None]])
 def test_window_requires_a_unique_verified_address(monkeypatch, addresses):
-    def ipc(*args):
+    def ipc(*args, session_environment=None):
         assert args == ("-j", "clients")
         return json.dumps([dict(mapped=True, address=a, **{"class": "kitty"}) for a in addresses])
 

@@ -1,5 +1,6 @@
 """Resolve desktop requests locally. No model output or chat arguments are executable."""
 import asyncio
+import json
 import os
 import re
 import subprocess
@@ -7,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .catalog import AppCatalog, AppEntry, AppError, identity, normalize
+from .config import write_private
 from .desktop import launch_environment
 from .speech_aliases import SPEECH_ALIASES
 
@@ -129,18 +131,75 @@ class LaunchGroup:
         ) + "."
 
 
-def _resolve(catalog: AppCatalog, target: str, *, voice: bool) -> AppEntry:
+class UnknownAppError(AppError):
+    """An unknown dictated name that can be confirmed and learned locally."""
+
+    def __init__(self, term: str):
+        self.term = term
+        super().__init__(
+            f'No reconocí «{term}». ¿A qué aplicación te refieres? '
+            "Responde con el nombre de la aplicación."
+        )
+
+
+def _aliases_path() -> Path:
+    base = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share")
+    return base / "kore" / "app_aliases.json"
+
+
+def _learned_aliases() -> dict[str, str]:
+    path = _aliases_path()
+    try:
+        info = path.lstat()
+        if (path.parent.is_symlink() or path.is_symlink() or not path.is_file()
+                or info.st_uid != os.getuid() or info.st_mode & 0o077
+                or info.st_size > 64_000):
+            return {}
+        values = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError, TypeError):
+        return {}
+    if not isinstance(values, dict):
+        return {}
+    return {
+        normalize(alias): desktop_id for alias, desktop_id in values.items()
+        if isinstance(alias, str) and isinstance(desktop_id, str)
+        and 1 <= len(alias) <= 80 and 1 <= len(desktop_id) <= 255
+    }
+
+
+def learn_alias(alias: str, desktop_id: str) -> None:
+    """Persist one user-confirmed voice alias without involving a remote model."""
+    key = normalize(alias)
+    if not key or len(key) > 80 or any(char in key for char in "\n\r\x00"):
+        raise AppError("La corrección de voz no es válida.")
+    aliases = _learned_aliases()
+    aliases[key] = desktop_id
+    try:
+        write_private(_aliases_path(), json.dumps(aliases, ensure_ascii=False, sort_keys=True) + "\n")
+    except OSError as exc:
+        raise AppError("No pude guardar la corrección de voz local.") from exc
+
+
+def _resolve(
+    catalog: AppCatalog, target: str, *, voice: bool, aliases: dict[str, str] | None = None,
+) -> AppEntry:
     # An actual launcher, even one called CRM, always wins over a correction.
     candidates = [target]
     if voice and target in SPEECH_ALIASES:
         candidates.append(SPEECH_ALIASES[target])
+    if voice:
+        learned = _learned_aliases() if aliases is None else aliases
+        if target in learned:
+            candidates.append(learned[target])
     for candidate in candidates:
         if app := catalog.exact(candidate):
             return app
         for preferred in _ALIASES.get(candidate, ()):
             if preferred in catalog.entries:
                 return catalog.entries[preferred]
-    raise AppError("No encontré esa aplicación. Usa solo el nombre del menú, sin rutas ni argumentos.")
+    raise UnknownAppError(target) if voice else AppError(
+        "No encontré esa aplicación. Usa solo el nombre del menú, sin rutas ni argumentos."
+    )
 
 
 def launch_for(app: AppEntry, new_window: bool = False) -> Launch:
@@ -150,17 +209,32 @@ def launch_for(app: AppEntry, new_window: bool = False) -> Launch:
     return Launch(app.name, app.desktop, app.identity, new_window, command)
 
 
+def resolve_app_answer(catalog: AppCatalog, answer: str) -> AppEntry | None:
+    """Resolve the answer to a clarification, or None if it is not an application."""
+    target = normalize(answer).strip("¿?¡!., ")
+    if not target:
+        return None
+    try:
+        return _resolve(catalog, target, voice=True)
+    except UnknownAppError:
+        return None
+
+
 def system_catalog() -> AppCatalog:
     return AppCatalog(_DIRECTORIES)
 
 
-def _parse_targets(catalog: AppCatalog, target: str, new_window: bool, voice: bool) -> Launch | LaunchGroup:
+def _parse_targets(
+    catalog: AppCatalog, target: str, new_window: bool, voice: bool, confirmed: dict[str, str],
+) -> Launch | LaunchGroup:
+    aliases = {**_learned_aliases(), **confirmed} if voice else {}
     if new_window:
-        return launch_for(_resolve(catalog, target, voice=voice), True)
+        return launch_for(_resolve(catalog, target, voice=voice, aliases=aliases), True)
 
     names = catalog.names.keys() | catalog.ids.keys() | _ALIASES.keys()
     if voice:
         names.update(SPEECH_ALIASES)
+        names.update(aliases)
     targets = sorted(names, key=lambda name: (-len(name), name))
     launches: list[Launch] = []
     seen = set()
@@ -171,8 +245,11 @@ def _parse_targets(catalog: AppCatalog, target: str, new_window: bool, voice: bo
         candidate = next((name for name in targets if remaining.startswith(name)
                           and (len(remaining) == len(name) or remaining[len(name)] in " ,")), None)
         if candidate is None:
-            raise AppError("No encontré una aplicación de la lista. Usa los nombres del menú del sistema.")
-        app = _resolve(catalog, candidate, voice=voice)
+            term = re.split(r"\s+(?:y|e|and)\s+|,", remaining, maxsplit=1)[0].strip()
+            raise UnknownAppError(term) if voice else AppError(
+                "No encontré una aplicación de la lista. Usa los nombres del menú del sistema."
+            )
+        app = _resolve(catalog, candidate, voice=voice, aliases=aliases)
         if app.desktop in seen:
             raise AppError(f"{app.name} aparece más de una vez en la lista.")
         seen.add(app.desktop)
@@ -191,6 +268,7 @@ def _parse_targets(catalog: AppCatalog, target: str, new_window: bool, voice: bo
 
 async def parse_launch(
     message: str, *, voice: bool = False, catalog: AppCatalog | None = None,
+    confirmed: dict[str, str] | None = None,
 ) -> Launch | LaunchGroup | None:
     match = _OPEN.fullmatch(normalize(message).strip("¿?¡!., "))
     if not match:
@@ -202,4 +280,4 @@ async def parse_launch(
     target = re.sub(r"^(?:la (?:aplicacion|app) (?:de )?|el programa |el |la |una? )", "", target)
     if catalog is None:
         catalog = await asyncio.to_thread(system_catalog)
-    return _parse_targets(catalog, target, bool(window), voice)
+    return _parse_targets(catalog, target, bool(window), voice, confirmed or {})

@@ -37,6 +37,9 @@ class Workflow(BaseModel):
     def preview(self) -> str:
         return "\n".join(f"{i}. {step.summary()}" for i, step in enumerate(self.steps, 1))
 
+    def describe(self) -> tuple[str, str]:
+        return f"¿Ejecutar ahora la rutina dictada «{self.name}»?", self.preview()
+
     def fingerprint(self) -> str:
         # Detect accidental changes to the reviewed plan, not attacks by the account owner.
         return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
@@ -116,8 +119,8 @@ class RoutineChange:
             return f"¿Revocar el permiso y eliminar «{name}»?", self.workflow.preview()
         return (
             f"¿Autorizar de forma persistente la rutina «{name}»?",
-            self.workflow.preview() + f"\n\nGuardar no ejecuta los pasos. Al enviar «ejecuta rutina {name}» "
-            f"se ejecutarán sin otro aviso. Para revocarla, envía «olvida rutina {name}».",
+            self.workflow.preview() + f"\n\nGuardar no ejecuta los pasos. Al escribir «ejecuta rutina {name}» "
+            f"se ejecutarán sin otro aviso; si la dictas, pediré confirmación. Para revocarla, envía «olvida rutina {name}».",
         )
 
     def apply(self) -> str:

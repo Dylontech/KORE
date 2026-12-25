@@ -28,12 +28,7 @@
                 return
             }
             if (step === 2) {
-                window.voiceCorrectionEnabled = false
-                voice.message("abre stim")
-                check(!voiceCorrectionPending && window.dictatedDraft === "abre stim")
                 composer.text = "borrador"
-                check(!window.dictatedDraft)
-                window.voiceCorrectionEnabled = true
                 voice.receive({event: "message", epoch: voice.epoch,
                                text: "abre es tim, clone hero y chrome"})
                 check(voiceCorrectionPending)
@@ -52,9 +47,23 @@
                 return
             }
             if (voiceCorrectionPending || cli.busy) return
+            if (step === 5) {
+                finish()
+                return
+            }
             check(composer.text === "borrador\nabre Steam, Clone Hero y Chrome\nconserva este dictado")
             check(errorMessage.includes("API no disponible"))
             check(messages.count === 0)
+            // Without a draft, only the corrected text is sent, still marked as dictation.
+            composer.text = ""
+            voice.message("abre es tim, clone hero y chrome")
+            check(voiceCorrectionPending && voiceCorrectionAutoSend && messages.count === 0)
+            step = 5
+        }
+        function finish() {
+            check(messages.count === 1 && composer.text === "")
+            check(messages.get(0).body === "abre Steam, Clone Hero y Chrome")
+            check(window.pendingSource === "voice")
             console.log("PANEL_OK")
             Qt.quit()
         }
