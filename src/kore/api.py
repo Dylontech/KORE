@@ -228,10 +228,6 @@ def create_app(provider) -> FastAPI:
             if not await bridge.unlink():
                 warning = ("Borré los datos de este equipo, pero WhatsApp no confirmó el cierre. "
                            "Quita «Kore» en tu teléfono, en Dispositivos vinculados.")
-            for session in store.sessions.values():  # Chats of an account that is gone.
-                session.memo.clear()
-                if session.pending and session.pending.kind == "message":
-                    session.pending = None
         return {"ok": True, "whatsapp": await public_whatsapp(), "warning": warning}
 
     @app.post("/v1/models", response_model=ModelsResponse)

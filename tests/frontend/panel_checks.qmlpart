@@ -613,6 +613,8 @@
                 settingsTabs.itemAt(5).click()
                 check(whatsappForm.visible && !initiativeForm.visible && !whatsappForm.linked && !whatsappForm.active)
                 check(!settingsDialog.standardButton(Dialog.Ok).enabled)
+                transport().whatsapp()  // A click during the status poll waits for it.
+                check(cli.polling)
                 whatsappForm.linkRequested()  // The test folder has no bridge: it must fail quietly.
                 break
             case 105:

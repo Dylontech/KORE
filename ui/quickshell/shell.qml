@@ -1163,7 +1163,7 @@ Window {
                 : editingInitiative ? "Guardar iniciativa" : editingWhatsapp ? "Guardar avisos" : "Guardar chat")
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Ok).enabled = Qt.binding(function() {
-                if (!loaded || modelsLoading || window.busy) return false
+                if (!loaded || modelsLoading || (window.busy && !(editingWhatsapp && cli.polling))) return false
                 if (editingVoice) return audioForm.valid
                 if (editingPermissions || editingInitiative) return true
                 if (editingMail) return mailForm.valid

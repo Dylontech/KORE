@@ -25,7 +25,16 @@ Item {
     property string operation: ""
     property bool responseReceived: false
     property string inputLine: ""
-    readonly property bool busy: operation !== "" || process.running
+    property var queued: null  // A WhatsApp change that waits for the status poll to end.
+    readonly property bool polling: operation === "whatsapp" && !queued
+    readonly property bool busy: operation !== "" || process.running || queued !== null
+
+    function flush() {
+        if (!queued || operation || process.running) return
+        const payload = queued
+        queued = null
+        call("save-whatsapp", payload)
+    }
 
     function fail(message) {
         if (responseReceived || !operation) return
@@ -41,6 +50,7 @@ Item {
             bridge.inputLine = ""
             process.running = false
             bridge.operation = ""
+            Qt.callLater(bridge.flush)
         }
     }
 
@@ -123,6 +133,7 @@ Item {
             bridge.fail("korectl terminó sin respuesta (código " + exitCode + ").")
             bridge.inputLine = ""
             bridge.operation = ""
+            Qt.callLater(bridge.flush)
         }
     }
 
@@ -179,7 +190,10 @@ Item {
     function saveMail(address, password, notify) { call("save-mail", {address, password, notify}) }
     function disconnectMail() { call("save-mail", {disconnect: true}) }
     function whatsapp() { call("whatsapp", null) }
-    function saveWhatsapp(action, notify) { call("save-whatsapp", {action, notify}) }
+    function saveWhatsapp(action, notify) {
+        if (operation === "whatsapp") queued = {action, notify}
+        else call("save-whatsapp", {action, notify})
+    }
     function saveInitiative(values) { call("save-initiative", values) }
     function savePermissions(sudoOnly) { call("save-permissions", {sudo_only: sudoOnly}) }
     function saveSettings(provider, model, endpoint, apiKey, advancedOnly) {

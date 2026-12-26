@@ -1,5 +1,5 @@
 // Pure translation from Baileys events to the few fields Kore stores.
-import { isJidGroup, isLidUser, isPnUser, jidNormalizedUser, normalizeMessageContent } from '@whiskeysockets/baileys'
+import { isJidGroup, isLidUser, isPnUser, jidNormalizedUser, normalizeMessageContent, proto } from '@whiskeysockets/baileys'
 
 export const MAX_TEXT = 6000
 
@@ -11,6 +11,10 @@ const MEDIA = {
   pollCreationMessage: '[encuesta]', pollCreationMessageV2: '[encuesta]', pollCreationMessageV3: '[encuesta]',
   eventMessage: '[evento]', groupInviteMessage: '[invitación a un grupo]'
 }
+
+/** One protocol line. A cut or malformed emoji would leave half a character that Kore could not store. */
+export const encode = data =>
+  JSON.stringify(data, (_, value) => typeof value === 'string' ? value.toWellFormed() : value) + '\n'
 
 export function number(value) {
   const result = typeof value === 'object' && value !== null ? Number(value.toString()) : Number(value ?? 0)
@@ -69,14 +73,39 @@ export function convertChange({ key, update }) {
   return text === null ? null : { id: key.id, chat: jidNormalizedUser(key.remoteJid), text }
 }
 
+/** The user read a chat on another device: a read receipt for a message that is not theirs. */
+export function convertRead({ key, update }) {
+  if (!key?.id || key.fromMe || !isChat(key.remoteJid) || !(update?.status >= proto.WebMessageInfo.Status.READ)) return null
+  return { id: key.id, chat: jidNormalizedUser(key.remoteJid) }
+}
+
+/** In groups the receipt names its reader. `own` are the two identities of this account. */
+export function convertGroupRead({ key, receipt }, own) {
+  if (!key?.id || !isJidGroup(key.remoteJid) || !receipt?.readTimestamp || !own.includes(receipt.userJid)) return null
+  return { id: key.id, chat: jidNormalizedUser(key.remoteJid) }
+}
+
+export function convertRemoved(key) {
+  return key?.id && isChat(key.remoteJid) ? { id: key.id, chat: jidNormalizedUser(key.remoteJid) } : null
+}
+
+/** `name` is only what the user saved. What the other person chooses goes in `notify`. */
 export function convertContact(item) {
   if (!item?.id || !(isPnUser(item.id) || isLidUser(item.id))) return null
+  const saved = item.name && item.name !== item.username ? item.name : ''
   return {
     id: jidNormalizedUser(item.id),
-    name: item.name || item.verifiedName || '',
-    notify: item.notify || '',
+    name: saved,
+    notify: item.notify || item.verifiedName || item.username || '',
     alias: aliasOf(item.phoneNumber || item.id, item.lid || item.id)
   }
+}
+
+/** Milliseconds, 0 for none or -1 for ever. The history may use seconds, and the largest integer for ever. */
+function muteEnd(value) {
+  const end = number(value)
+  if (end < 0 || end > 1e14) return -1
+  return end < 1e11 ? end * 1000 : end
 }
 
 /** `unread` is a total only in the history. Later updates just tell that the chat was read. */
@@ -84,7 +113,8 @@ export function convertChat(item, history = false) {
   if (!isChat(item?.id)) return null
   const chat = { id: jidNormalizedUser(item.id) }
   if (item.name) chat.name = item.name
-  if (item.muteEndTime !== undefined) chat.muted = number(item.muteEndTime)  // Milliseconds; -1 is forever.
+  // In the history an empty value means unknown: it must not undo a mute already received.
+  if (history ? number(item.muteEndTime) : item.muteEndTime !== undefined) chat.muted = muteEnd(item.muteEndTime)
   if (history) {
     chat.unread = Math.max(0, number(item.unreadCount))
     chat.time = number(item.conversationTimestamp)

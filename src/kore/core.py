@@ -145,6 +145,15 @@ class ConversationStore:
         self.sudo_only = sudo_only
         self.assistant = Assistant(provider)
         self.sessions: OrderedDict[str, Session] = OrderedDict()
+        self.assistant.whatsapp.forgotten = self._forget_whatsapp
+
+    def _forget_whatsapp(self) -> None:
+        """Lists, questions and messages to send belong to an account that is gone."""
+        for session in self.sessions.values():
+            session.memo.pop("whatsapp", None)
+            session.memo.pop("whatsapp_ask", None)
+            if session.pending and session.pending.kind == "message":
+                session.pending = None
 
     def manage_chats(self, request: ChatsRequest) -> dict:
         if request.action == "list":

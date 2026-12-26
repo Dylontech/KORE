@@ -54,6 +54,7 @@ class Assistant:
 
         A message to send is only a proposal: the caller must ask for permission."""
         waiting = memo.pop("reminder", None)
+        asked = memo.pop("whatsapp_ask", None)  # Any other message drops the question.
         plain = re.sub(r"^(?:oye )?kore (?=.)", "", Words(message).plain)
         if waiting:
             if plain in _CANCEL:
@@ -83,7 +84,7 @@ class Assistant:
             return reply
         if (reply := await self._mail(memo, message, plain)) is not None:
             return reply
-        if (reply := await self.messaging.handle(memo, message, plain)) is not None:
+        if (reply := await self.messaging.handle(memo, message, plain, asked)) is not None:
             return reply
         try:
             draft = reminders.parse(message, self.scheduler.clock())

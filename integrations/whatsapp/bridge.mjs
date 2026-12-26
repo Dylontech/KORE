@@ -4,12 +4,16 @@ import { createInterface } from 'node:readline'
 import process from 'node:process'
 import { join } from 'node:path'
 import makeWASocket, {
-  Browsers, DisconnectReason, isJidBroadcast, isJidNewsletter, jidNormalizedUser, useSqliteAuthState
+  Browsers, DisconnectReason, isJidBroadcast, isJidNewsletter, jidNormalizedUser, S_WHATSAPP_NET, useSqliteAuthState
 } from '@whiskeysockets/baileys'
-import { aliasOf, convertChange, convertChat, convertContact, convertMessage, isChat, MAX_TEXT } from './convert.mjs'
+import {
+  aliasOf, convertChange, convertChat, convertContact, convertGroupRead, convertMessage, convertRead, convertRemoved,
+  encode, isChat, MAX_TEXT
+} from './convert.mjs'
 
 const BATCH = 100
 const ACK_TIMEOUT = 20_000
+const LOGOUT_TIMEOUT = 8_000 // Kore waits 15 s.
 const STOP = { // Repeating any of these would not help and could harm the account.
   [DisconnectReason.loggedOut]: 'logged_out',
   [DisconnectReason.forbidden]: 'refused',
@@ -23,7 +27,7 @@ for (const level of ['log', 'info', 'warn', 'error', 'debug', 'trace', 'dir']) c
 const quiet = { level: 'silent', child: () => quiet }
 for (const level of ['trace', 'debug', 'info', 'warn', 'error', 'fatal']) quiet[level] = () => {}
 
-const emit = (event, data = {}) => process.stdout.write(JSON.stringify({ event, ...data }) + '\n')
+const emit = (event, data = {}) => process.stdout.write(encode({ event, ...data }))
 function emitAll(event, items) {
   const found = items.filter(Boolean)
   for (let i = 0; i < found.length; i += BATCH) emit(event, { items: found.slice(i, i + BATCH) })
@@ -42,6 +46,7 @@ let socket
 let online = false
 let failures = 0
 let leaving = false
+let removed = false // WhatsApp confirmed that this device is no longer linked.
 
 function connect() {
   socket = makeWASocket({
@@ -74,7 +79,15 @@ function connect() {
   ev.on('groups.update', groups)
   ev.on('messages.upsert', ({ messages, type }) =>
     emitAll('messages', messages.map(message => convertMessage(message, type === 'notify'))))
-  ev.on('messages.update', items => emitAll('changes', items.map(convertChange)))
+  ev.on('messages.update', items => {
+    emitAll('changes', items.map(convertChange))
+    emitAll('reads', items.map(convertRead))
+  })
+  ev.on('message-receipt.update', items => {
+    const own = [auth.creds.me?.id, auth.creds.me?.lid].filter(Boolean).map(jidNormalizedUser)
+    emitAll('reads', items.map(item => convertGroupRead(item, own)))
+  })
+  ev.on('messages.delete', ({ keys }) => emitAll('removed', (keys ?? []).map(convertRemoved)))
 }
 
 function groups(items) {
@@ -89,9 +102,11 @@ async function connection({ connection: status, lastDisconnect, qr }) {
     emit('state', { state: 'open', id: jidNormalizedUser(socket.user.id), lid: jidNormalizedUser(socket.user.lid), name: socket.user.name ?? '' })
     groups(Object.values(await socket.groupFetchAllParticipating().catch(() => ({}))))
   }
-  if (status !== 'close' || leaving) return
+  if (status !== 'close') return
   online = false
   const code = lastDisconnect?.error?.output?.statusCode
+  if (code === DisconnectReason.loggedOut) removed = true
+  if (leaving) return
   if (STOP[code]) return finish(STOP[code])
   if (code !== DisconnectReason.restartRequired) {
     if (!auth.creds.me) return finish('expired') // Nobody scanned the code.
@@ -127,12 +142,18 @@ async function send({ request, chat, text, id }) {
 
 async function logout() {
   leaving = true
-  let done = false
-  if (online) {
-    done = await socket.logout().then(() => true, () => false)
-    await new Promise(resolve => setTimeout(resolve, 500))
+  if (!auth.creds.me) removed = true // Nobody scanned the code: there is no device to remove.
+  else if (online) {
+    // socket.logout() does not wait for the answer. WhatsApp may also answer by closing the session.
+    const answered = await socket.query({
+      tag: 'iq',
+      attrs: { to: S_WHATSAPP_NET, type: 'set', id: socket.generateMessageTag(), xmlns: 'md' },
+      content: [{ tag: 'remove-companion-device', attrs: { jid: auth.creds.me.id, reason: 'user_initiated' } }]
+    }, LOGOUT_TIMEOUT).then(() => true, () => false)
+    if (answered) removed = true
+    else await new Promise(resolve => setTimeout(resolve, 500))
   }
-  emit('state', { state: done ? 'logged_out' : 'left' })
+  emit('state', { state: removed ? 'logged_out' : 'left' })
   finish()
 }
 

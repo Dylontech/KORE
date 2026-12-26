@@ -40,6 +40,9 @@ _DRAFT = re.compile(
     r"(?:\s*[:,]\s*(?P<how>\S.*)|(?P<how2> (?:diciendo|donde|para|explicando|pidiendo|preguntando|agradeciendo"
     r"|rechazando|aceptando|confirmando|en (?:la|el) que|que)\b.*))?", re.DOTALL)
 _CHOICE = re.compile(rf"(?:(?:el|la|al|a) )?(?:(?:numero|opcion) )?(?P<n>{_NUM})")
+# «responde a lo que te pregunté» talks to Kore: none of these is a name unless WhatsApp is mentioned.
+_NOT_A_NAME = {"el", "la", "lo", "los", "las", "un", "una", "ella", "ellos", "ellas", "eso", "esto", "ese", "esa", "este",
+               "esta", "aquello", "todo", "todos"}
 _CANCEL = {"cancelar", "cancela", "no", "olvidalo", "nada", "ninguno", "ninguna"}
 
 
@@ -54,8 +57,9 @@ class Commands:
         self.provider = provider
         self.bridge = bridge
 
-    async def handle(self, memo: dict, message: str, plain: str) -> str | SendMessage | None:
-        if asked := memo.pop("whatsapp_ask", None):
+    async def handle(self, memo: dict, message: str, plain: str, asked=None) -> str | SendMessage | None:
+        """asked is the question of the previous message, if it was one of these."""
+        if asked:
             options, action = asked
             if plain in _CANCEL:
                 return "De acuerdo, no hice nada en WhatsApp."
@@ -105,10 +109,12 @@ class Commands:
             if not 1 <= number <= len(listed):
                 raise WhatsAppError("No sé cuál es ese chat. Envía primero «mis whatsapps» y usa su número.")
             return await action(listed[number - 1])
-        name = re.sub(r"^(?:el )?grupo (?:de )?(?=.)", "", match["name"].strip())
+        name = re.sub(r"^(?:el )?grupo (?:de )?(?=.)", "", spoken_name := match["name"].strip())
+        if not explicit and name in _NOT_A_NAME:
+            return None
         if not explicit and not await asyncio.to_thread(whatsapp.account):
             return None
-        exact, partial = await asyncio.to_thread(whatsapp.find, name)
+        exact, partial = await asyncio.to_thread(whatsapp.find, name, group=name != spoken_name)
         if len(exact) == 1:
             return await action(exact[0])
         if not exact and not partial:

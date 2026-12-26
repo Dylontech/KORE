@@ -26,7 +26,7 @@ ColumnLayout {
         Layout.fillWidth: true
         text: whatsappForm.saved.detail || "Sin vincular."
         textFormat: Text.PlainText
-        color: ["refused", "logged_out", "replaced", "storage", "missing"].includes(whatsappForm.saved.state)
+        color: ["refused", "logged_out", "replaced", "storage", "missing", "no_qr"].includes(whatsappForm.saved.state)
             ? whatsappForm.colors.danger : whatsappForm.colors.accent
         wrapMode: Text.Wrap
     }

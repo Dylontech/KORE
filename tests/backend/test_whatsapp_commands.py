@@ -120,6 +120,7 @@ async def test_summary_and_draft_use_an_isolated_call(store):
 @pytest.mark.parametrize("text", [
     "responde a la pregunta: ¿qué es Linux?", "abre whatsapp", "dile a Ana que la quiero", "escribe un poema: corto",
     "resume el capítulo 2", "lee el chat de nadie", "explica el mensaje de error 404", "analiza el whatsapp",
+    "responde a lo que te pregunté antes",
 ])
 async def test_other_sentences_stay_in_the_chat(store, text):
     plain = " ".join(whatsapp.normalize(text).strip("¿?").split())
@@ -148,3 +149,19 @@ async def test_settings_api():
         data = (await client.put("/v1/whatsapp", json={"action": "unlink"})).json()
         assert not data["whatsapp"]["linked"] and "Dispositivos vinculados" in data["warning"]
         assert whatsapp.account() is None
+
+
+async def test_an_old_question_is_not_answered_by_accident(store):
+    assert "¿A cuál te refieres?" in (await store.say("resume el whatsapp de Luis"))[0]
+    await store.say("mis recordatorios")
+    await store.say("1")
+    assert not any("mensajes" in turn["content"] for turns, _ in store.api.calls for turn in turns)
+
+
+async def test_a_session_closed_from_the_phone_clears_open_chats(store):
+    await store.say("mis whatsapps")
+    asked = await store.say("responde al whatsapp 2: va")
+    assert asked.kind == "message"
+    await store.assistant.whatsapp._state({"state": "logged_out"})
+    session = store.sessions["panel-1"]
+    assert "whatsapp" not in session.memo and session.pending is None

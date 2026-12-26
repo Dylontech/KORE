@@ -1,5 +1,6 @@
 import asyncio
 import json
+import subprocess
 import sys
 import time
 
@@ -186,3 +187,51 @@ async def test_missing_bridge_stops_quietly(monkeypatch, tmp_path):
     task = asyncio.create_task(made.run())
     await until(lambda: made.state == "missing")
     task.cancel()
+
+
+def test_one_bad_item_does_not_lose_the_batch(linked):
+    items = [message("uno"), message("roto \ud83d", at=1), message("fecha", at=2**70), message("dos", at=2)]
+    assert [n["text"] for n in whatsapp.store("messages", items)] == ["uno", "dos"]
+    assert [m.text for m in whatsapp.read(ANA)] == ["uno", "dos"]
+    assert whatsapp.chats()[0].unread == 2
+
+
+def test_reading_and_deleting_on_the_phone(linked):
+    whatsapp.store("messages", [message("uno", id="U"), message("dos", id="D", at=1), message("tres", id="T", at=2)])
+    whatsapp.store("reads", [{"id": "D", "chat": ANA}, {"id": "U", "chat": ANA}, {"id": "nadie", "chat": ANA}])
+    assert whatsapp.chats()[0].unread == 1
+    whatsapp.store("reads", [{"id": "T", "chat": ANA}])
+    assert whatsapp.chats(unread=True) == []
+    whatsapp.store("removed", [{"id": "D", "chat": ANA}])
+    assert [m.text for m in whatsapp.read(ANA)] == ["uno", "tres"]
+
+
+def test_a_group_does_not_pass_for_a_contact(linked):
+    whatsapp.store("chats", [{"id": GROUP, "name": "Ana"}])
+    exact, partial = whatsapp.find("ana")
+    assert not exact and {c.jid for c in partial} == {ANA, GROUP}
+    assert [c.jid for c in whatsapp.find("ana", group=True)[0]] == [GROUP]
+
+
+def test_a_listed_chat_survives_the_union_of_identities(linked):
+    whatsapp.store("messages", [message("uno", ANA_LID)])
+    whatsapp.store("aliases", [{"lid": ANA_LID, "pn": ANA}])
+    assert [m.text for m in whatsapp.read(ANA_LID)] == ["uno"]
+
+
+async def test_cancelling_a_link_nobody_scanned_gives_no_warning():
+    assert await whatsapp.Bridge(Scheduler(FakeDesktop())).unlink()
+
+
+@pytest.mark.parametrize("modern", [True, False])
+def test_network_permission_depends_on_node(linked, monkeypatch, tmp_path, modern):
+    (tmp_path / "node_modules/@whiskeysockets/baileys").mkdir(parents=True)
+    monkeypatch.setenv("KORE_WHATSAPP_BRIDGE", str(tmp_path))
+    monkeypatch.setattr(whatsapp.shutil, "which", lambda name: name if name == "node" else None)
+    monkeypatch.setattr(whatsapp.subprocess, "run",
+                        lambda command, **_: subprocess.CompletedProcess(command, 0 if modern else 9))
+    assert ("--allow-net" in whatsapp._command()) is modern
+    whatsapp.forget()
+    with pytest.raises(whatsapp.WhatsAppError, match="qrencode") as error:
+        whatsapp._command()
+    assert error.value.code == "no_qr"
