@@ -5,13 +5,14 @@ import Quickshell.Io
 Item {
     id: bridge
     signal healthFinished(bool available, string provider)
-    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume)
+    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories)
     signal speechSaved(var speech)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
     signal chatsFinished(var data)
+    signal memoriesFinished(var data)
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
     signal permissionsFinished(bool sudoOnly, bool saved)
     signal mailFinished(var mail, bool saved)
@@ -107,6 +108,7 @@ Item {
                     }, data.speech || {})
                     else if (bridge.operation === "models") bridge.modelsFinished(data.provider, data.models || [])
                     else if (bridge.operation === "chats") bridge.chatsFinished(data)
+                    else if (bridge.operation === "memories") bridge.memoriesFinished(data)
                     else if (bridge.operation === "chat") {
                         if (data.requires_approval === true) {
                             if (!["apply", "launch", "desktop", "routine", "command", "message"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
@@ -117,7 +119,7 @@ Item {
                                                     data.approval_scope, data.approval_kind, data.approval_id)
                         } else {
                             bridge.chatFinished(data.session_id, data.request_id, data.reply, data.provider,
-                                                data.speak_volume ?? null)
+                                                data.speak_volume ?? null, data.memories || [])
                             if (data.question?.id && Array.isArray(data.question.options))
                                 bridge.questionAsked(data.session_id, data.request_id, data.question)
                         }
@@ -183,6 +185,7 @@ Item {
     }
     function clear(sessionId) { call("clear", {session_id: sessionId}) }
     function chats(payload) { call("chats", payload) }
+    function memories(payload) { call("memories", payload) }
     function settings() { call("settings", null) }
     function saveSpeech(model, endpoint, apiKey, output) {
         call("save-stt", {model, endpoint, api_key: apiKey, output})

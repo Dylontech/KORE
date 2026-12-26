@@ -105,7 +105,7 @@ Window {
         reviewing: !!window.approvalToken && window.approvalKind !== "routine"
             && approvalDialog.opened && window.visible && window.active
         paused: holding.running || replyWindow.playing || speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
-            || settingsDialog.visible || chatsDialog.visible || clearDialog.visible
+            || settingsDialog.visible || chatsDialog.visible || memoryDialog.visible || clearDialog.visible
             || sourceDialog.visible || editDialog.visible || deleteDialog.visible
         onWake: {
             window.visible = true
@@ -146,6 +146,7 @@ Window {
     property string savedId: ""
     property string currentTitle: ""
     readonly property string sessionId: savedId || temporaryId
+    property var sharedMemories: ({})  // By request, for this panel only.
     property var views: ({})
     property var dismissedChats: null
     property string provider: useMock ? "fake" : "desconocido"
@@ -231,6 +232,8 @@ Window {
         deleteDialog.chat = {}
         chatsDialog.close()
         chatsDialog.items = []
+        memoryDialog.forget()
+        sharedMemories = {}
         chatName.clear()
         views = {}
         temporaryId = newTemporaryId()
@@ -544,7 +547,11 @@ Window {
                 retryingService = false
             }
         }
-        function onChatFinished(session, requestId, reply, _source, speakVolume) { addReply(session, requestId, reply, speakVolume) }
+        function onChatFinished(session, requestId, reply, _source, speakVolume, memories) {
+            if (memories?.length) sharedMemories = Object.assign({}, sharedMemories, {[requestId]: memories.join(", ")})
+            addReply(session, requestId, reply, speakVolume)
+        }
+        function onMemoriesFinished(data) { if (memoryDialog.visible) memoryDialog.finish(data) }
         function onQuestionAsked(session, requestId, asked) {
             if (session !== sessionId || requestId !== pendingRequestId) return
             question = {id: asked.id, requestId, options: asked.options, suggested: asked.suggested}
@@ -592,6 +599,8 @@ Window {
             else if (operation === "settings" || operation === "save-settings" || operation === "save-stt" || operation === "save-permissions" || operation === "save-mail" || operation === "save-initiative" || operation === "save-whatsapp") {
                 savingSettings = false
                 errorMessage = message
+            } else if (operation === "memories") {
+                if (memoryDialog.visible) memoryDialog.failure = message
             } else if (operation === "chats") {
                 chatsDialog.openingId = ""
                 if (chatsDialog.visible) chatsDialog.failure = message
@@ -727,6 +736,13 @@ Window {
                     Accessible.name: "Cambiar o guardar chat"
                     enabled: !window.busy && !window.approvalToken
                     onClicked: chatsDialog.open()
+                }
+                NeonButton {
+                    id: memoryButton
+                    text: "Memoria"
+                    Accessible.name: "Ver lo que Kore recuerda"
+                    enabled: !window.busy && !window.approvalToken
+                    onClicked: memoryDialog.open()
                 }
             }
         }
@@ -868,6 +884,15 @@ Window {
                             sourceDialog.open()
                         }
                     }
+                    Label {
+                        width: parent.width
+                        visible: messageRow.author === "Kore" && text !== ""
+                        text: window.sharedMemories[messageRow.turnId]
+                            ? "Recuerdos enviados a la API: " + window.sharedMemories[messageRow.turnId] : ""
+                        color: theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
                     Loader {
                         id: questionLoader
                         width: parent.width
@@ -975,6 +1000,16 @@ Window {
         id: copyNoticeTimer
         interval: 1800
         onTriggered: copyNotice = ""
+    }
+
+    MemoryDialog {
+        id: memoryDialog
+        colors: theme
+        working: window.busy
+        anchors.centerIn: parent
+        width: Math.min(420, window.width - 24)
+        height: Math.min(560, window.height - 32)
+        onRequested: payload => window.transport().memories(payload)
     }
 
     NeonDialog {

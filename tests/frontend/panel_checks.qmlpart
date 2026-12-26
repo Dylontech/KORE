@@ -23,6 +23,14 @@
             }
             return null
         }
+        function named(item, name) {
+            if (item?.objectName === name) return item
+            for (const child of item?.children || []) {
+                const found = named(child, name)
+                if (found) return found
+            }
+            return null
+        }
         function findField(item) {
             if (item?.objectName === "questionSearch") return item
             for (const child of item?.children || []) {
@@ -42,7 +50,8 @@
         }
         onTriggered: {
             if (window.busy || (editDialog.visible && !editDialog.opened) || (approvalDialog.visible && !approvalDialog.opened)
-                    || (chatsDialog.visible && !chatsDialog.opened) || (deleteDialog.visible && !deleteDialog.opened)) return
+                    || (chatsDialog.visible && !chatsDialog.opened) || (deleteDialog.visible && !deleteDialog.opened)
+                    || (memoryDialog.visible && !memoryDialog.opened)) return
             switch (step++) {
             case 0:
                 check(serviceAvailable && provider === "fake" && !savedId)
@@ -629,6 +638,44 @@
                 if (whatsappSettings.state !== "missing") { step--; transport().whatsapp(); return }
                 check(whatsappForm.saved.detail.includes("npm ci") && !whatsappForm.active)
                 settingsDialog.close()
+                memoryButton.click()
+                break
+            case 106:
+                check(memoryDialog.loaded && !memoryDialog.items.length && memoryDialog.share)
+                named(memoryDialog.contentItem, "memoryText").text = "Ana es mi hermana"
+                named(memoryDialog.contentItem, "memoryProject").text = "Faro"
+                findButton(memoryDialog.contentItem, "Recordar").click()
+                break
+            case 107:
+                check(memoryDialog.items.length === 1 && memoryDialog.items[0].project === "Faro")
+                check(!named(memoryDialog.contentItem, "memoryText").text)
+                findButton(named(memoryDialog.contentItem, "memoryList").itemAtIndex(0), "Corregir").click()
+                check(named(memoryDialog.contentItem, "memoryText").text === "Ana es mi hermana")
+                named(memoryDialog.contentItem, "memoryText").text = "mi contraseña es perro"
+                memoryDialog.save()
+                break
+            case 108:  // A refused correction keeps the draft.
+                check(memoryDialog.failure.includes("contraseña") && memoryDialog.editing)
+                named(memoryDialog.contentItem, "memoryText").text = "Ana es mi prima"
+                named(memoryDialog.contentItem, "memoryProject").text = ""
+                memoryDialog.save()
+                break
+            case 109:
+                check(!memoryDialog.failure && !memoryDialog.editing)
+                check(memoryDialog.items[0].text === "Ana es mi prima" && !memoryDialog.items[0].project)
+                named(memoryDialog.contentItem, "memoryShare").click()
+                break
+            case 110:
+                check(!memoryDialog.share && !named(memoryDialog.contentItem, "memoryShare").checked)
+                findButton(named(memoryDialog.contentItem, "memoryList").itemAtIndex(0), "Olvidar").click()
+                break
+            case 111:
+                check(memoryDialog.items.length === 1 && memoryDialog.asking.visible)
+                memoryDialog.asking.accept()
+                break
+            case 112:
+                check(!memoryDialog.items.length)
+                memoryDialog.close()
                 console.log("PANEL_OK")
                 Qt.quit()
             }

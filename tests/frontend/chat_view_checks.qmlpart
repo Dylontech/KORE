@@ -133,6 +133,10 @@
                 break
             case 16:
                 check(avatarStage.avatar.phase > avatarPhase, "avatar animado")
+                mock.memories({action: "add", text: "Faro usa SQLite", project: "Faro"})
+                mock.memories({action: "add", text: "Ana es mi hermana", project: ""})
+                memoryButton.click()
+                check(memoryDialog.shown.length === 2 && memoryDialog.shown[0].text.startsWith("Ana"), "memoria simulada")
                 window.visible = false
                 avatarPhase = avatarStage.avatar.phase
                 break
@@ -141,6 +145,7 @@
                 break
             case 19:
                 check(avatarStage.avatar.phase === avatarPhase, "avatar detenido al ocultar")
+                check(!memoryDialog.items.length, "la memoria no queda en la ventana oculta")
                 console.log("PANEL_OK")
                 Qt.quit()
             }

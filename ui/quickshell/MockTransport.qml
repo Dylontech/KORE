@@ -3,12 +3,13 @@ import QtQuick
 QtObject {
     signal healthFinished(bool available, string provider)
     signal speechSaved(var speech)
-    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume)
+    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
     signal chatsFinished(var data)
+    signal memoriesFinished(var data)
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
     signal permissionsFinished(bool sudoOnly, bool saved)
     signal mailFinished(var mail, bool saved)
@@ -56,7 +57,25 @@ QtObject {
             if (edited) saved.entries.length = saved.entries.findIndex(e => e.turn_id === resumeAfter) + 1
             saved.entries.push({turn_id: requestId, question: message, answer: reply, edited})
         }
-        chatFinished(sessionId, requestId, reply, "fake", null)
+        chatFinished(sessionId, requestId, reply, "fake", null, [])
+    }
+
+    property var remembered: []
+    property int lastMemory: 0
+    property bool shareMemories: true
+    function memories(payload) {
+        const action = payload.action, now = Date.now() / 1000
+        if (action === "add") {
+            remembered = remembered.concat({id: ++lastMemory, text: payload.text, project: payload.project || "",
+                                            source: "panel", created: now, updated: now})
+        } else if (action === "edit") {
+            remembered = remembered.map(item => item.id === payload.id
+                ? Object.assign({}, item, {text: payload.text, project: payload.project, updated: now}) : item)
+        } else if (action === "delete") remembered = remembered.filter(item => item.id !== payload.id)
+        else if (action === "delete_project") remembered = remembered.filter(item => item.project !== payload.project)
+        else if (action === "delete_all") remembered = []
+        else if (action === "share") shareMemories = payload.share
+        memoriesFinished({action, share: shareMemories, memories: remembered})
     }
 
     function clear(sessionId) {
