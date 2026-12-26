@@ -10,7 +10,7 @@ from .providers import ExternalProvider, ProviderError, RoutedProvider
 from .reminders import MissingTime, ReminderError, Words, repetition, spoken
 from .scheduler import SNOOZE, Scheduler
 from .whatsapp import Bridge, SendMessage
-from .whatsapp_commands import Commands
+from .whatsapp_commands import Commands, Compose
 from .whatsapp_notices import Notices
 from .whatsapp_voice import Conversations
 from .whatsapp_window import Windows
@@ -61,13 +61,17 @@ class Assistant:
         self.notices.drop(chat)
         await self.windows.start(chat, name)
 
-    async def handle(self, memo: dict, message: str) -> str | SendMessage | None:
+    async def handle(self, memo: dict, message: str, *, voice: bool = False) -> str | SendMessage | Compose | None:
         """Reply to a personal command, or None to let the chat continue. memo is per session.
 
         A message to send is only a proposal: the caller must ask for permission."""
         waiting = memo.pop("reminder", None)
         asked = memo.pop("whatsapp_ask", None)  # Any other message drops the question.
+        writing = memo.pop("whatsapp_text", None)
         plain = re.sub(r"^(?:oye )?kore (?=.)", "", Words(message).plain)
+        if writing:  # The whole message is the text, even if it looks like an order.
+            return "De acuerdo, no envié nada." if plain in {"cancelar", "cancela"} \
+                else SendMessage(writing, message.strip())
         if waiting:
             if plain in _CANCEL:
                 return "De acuerdo, no creé el recordatorio."
@@ -96,7 +100,8 @@ class Assistant:
             return reply
         if (reply := await self._mail(memo, message, plain)) is not None:
             return reply
-        if (reply := await self.messaging.handle(memo, message, plain, asked)) is not None:
+        if (reply := await self.messaging.handle(
+                memo, message, plain, asked, aloud=voice and self.voice.available())) is not None:
             return reply
         try:
             draft = reminders.parse(message, self.scheduler.clock())

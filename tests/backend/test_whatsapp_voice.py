@@ -11,8 +11,9 @@ from kore.config import Settings
 from kore.providers import FakeProvider, RoutedProvider
 from kore.scheduler import Scheduler
 from kore.storage import data_path
+from kore.whatsapp_commands import Compose
 from tests.backend.test_reminders import FakeDesktop
-from tests.backend.test_whatsapp import ANA, LUIS, ME, contact, message, until
+from tests.backend.test_whatsapp import ANA, GROUP, LUIS, ME, contact, message, until
 
 # Answers in order. Everything it is told goes to the log.
 WORKER = """
@@ -85,6 +86,13 @@ def talk(tmp_path, monkeypatch):
         async def tell(self, *items, answers=()):
             self.answers = list(answers)
             self.arrive(*items)
+            await self.end()
+            return self.said()
+
+        async def write(self, name="", text="", *answers):
+            self.answers = list(answers)
+            log.write_text("")
+            self.voice.compose(Compose(name, text))
             await self.end()
             return self.said()
 
@@ -200,6 +208,89 @@ async def test_it_stays_quiet_when_it_would_disturb(talk, monkeypatch):
     monkeypatch.setattr(whatsapp_voice.hyprland, "fullscreen", lambda _session: False)
     assert await talk.tell(message("c"), answers=["locked"]) == [] and talk.voice.failure == ""
     assert await talk.tell(message("d"), answers=["broken"]) == [] and talk.voice.failure == "Falta Piper."
+
+
+async def test_writing_confirms_the_name_and_takes_the_text(talk):
+    assert await talk.write("Ana López", "", "1", "Voy en camino", "send") == [
+        "¿Le escribo a Ana López? Di sí, cambiar o cancelar.", "Dime tu mensaje.",
+        "Para Ana López: «Voy en camino». Di envíalo, repetir o cancelar.", "Enviado."]
+    assert talk.bridge.sent == [(ANA, "Voy en camino")] and talk.held[-1] == 0
+
+
+async def test_writing_with_the_text_already_said(talk):
+    said = await talk.write("Ana López", "Ya voy", "1", "repeat", "Ya casi", "send")
+    assert said[1].startswith("Para Ana López: «Ya voy»") and said[2] == "Dime tu mensaje."
+    assert talk.bridge.sent == [(ANA, "Ya casi")]
+
+
+@pytest.mark.parametrize("answers", [
+    [], ["", ""], ["no"], ["other", ""], ["other", "Cancelar."], ["1"], ["1", "Hola"], ["1", "Hola", "", ""],
+    ["1", "Hola", "no"], ["mute"], ["locked"], ["broken"],
+])
+async def test_writing_sends_nothing_without_the_last_word(talk, answers):
+    await talk.write("Ana López", "", *answers)
+    assert not talk.bridge.sent
+    # The user is told, aloud or on screen.
+    assert "envié" in (talk.said() or [""])[-1] or talk.bridge.scheduler.desktop.shown[-1][0] == "No envié tu WhatsApp"
+
+
+async def test_writing_to_one_of_several(talk):
+    whatsapp.store("contacts", [contact("5215550004444@s.whatsapp.net", "Ana López"), contact("8@lid", "Ana Ruiz")])
+    said = await talk.write("ana", "Hola", "2", "send")
+    assert said[0].startswith("Encontré 4. Primero, ") and "número terminado en 2 2 2 2" in said[0]
+    assert "se hace llamar Ana López" in said[0] and len(talk.bridge.sent) == 1
+    words = next(c["words"] for c in talk.commands() if c["action"] == "choose")
+    assert "cuarto" in words and "quinto" not in words and "sí" not in words
+
+
+async def test_a_badly_transcribed_name(talk):
+    whatsapp.store("chats", [{"id": GROUP, "name": "Familia"}])
+    said = await talk.write("Anna Lopes", "Hola", "1", "send")
+    assert said[0].startswith("¿Le escribo a Ana López?") and talk.bridge.sent == [(ANA, "Hola")]
+    said = await talk.write("", "", "Zutano", "A Ana Lopez.", "other", "grupo familia", "1", "Hey", "send")
+    assert [said[i] for i in (0, 1, 3, 4)] == [
+        "¿A quién le escribo?", "No encontré a Zutano. Dime el nombre otra vez.", "Dime el nombre.",
+        "¿Le escribo al grupo Familia? Di sí, cambiar o cancelar."]
+    assert talk.bridge.sent[1:] == [(GROUP, "Hey")]
+    assert "tu propio chat" in (await talk.write("mí"))[0]
+    assert (await talk.write("Zutano", "", "Fulano", "Mengano", "Perengano"))[-1] == "No envié nada."
+
+
+async def test_writing_goes_first_and_works_when_notices_are_quiet(talk):
+    talk.quiet = True
+    talk.busy = 2
+    talk.answers = ["no"]
+    talk.arrive(message("hola"))
+    assert (await talk.write("Ana López", "", "no"))[-1] == "No envié nada." and len(talk.said()) == 2
+    talk.quiet = False
+    talk.answers = ["no", "no"]
+    talk.arrive(message("hola"))
+    talk.voice.compose(Compose("Ana López"))
+    await talk.end()
+    assert ["Le escribo" in text or "te mandó" in text for text in talk.said()[2:]] == [True, False, True]
+
+
+async def test_unlinking_ends_the_writing(talk):
+    talk.answers = ["hang"]
+    talk.voice.compose(Compose("Ana López"))
+    await until(lambda: any(c["action"] == "choose" for c in talk.commands()))
+    talk.voice.drop(ANA, False)  # Attending the chat elsewhere does not interrupt it.
+    assert not talk.voice.task.cancelling()
+    talk.voice.stop()
+    await talk.end()
+    assert not talk.bridge.sent and not talk.bridge.scheduler.desktop.shown and talk.voice.request is None
+
+
+async def test_the_outcome_is_shown_when_it_cannot_be_said(talk):
+    say = talk.voice._say
+
+    async def broken(text, *args):
+        if text == "Enviado.":
+            raise whatsapp_voice.Ended("La voz se detuvo.")
+        await say(text, *args)
+    talk.voice._say = broken
+    await talk.write("Ana López", "Hola", "1", "send")
+    assert [notice[:2] for notice in talk.bridge.scheduler.desktop.shown] == [("WhatsApp", "Enviado.")]
 
 
 def test_only_certain_answers_count():

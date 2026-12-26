@@ -30,6 +30,7 @@ from .policy import Capability
 from .providers import ADVANCED_PROMPT, ProviderError, RoutedProvider
 from .web import search_query, web_search
 from .whatsapp import SendMessage
+from .whatsapp_commands import Compose
 from .workflows import RoutineChange, Workflow, parse_workflow
 
 
@@ -114,6 +115,7 @@ class Turn:
     result: tuple[str, str, str]
     conversational: bool
     private: bool = False  # Personal data or command output.
+    silent: bool = False  # Kore is about to speak about it by other means.
 
 
 @dataclass(frozen=True)
@@ -155,6 +157,7 @@ class ConversationStore:
         for session in self.sessions.values():
             session.memo.pop("whatsapp", None)
             session.memo.pop("whatsapp_ask", None)
+            session.memo.pop("whatsapp_text", None)
             if session.pending and session.pending.kind == "message":
                 session.pending = None
 
@@ -236,6 +239,11 @@ class ConversationStore:
         turn = session.results.get(request_id) if session else None
         return turn is None or turn.private
 
+    def silent(self, session_id: str, request_id: str) -> bool:
+        session = self.sessions.get(session_id)
+        turn = session.results.get(request_id) if session else None
+        return turn is not None and turn.silent
+
     async def chat(
         self, session_id: str, request_id: str, message: str, *, voice: bool = False,
         approval_id: str | None = None, decision: str | None = None,
@@ -266,7 +274,7 @@ class ConversationStore:
                     raise ProviderError("approval_invalid", "La pregunta ya no está vigente. Repite tu petición.")
 
             conversational = not (decision or approval_id)
-            private = False
+            private = silent = False
             if not conversational:
                 if not pending or not pending.matches(request_id, message, decision, approval_id):
                     raise ProviderError("approval_invalid", "Autorización inválida o vencida. Vuelve a solicitarla.")
@@ -307,7 +315,7 @@ class ConversationStore:
                         return result
                     with execution_event(request_id, result.kind):
                         result = Turn(message, await self._approved(result), False, result.kind == "command")
-                conversational, private = result.conversational, result.private
+                conversational, private, silent = result.conversational, result.private, result.silent
                 result = result.result
 
             if session_id.startswith("saved-") and self.sessions.get(session_id) is session:
@@ -319,7 +327,7 @@ class ConversationStore:
                 except ProviderError as exc:
                     # An approved action may already have run. Never suggest retrying it.
                     result = (result[0] + "\n\n" + exc.message, result[1], result[2])
-            session.results[request_id] = Turn(message, result, conversational, private)
+            session.results[request_id] = Turn(message, result, conversational, private, silent)
             if len(session.results) > 10:
                 session.results.popitem(last=False)
             return result
@@ -370,9 +378,12 @@ class ConversationStore:
     async def _route(self, session_id, session, request_id, message, context, voice,
                      desktop_session) -> Turn | Approval:
         # First: «busca correos» is not a web search and «programa una alarma» is not code.
-        reply = await self.assistant.handle(session.memo, message)
+        reply = await self.assistant.handle(session.memo, message, voice=voice)
         if isinstance(reply, SendMessage):
             return Approval(request_id, message, local_action=reply)
+        if isinstance(reply, Compose):
+            self.assistant.voice.compose(reply)
+            return Turn(message, ("Te pregunto en voz alta.", "neutral", self.provider.name), False, True, True)
         if reply is not None:
             return Turn(message, (reply, "neutral", self.provider.name), False, True)
         if isinstance(self.provider, RoutedProvider):

@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -12,6 +13,7 @@ from base64 import b64decode, b64encode
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from .catalog import normalize
@@ -26,6 +28,8 @@ LINE_LIMIT = 16_000_000
 SEND_TIMEOUT = 30
 MEDIA_TIMEOUT = 40
 VIDEO_TIMEOUT = 120
+_NOT_ALONE = {"mi", "tu", "su", "el", "la", "los", "las", "de", "del", "y", "un", "una"}  # They name nobody.
+SIMILAR = 0.75  # «Anna» and «Ana» are; «Juan» and «Ana» are not.
 
 DETAILS = {
     "off": "Sin vincular.",
@@ -365,6 +369,11 @@ def read(jid: str, limit: int = 15) -> list[Message]:
                 for row in reversed(rows)]
 
 
+_EVERYONE = """SELECT ids.id, chats.name, COALESCE(chats.time, 0) AS time FROM
+               (SELECT id FROM chats UNION SELECT id FROM contacts UNION SELECT jid FROM account) AS ids
+               LEFT JOIN chats ON chats.id = ids.id ORDER BY time DESC"""
+
+
 def find(query: str, *, group: bool = False) -> tuple[list[Chat], list[Chat]]:
     """Chats and contacts called exactly that, and those that only contain it. Never guesses between them."""
     wanted = normalize(query).strip("¿?¡!.,;:«»\"' ")
@@ -374,9 +383,7 @@ def find(query: str, *, group: bool = False) -> tuple[list[Chat], list[Chat]]:
     with _database() as db:
         own = _own(db)
         name = _names(db, own)
-        for row in db.execute("""SELECT ids.id, chats.name, COALESCE(chats.time, 0) AS time FROM
-                                 (SELECT id FROM chats UNION SELECT id FROM contacts UNION SELECT jid FROM account) AS ids
-                                 LEFT JOIN chats ON chats.id = ids.id ORDER BY time DESC""").fetchall():
+        for row in db.execute(_EVERYONE).fetchall():
             jid = row["id"]
             label = name(jid)
             contact = db.execute("SELECT * FROM contacts WHERE id=?", (jid,)).fetchone()
@@ -393,6 +400,58 @@ def find(query: str, *, group: bool = False) -> tuple[list[Chat], list[Chat]]:
     if person and not group and all(chat.group for chat in exact):
         return [], exact + partial  # Anyone can name a group like a contact of the user.
     return exact, partial
+
+
+def _similar(query: str) -> list[Chat]:
+    """Names the user knows that sound close to a badly transcribed one, best first."""
+    wanted = " ".join(normalize(query).strip("¿?¡!.,;:«»\"' ").split())
+    if not wanted:
+        return []
+    found = []
+    with _database() as db:
+        own = _own(db)
+        name = _names(db, own)
+        for row in db.execute(_EVERYONE).fetchall():
+            if row["id"] == own or not _saved(db, row["id"]):
+                continue
+            label = name(row["id"])
+            words = normalize(label).split()
+            score = max(SequenceMatcher(None, wanted, text).ratio()
+                        for text in (" ".join(words), " ".join(words[:len(wanted.split())])))
+            if score >= SIMILAR:
+                found.append((score, Chat(row["id"], label, time=row["time"])))
+    return [chat for _, chat in sorted(found, key=lambda item: -item[0])]
+
+
+def leading_name(words: list[str]) -> int:
+    """How many of the first words name somebody the user knows: the most that fit, only whole words."""
+    plain = [normalize(word).strip("¿?¡!.,;:«»\"'()") for word in words[:8]]
+    with _database() as db:
+        own = _own(db)
+        name = _names(db, own)
+        labels = [set(normalize(name(row["id"])).split()) for row in db.execute(_EVERYONE).fetchall()
+                  if row["id"] != own and _saved(db, row["id"])]
+    for count in range(len(plain), 0, -1):
+        wanted = set(plain[:count]) - {""}
+        if wanted - _NOT_ALONE and any(wanted <= label for label in labels):
+            return count
+    # «a mí» is the user, but «a mi hermana» is not.
+    if plain[:2] in (["mi", "mismo"], ["mi", "misma"]):
+        return 2
+    return int(plain[:1] == ["mi"] and (normalize(words[0]) != "mi" or "í" in words[0].lower()))
+
+
+def candidates(spoken: str) -> list[Chat]:
+    """Who a dictated name may be. The user must confirm it, even when there is only one."""
+    name = re.sub(r"^(?:el )?grupo (?:de )?(?=.)", "", spoken.strip(), flags=re.IGNORECASE)
+    exact, partial = find(name, group=name != spoken.strip())
+    return exact or partial or _similar(name)
+
+
+def saved(jid: str) -> bool:
+    """Whether the user gave that chat its name. Their own chat counts."""
+    with _database() as db:
+        return jid == _own(db) or _saved(db, jid)
 
 
 @dataclass(frozen=True)

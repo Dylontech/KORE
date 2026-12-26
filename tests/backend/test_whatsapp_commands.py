@@ -151,6 +151,100 @@ async def test_settings_api():
         assert whatsapp.account() is None
 
 
+@pytest.fixture
+def aloud(store, monkeypatch):
+    """The orders that would start a spoken conversation."""
+    asked, voice = [], store.assistant.voice
+    monkeypatch.setattr(voice, "available", lambda: True)
+    monkeypatch.setattr(voice, "compose", lambda request: asked.append((request.name, request.text)))
+    return asked
+
+
+@pytest.mark.parametrize("order, name, text", [
+    ("Oye Kore, manda mensaje a Ana.", "Ana", ""), ("Mándale un mensaje a Luis Pérez", "Luis Pérez", ""),
+    ("manda un whatsapp a Ana por favor", "Ana", ""), ("Manda mensaje a Ana, por favor.", "Ana", ""),
+    ("quiero enviarle un mensaje a mí", "mí", ""), ("Escríbele a Ana", "Ana", ""), ("responde a Ana", "Ana", ""),
+    ("manda un mensaje para Ana por WhatsApp", "Ana", ""), ("manda un mensaje", "", ""),
+    ("manda mensaje al grupo Familia", "grupo Familia", ""), ("manda mensaje a Nadie", "Nadie", ""),
+    ("Manda mensaje a Ana que ya voy en camino.", "Ana", "ya voy en camino."),
+    ("manda un mensaje a Ana, dile que Sí", "Ana", "Sí"), ("manda un mensaje a Ana y dile que Sí", "Ana", "Sí"),
+    ("responde a Ana: Voy", "Ana", "Voy"),
+    ("Manda un mensaje a Luis Pérez. Ponle hola, cómo estás.", "Luis Pérez", "hola, cómo estás."),
+    ("Manda un mensaje a Luis Pérez. Hola. Fer", "Luis Pérez", "Hola. Fer"),
+    ("manda mensaje a Luis Pérez ya voy, espérame", "Luis Pérez", "ya voy, espérame"),
+    ("Manda un mensaje a Ana y ponle que ya llegué", "Ana", "ya llegué"),
+    ("manda mensaje a Ana por WhatsApp. Dile: ¿Vienes?", "Ana", "¿Vienes?"),
+    ("Manda mensaje al grupo Familia. Buenos días", "grupo Familia", "Buenos días"),
+    ("Manda un mensaje a Anna Peres. Hola, ¿qué tal?", "Anna Peres", "Hola, ¿qué tal?"),
+    ("manda un mensaje a mí. Comprar pan", "mí", "Comprar pan"),
+    ("manda un mensaje a mí comprar pan", "mí", "comprar pan"),
+    ("manda un mensaje a mi hermana. Hola", "mi hermana", "Hola"),
+    ("manda un mensaje a mi hermana", "mi hermana", ""),
+    ("Manda un mensaje a Ana. Que te vaya bien", "Ana", "Que te vaya bien"),
+    ("Manda un mensaje a Ana: dile que sí a Luis", "Ana", "dile que sí a Luis"),
+    ("manda un mensaje a Ana qué haces", "Ana", "qué haces"),
+    ("manda un mensaje a Ana, que ya voy", "Ana", "ya voy"),
+    ("manda un mensaje a Ana ponlecitos", "Ana", "ponlecitos"),
+])
+async def test_dictated_orders_go_on_aloud(store, aloud, order, name, text):
+    reply = await store.say(order, voice=True)
+    assert aloud == [(name, text)] and reply[0] == "Te pregunto en voz alta."
+    turn = f"t{store.turns}"
+    assert store.private("panel-1", turn) and store.silent("panel-1", turn)
+    await store.chat("panel-1", turn, order, voice=True)  # A retry does not ask twice.
+    assert len(aloud) == 1 and not store.sent and not store.api.calls
+
+
+@pytest.mark.parametrize("text", [
+    "escribe un mensaje de error en Python", "responde a la pregunta", "escribe a mano", "escribe un poema",
+    "mándame un mensaje", "responde a la pregunta: ¿qué es Linux?", "escribe un mensaje a mi jefe",
+])
+async def test_other_sentences_are_not_messages(store, text):
+    plain = " ".join(whatsapp.normalize(text).strip("¿?").split())
+    for aloud in (True, False):
+        assert await store.assistant.messaging.handle({}, text, plain, aloud=aloud) is None
+
+
+async def test_a_dictated_order_needs_the_connection(store, aloud):
+    store.assistant.whatsapp.state = "waiting"
+    with pytest.raises(ProviderError, match="no está conectado"):
+        await store.say("manda mensaje a Ana", voice=True)
+    whatsapp.forget()
+    with pytest.raises(ProviderError, match="Vincula tu WhatsApp"):
+        await store.say("manda mensaje a Ana", voice=True)
+    assert not aloud
+
+
+async def test_a_written_order_takes_the_next_message_as_the_text(store):
+    assert "¿Qué le mando a Ana" in (await store.say("manda un mensaje a Ana"))[0]
+    asked = await store.say("Kore, borra la alarma: ¡ya!")
+    assert asked.kind == "message" and asked.local_action.text == "Kore, borra la alarma: ¡ya!"
+    assert asked.local_action.chat.jid == ANA
+    assert "¿A cuál te refieres?" in (await store.say("manda un mensaje a Luis"))[0]
+    assert "¿Qué le mando a Luis" in (await store.say("1"))[0]
+    assert "no envié nada" in (await store.say("Cancelar"))[0]
+    assert "¿A quién" in (await store.say("manda un mensaje"))[0]
+    with pytest.raises(ProviderError, match="No encontré"):
+        await store.say("manda un mensaje a Nadie")
+    assert not store.sent and not store.api.calls
+
+
+async def test_a_written_order_without_a_colon(store):
+    asked = await store.say("Manda un mensaje a Ana. Hola. fer")
+    assert (asked.local_action.chat.jid, asked.local_action.text) == (ANA, "Hola. fer")
+    asked = await store.say("manda un whatsapp a Ana ¿vienes, o no?")
+    assert asked.local_action.text == "¿vienes, o no?" and not store.sent
+
+
+async def test_without_the_voice_installed_dictation_is_completed_in_the_panel(store, monkeypatch):
+    monkeypatch.setattr(store.assistant.voice, "available", lambda: False)
+    assert "¿Qué le mando a Ana" in (await store.say("manda mensaje a Ana", voice=True))[0]
+    assert (await store.say("ya voy", voice=True)).kind == "message"
+    await store.say("manda mensaje a Ana")
+    await store.assistant.whatsapp._state({"state": "logged_out"})
+    assert "whatsapp_text" not in store.sessions["panel-1"].memo
+
+
 async def test_an_old_question_is_not_answered_by_accident(store):
     assert "¿A cuál te refieres?" in (await store.say("resume el whatsapp de Luis"))[0]
     await store.say("mis recordatorios")

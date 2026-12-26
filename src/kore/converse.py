@@ -9,6 +9,8 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
+from importlib.util import find_spec
+from pathlib import Path
 
 from . import tts, voice
 
@@ -44,6 +46,14 @@ def _meaning(result: dict, words: dict[str, str]) -> str:
     if not heard or any(word["conf"] < CONFIDENCE for word in heard):
         return ""
     return words.get(result.get("text", "").strip(), "")
+
+
+def installed() -> bool:
+    """Whether the voice and the recognizer are here, without loading them."""
+    share = Path(sys.prefix) / "share/kore"
+    return (find_spec("piper_tts") is not None and find_spec("vosk") is not None
+            and Path(os.getenv("KORE_TTS_MODEL", share / tts._MODEL)).is_file()
+            and (Path(os.getenv("KORE_VOICE_MODEL", share / voice._MODEL)) / "am/final.mdl").is_file())
 
 
 class Worker:

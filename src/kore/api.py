@@ -84,7 +84,8 @@ def create_app(provider) -> FastAPI:
                               output=SpeechOutputSettings(**asdict(speech_output)))
 
     def spoken_volume(request: ChatRequest) -> float | None:
-        if request.source != "voice" or not speech_output.enabled:
+        if (request.source != "voice" or not speech_output.enabled
+                or store.silent(request.session_id, request.request_id)):
             return None
         if store.private(request.session_id, request.request_id) and not speech_output.read_private:
             return None

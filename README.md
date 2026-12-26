@@ -358,6 +358,12 @@ stickers, audios y videos, y un cuadro para responder. Ahí **Enviar** o Enter e
 Mayús+Enter salta de línea. Necesita el panel de Kore en ejecución. Lo que llegó antes de esta versión puede verse solo como
 «[foto]». Los documentos, los stickers de tipo Lottie y lo que se ve una sola vez se abren en el teléfono.
 
+**Escribir por voz:** di «Oye Kore» y «manda mensaje a Ana». Kore confirma siempre a quién: contesta «sí», «cambiar» para
+decir otro nombre o «cancelar»; si hay varias personas, di «primero», «segundo»… Luego dicta el mensaje: lo repite y lo envía **solo si dices
+«envíalo»**. También puedes decirlo junto: «manda mensaje a Ana que ya voy». Si no entiende bien el nombre, propone los más
+parecidos. Funciona aunque no anuncie los mensajes en voz alta; el nombre y el mensaje se envían a la API de dictado. Sin
+Piper o Vosk, o si lo escribes, pide el texto en el panel y el permiso de siempre.
+
 **Conversar por voz:** marca **⚙ → WhatsApp → Anunciarlos en voz alta y dejarme responder** (desactivado por defecto).
 Cuando la persona termina de escribir, Kore pregunta si te lee los mensajes o los abre: di «leer», «abrir» o «nada». Tras
 leerlos puedes decir «responder», «abrir» o «nada». Para responder, di tu mensaje: Kore te lo repite con su destinatario y lo envía **solo si dices «envíalo»**; «repetir» vuelve a dictar y

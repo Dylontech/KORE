@@ -10,7 +10,7 @@ import tempfile
 from contextlib import suppress
 from pathlib import Path
 
-from . import activity, hyprland, whatsapp
+from . import activity, converse, hyprland, whatsapp
 from .config import load_speech_output
 from .mail import clean
 from .notify import run_helper
@@ -28,6 +28,11 @@ REPLY = dict.fromkeys((*_YES, "responder", "responde"), "dictate") | _OPEN | _NO
 ONLY_OPEN = dict.fromkeys((*_YES, "abrir", "ábrelo"), "open") | _NO
 # A plain «sí» is easy to hear by mistake, so it does not send.
 SEND = {"envíalo": "send", "repetir": "repeat", "repite": "repeat", "cancelar": "no", "cancela": "no", "no": "no"}
+# Measured with this model: «otro», «uno» and «dos» are missed or taken for another word.
+_CHANGE = dict.fromkeys(("cambiar", "otra persona", "otro nombre"), "other") | dict.fromkeys(
+    ("no gracias", "ahora no", "cancelar", "cancela"), "no")
+CONFIRM = {"sí": "1", "sí por favor": "1", "no": "no"} | _CHANGE
+PLACES = ("primero", "segundo", "tercero", "cuarto", "quinto")
 READ_LIMIT = 1500
 PLAY_LIMIT = 300
 PANEL_TRIES = 20  # About a minute.
@@ -49,6 +54,12 @@ def _duration(seconds: int) -> str:
 def _audio(item: dict) -> dict | None:
     media = item["media"]
     return media if media and media.get("kind", "audio") == "audio" else None
+
+
+def _who(name: str, saved: bool) -> str:
+    """The public name is chosen by the other person: say so before the user trusts it."""
+    return name if saved else "un número que no tienes guardado" if name.startswith("+") \
+        else f"alguien que no tienes guardado y se hace llamar {name}"
 
 
 def _worker() -> list[str]:
@@ -79,14 +90,26 @@ class Conversations:
         self.session: dict[str, str] = {}
         self.volume = 0.8
         self.failure = ""
+        self.request = None  # A message the user asked to write, before any notice.
+        self.composing = False  # Nothing has been sent yet for the request in progress.
+
+    available = staticmethod(converse.installed)
+
+    def compose(self, request) -> None:
+        self.request = request
+        self._start()
 
     def add(self, notices: list[dict]) -> None:
         for item in notices:
             self.queue.setdefault(item["chat"], []).append(item)
-        if self.queue and (self.task is None or self.task.done()):
+        self._start()
+
+    def _start(self) -> None:
+        if (self.queue or self.request) and (self.task is None or self.task.done()):
             self.task = self.bridge.scheduler.spawn(self._run())
 
     def stop(self) -> None:
+        self.request = None
         self.queue.clear()
         self.rest.clear()
         if self.task:
@@ -104,27 +127,40 @@ class Conversations:
         try:
             self.session = await asyncio.to_thread(activity.session)
             if await asyncio.to_thread(self.quiet) or await asyncio.to_thread(hyprland.fullscreen, self.session):
-                return
+                if not self.request:
+                    return
+                self.queue.clear()  # The user asked to write, not to hear notices.
             self.volume = (await asyncio.to_thread(load_speech_output)).volume
             held = await self._hold()
             if not held:
+                if self.request:
+                    raise Ended("El micrófono está ocupado.")
                 return
             self.process = await asyncio.create_subprocess_exec(
                 *self.command(), env=os.environ | self.session, stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
             dictation = (await self._do("check", 40))["dictation"]
             self.failure = ""
-            while self.queue:
+            while self.queue or self.request:
+                if self.request:
+                    request, self.request, self.current = self.request, None, ""
+                    self.composing = True
+                    await self._compose(request, dictation)
+                    self.composing = False
+                    continue
                 self.current = chat = next(iter(self.queue))
                 self.asking = True
                 await self._talk(self.queue.pop(chat), dictation)
         except Ended as exc:
             self.failure = str(exc)
+            await self._unsent()
         except (ProviderError, OSError) as exc:
             self.failure = "No pude hablar de tus mensajes."
             print(f"kore: whatsapp: voz: {type(exc).__name__}", file=sys.stderr, flush=True)
+            await self._unsent()
         finally:
             self.queue.clear()
+            self.composing = False
             process, self.process = self.process, None
             if process and process.returncode is None:
                 with suppress(ProcessLookupError):
@@ -140,7 +176,13 @@ class Conversations:
             for chat, items in self.rest.items():
                 self.queue.setdefault(chat, []).extend(items)
             self.rest = {}
-            self.add([])  # What was left or arrived while closing.
+            self._start()  # What was left or arrived while closing.
+
+    async def _unsent(self) -> None:
+        """The user is waiting for an answer that the voice can no longer give."""
+        if self.composing or self.request:
+            self.request = None
+            await self.bridge.scheduler.announce("No envié tu WhatsApp", self.failure or "La voz se detuvo.")
 
     async def _hold(self) -> bool:
         """The panel may be dictating or speaking. Without a panel nobody else uses the microphone."""
@@ -184,9 +226,7 @@ class Conversations:
         if not found:
             return  # Deleted before its turn.
         name = clean(notices[0]["name"], 60)
-        # The public name is chosen by the other person: say so before the user trusts it.
-        who = name if notices[0]["saved"] else "un número que no tienes guardado" if name.startswith("+") \
-            else f"alguien que no tienes guardado y se hace llamar {name}"
+        who = _who(name, notices[0]["saved"])
         start = who[0].upper() + who[1:]
         audio = _audio(found[0])
         if len(found) > 1:
@@ -239,10 +279,69 @@ class Conversations:
         if not played:
             await self._say("No pude reproducir ese audio. Escúchalo en tu teléfono.")
 
-    async def _answer(self, chat: Chat, who: str) -> None:
+    async def _compose(self, request, dictation: bool) -> None:
+        if not dictation:
+            raise Ended("Configura la API de voz en ⚙ → Voz y audio.")
+        if chosen := await self._recipient(request):
+            await self._answer(*chosen, request.text)
+        else:
+            await self._say("No envié nada.")
+
+    async def _recipient(self, request) -> tuple[Chat, str] | None:
+        """Always confirmed: a dictated name may be transcribed as somebody else's."""
+        name, options, question = request.name, [request.chat] if request.chat else [], "¿A quién le escribo?"
+        for _ in range(DICTATIONS + 1):
+            if not options:
+                if not name:
+                    await self._say(question)
+                    name = (await self._do("dictate", 40))["text"].strip(" .,¿?¡!")
+                    if not name:
+                        question = "No te escuché. ¿A quién le escribo?"
+                        continue
+                    if name.casefold() in _NO:
+                        return None
+                    name = re.sub(r"^(?:para|al?) (?=.)", "", name, flags=re.IGNORECASE)
+                options = await asyncio.to_thread(whatsapp.candidates, name)
+            if not options:
+                question, name = f"No encontré a {clean(name, 60)}. Dime el nombre otra vez.", ""
+                continue
+            shown = options[:len(PLACES)]
+            people = await asyncio.to_thread(self._people, shown)
+            if len(shown) == 1:
+                asked = f"¿Le escribo a {people[0]}? Di sí, cambiar o cancelar.".replace(" a el ", " al ", 1)
+                answer = await self._ask(asked, CONFIRM)
+            else:
+                count = f"Encontré {len(options)}" + (", estos son los primeros" if len(options) > len(shown) else "")
+                lines = " ".join(f"{word.capitalize()}, {who}." for word, who in zip(PLACES, people, strict=False))
+                words = {word: str(i) for i, word in enumerate(PLACES[:len(shown)], 1)}
+                answer = await self._ask(f"{count}. {lines} ¿Cuál? También puedes decir cambiar o cancelar.",
+                                         words | _CHANGE, 1000)
+            if answer.isdigit():
+                return shown[int(answer) - 1], people[int(answer) - 1]
+            if answer != "other":
+                return None
+            question, name, options = "Dime el nombre.", "", []
+        return None
+
+    @staticmethod
+    def _people(chats: list[Chat]) -> list[str]:
+        """How each one is called aloud, so that two of them never sound the same."""
+        own, names = whatsapp.account(), [clean(chat.name, 60) for chat in chats]
+        found = []
+        for chat, name in zip(chats, names, strict=True):
+            who = "tu propio chat" if own and chat.jid == own["jid"] else f"el grupo {name}" if chat.group \
+                else _who(name, whatsapp.saved(chat.jid))
+            if names.count(name) > 1 or name.startswith("+"):
+                number = chat.jid.partition("@")[0][-4:]
+                who += f", número terminado en {' '.join(number)}" if chat.jid.endswith("@s.whatsapp.net") else ""
+            found.append(who)
+        return found
+
+    async def _answer(self, chat: Chat, who: str, text: str = "") -> None:
         for _ in range(DICTATIONS):
-            await self._say("Dime tu mensaje.")
-            text = (await self._do("dictate", 40))["text"].strip()
+            if not text:
+                await self._say("Dime tu mensaje.")
+                text = (await self._do("dictate", 40))["text"].strip()
             if not text:
                 await self._say("No te escuché.")
                 continue
@@ -250,10 +349,17 @@ class Conversations:
             answer = await self._ask(f"Para {who}: «{text}». Di envíalo, repetir o cancelar.", SEND, 2500)
             if answer == "send":
                 # Once started it must be recorded, even if the user silences Kore now.
-                await self._say(await asyncio.shield(self.bridge.scheduler.spawn(self._send(message))))
+                self.composing = False
+                outcome = await asyncio.shield(self.bridge.scheduler.spawn(self._send(message)))
+                try:
+                    await self._say(outcome)
+                except Ended:
+                    await self.bridge.scheduler.announce("WhatsApp", outcome)
+                    raise
                 return
             if answer != "repeat":
                 break
+            text = ""
         await self._say("No envié nada.")
 
     async def _send(self, message: SendMessage) -> str:
