@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import deadlines, mail
+from . import deadlines, mail, whatsapp
 from .config import (
     SpeechOutput,
     SpeechSettings,
@@ -41,6 +41,8 @@ from .contracts import (
     SpeechOutputSettings,
     SpeechResponse,
     SpeechUpdate,
+    WhatsAppResponse,
+    WhatsAppUpdate,
 )
 from .core import Approval, ConversationStore
 from .providers import ProviderError
@@ -53,7 +55,7 @@ def create_app(provider) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app):
         background = asyncio.gather(store.assistant.scheduler.run(), store.assistant.watcher.run(),
-                                    store.assistant.initiative.run())
+                                    store.assistant.initiative.run(), store.assistant.whatsapp.run())
         try:
             yield
         finally:
@@ -96,6 +98,16 @@ def create_app(provider) -> FastAPI:
         return MailResponse(address=saved["address"], notify=bool(saved["notify"]),
                             rejected=store.assistant.watcher.rejected)
 
+    async def public_whatsapp() -> WhatsAppResponse:
+        bridge = store.assistant.whatsapp
+        try:
+            saved = await asyncio.to_thread(whatsapp.account)
+        except ProviderError:
+            saved = None  # The other settings must stay reachable.
+        return WhatsAppResponse(
+            state=bridge.state, detail=whatsapp.DETAILS.get(bridge.state, ""), linked=bool(saved), qr=bridge.qr,
+            name=saved["name"] if saved else "", notify=bool(saved["notify"]) if saved else True)
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, _exc: RequestValidationError):
         if any(error["loc"] == ("body", "endpoint") for error in _exc.errors()):
@@ -119,6 +131,7 @@ def create_app(provider) -> FastAPI:
             speech=public_speech(),
             sudo_only=store.sudo_only,
             mail=await public_mail(),
+            whatsapp=await public_whatsapp(),
             initiative=InitiativeSettings(**asdict(store.assistant.initiative.settings)),
             advanced_provider=settings.advanced_provider,
             advanced_model=settings.advanced_model,
@@ -199,6 +212,27 @@ def create_app(provider) -> FastAPI:
         store.assistant.watcher.changed()
         store.assistant.initiative.changed.set()
         return {"ok": True, "mail": await public_mail()}
+
+    @app.get("/v1/whatsapp")
+    async def whatsapp_status():
+        return {"ok": True, "whatsapp": await public_whatsapp()}
+
+    @app.put("/v1/whatsapp")
+    async def update_whatsapp(request: WhatsAppUpdate):
+        bridge, warning = store.assistant.whatsapp, ""
+        if request.action == "link":
+            bridge.link()
+        elif request.action == "notify":
+            await asyncio.to_thread(whatsapp.set_notify, request.notify)
+        else:
+            if not await bridge.unlink():
+                warning = ("Borré los datos de este equipo, pero WhatsApp no confirmó el cierre. "
+                           "Quita «Kore» en tu teléfono, en Dispositivos vinculados.")
+            for session in store.sessions.values():  # Chats of an account that is gone.
+                session.memo.clear()
+                if session.pending and session.pending.kind == "message":
+                    session.pending = None
+        return {"ok": True, "whatsapp": await public_whatsapp(), "warning": warning}
 
     @app.post("/v1/models", response_model=ModelsResponse)
     async def list_models(request: ModelsRequest):
@@ -310,7 +344,7 @@ def create_app(provider) -> FastAPI:
     async def provider_error(_request: Request, exc: ProviderError):
         status = {
             "voice_disabled": 403, "app_error": 409, "approval_invalid": 409, "file_error": 409, "busy": 409,
-            "reminder_error": 409, "mail_error": 409, "initiative_error": 409,
+            "reminder_error": 409, "mail_error": 409, "initiative_error": 409, "whatsapp_error": 409,
             "request_conflict": 409, "model_missing": 503, "provider_unavailable": 503,
             "timeout": 504, "invalid_response": 502, "external_not_configured": 503,
             "external_auth": 502, "chat_missing": 404, "invalid_request": 422,

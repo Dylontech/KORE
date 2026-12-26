@@ -15,6 +15,7 @@ Item {
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
     signal permissionsFinished(bool sudoOnly, bool saved)
     signal mailFinished(var mail, bool saved)
+    signal whatsappFinished(var whatsapp, bool saved, string warning)
     signal initiativeFinished(var initiative, bool saved)
     signal questionAsked(string sessionId, string requestId, var question)
     signal modelsFinished(string provider, var models)
@@ -81,10 +82,13 @@ Item {
                         bridge.permissionsFinished(data.sudo_only === true, false)
                         bridge.mailFinished(data.mail || {}, false)
                         bridge.initiativeFinished(data.initiative || {}, false)
+                        bridge.whatsappFinished(data.whatsapp || {}, false, "")
                     }
                     if (bridge.operation === "health") bridge.healthFinished(true, data.provider)
                     else if (bridge.operation === "save-stt") bridge.speechSaved(data.speech)
                     else if (bridge.operation === "save-mail") bridge.mailFinished(data.mail || {}, true)
+                    else if (bridge.operation === "whatsapp" || bridge.operation === "save-whatsapp")
+                        bridge.whatsappFinished(data.whatsapp || {}, bridge.operation === "save-whatsapp", data.warning || "")
                     else if (bridge.operation === "save-initiative") bridge.initiativeFinished(data.initiative || {}, true)
                     else if (bridge.operation === "save-permissions") bridge.permissionsFinished(data.sudo_only === true, true)
                     else if (bridge.operation === "settings" || bridge.operation === "save-settings") bridge.settingsFinished(data.provider, data.model || "", data.endpoint || "", data.api_key_set === true, {
@@ -95,7 +99,7 @@ Item {
                     else if (bridge.operation === "chats") bridge.chatsFinished(data)
                     else if (bridge.operation === "chat") {
                         if (data.requires_approval === true) {
-                            if (!["apply", "launch", "desktop", "routine", "command"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
+                            if (!["apply", "launch", "desktop", "routine", "command", "message"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
                                 bridge.operationFailed("chat", data.request_id, "Solicitud de autorización incompleta. Actualiza kored.")
                                 return
                             }
@@ -174,6 +178,8 @@ Item {
     }
     function saveMail(address, password, notify) { call("save-mail", {address, password, notify}) }
     function disconnectMail() { call("save-mail", {disconnect: true}) }
+    function whatsapp() { call("whatsapp", null) }
+    function saveWhatsapp(action, notify) { call("save-whatsapp", {action, notify}) }
     function saveInitiative(values) { call("save-initiative", values) }
     function savePermissions(sudoOnly) { call("save-permissions", {sudo_only: sudoOnly}) }
     function saveSettings(provider, model, endpoint, apiKey, advancedOnly) {

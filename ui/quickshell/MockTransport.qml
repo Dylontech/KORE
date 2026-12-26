@@ -12,6 +12,7 @@ QtObject {
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
     signal permissionsFinished(bool sudoOnly, bool saved)
     signal mailFinished(var mail, bool saved)
+    signal whatsappFinished(var whatsapp, bool saved, string warning)
     signal initiativeFinished(var initiative, bool saved)
     signal questionAsked(string sessionId, string requestId, var question)
     signal modelsFinished(string provider, var models)
@@ -74,6 +75,13 @@ QtObject {
         mail = {}
         mailFinished(mail, true)
     }
+    property var whatsappState: ({})
+    function whatsapp() { whatsappFinished(whatsappState, false, "") }
+    function saveWhatsapp(action, notify) {
+        whatsappState = action === "unlink" ? {}
+            : {state: "open", linked: true, name: "Simulación", detail: "Conectado (simulado).", notify}
+        whatsappFinished(whatsappState, true, "")
+    }
     property var initiative: ({})
     function saveInitiative(values) {
         initiative = values
@@ -87,6 +95,7 @@ QtObject {
         permissionsFinished(sudoOnly, false)
         mailFinished(mail, false)
         initiativeFinished(initiative, false)
+        whatsappFinished(whatsappState, false, "")
         settingsFinished("fake", "fake", "", false, {}, speechSettings)
     }
     function saveSpeech(model, endpoint, apiKey, output) {

@@ -114,7 +114,7 @@ for i in range(500):
                    QT_QPA_PLATFORM="offscreen", KORE_UI_MOCK="0", KORE_START_HIDDEN="0",
                    KORE_PROVIDER="fake", NO_PROXY="*", XDG_SESSION_ID="test",
                    KORE_VOICE_MODEL=str(directory / "no-vosk"),
-                   KORE_STT_URL="", KORE_STT_MODEL="", KORE_STT_API_KEY="",
+                   KORE_WHATSAPP_BRIDGE=temp, KORE_STT_URL="", KORE_STT_MODEL="", KORE_STT_API_KEY="",
                    PATH=os.pathsep.join([temp, str(Path(sys.executable).parent), os.environ["PATH"]]))
         with subprocess.Popen([sys.executable, "-m", "kore.kored"], env=env) as server:
             try:

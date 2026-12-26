@@ -44,7 +44,7 @@ Window {
     IpcHandler {
         id: panelIpc
         target: "kore"
-        function approvalProtocol(): string { return "apply-launch-desktop-routine-command-v3" }
+        function approvalProtocol(): string { return "apply-launch-desktop-routine-command-message-v4" }
         function chatMode(): string { return window.savedId ? "saved" : "temporary" }
         function voiceStatus(): string {
             if (voice.failure) return "error"
@@ -168,6 +168,7 @@ Window {
     property var speechSettings: ({})
     property var mailSettings: ({})
     property var initiativeSettings: ({})
+    property var whatsappSettings: ({})
     onBusyChanged: {
         if (!busy && dismissedChats) Qt.callLater(releaseChats)
         if (!busy && approvalToken && visible) approvalDialog.open()
@@ -456,6 +457,13 @@ Window {
                 : mail.address ? "Correo conectado en solo lectura." : "Correo desconectado."
             copyNoticeTimer.restart()
         }
+        function onWhatsappFinished(whatsapp, saved, warning) {
+            whatsappSettings = whatsapp
+            if (!saved) return
+            savingSettings = false
+            errorMessage = warning
+            whatsappForm.reset()
+        }
         function onInitiativeFinished(initiative, saved) {
             initiativeSettings = initiative
             if (!saved) return
@@ -498,6 +506,7 @@ Window {
             audioForm.reset()
             mailForm.reset()
             initiativeForm.reset()
+            whatsappForm.reset()
             selectSettingsMode()
         }
         function onModelsFinished(source, models) {
@@ -559,8 +568,9 @@ Window {
         }
         function onOperationFailed(operation, requestId, message) {
             if (operation === "health") failService(message)
+            else if (operation === "whatsapp") {}  // The next poll tries again.
             else if (operation === "models") { modelsLoading = false; errorMessage = message }
-            else if (operation === "settings" || operation === "save-settings" || operation === "save-stt" || operation === "save-permissions" || operation === "save-mail" || operation === "save-initiative") {
+            else if (operation === "settings" || operation === "save-settings" || operation === "save-stt" || operation === "save-permissions" || operation === "save-mail" || operation === "save-initiative" || operation === "save-whatsapp") {
                 savingSettings = false
                 errorMessage = message
             } else if (operation === "chats") {
@@ -1142,6 +1152,7 @@ Window {
         readonly property bool editingPermissions: settingsTabs.currentIndex === 2
         readonly property bool editingMail: settingsTabs.currentIndex === 3
         readonly property bool editingInitiative: settingsTabs.currentIndex === 4
+        readonly property bool editingWhatsapp: settingsTabs.currentIndex === 5
         property bool loaded: false
         onOpened: {
             loaded = false
@@ -1149,13 +1160,14 @@ Window {
             advancedOnly.checked = false
             standardButton(Dialog.Ok).text = Qt.binding(() => editingVoice ? "Guardar voz"
                 : editingPermissions ? "Guardar permisos" : editingMail ? "Guardar correo"
-                : editingInitiative ? "Guardar iniciativa" : "Guardar chat")
+                : editingInitiative ? "Guardar iniciativa" : editingWhatsapp ? "Guardar avisos" : "Guardar chat")
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Ok).enabled = Qt.binding(function() {
                 if (!loaded || modelsLoading || window.busy) return false
                 if (editingVoice) return audioForm.valid
                 if (editingPermissions || editingInitiative) return true
                 if (editingMail) return mailForm.valid
+                if (editingWhatsapp) return whatsappForm.linked
                 return modelBox.editText.trim() !== ""
             })
             keyField.clear()
@@ -1175,6 +1187,8 @@ Window {
                 transport().saveMail(mailForm.address.trim(), mailForm.password, mailForm.notify)
             } else if (editingInitiative) {
                 transport().saveInitiative(initiativeForm.values)
+            } else if (editingWhatsapp) {
+                transport().saveWhatsapp("notify", whatsappForm.notify)
             } else {
                 transport().saveSettings(providerBox.currentText, modelBox.editText.trim(),
                     endpointField.text.trim(), keyField.text.trim(), advancedOnly.checked)
@@ -1187,14 +1201,15 @@ Window {
             spacing: 8
             TabBar {
                 id: settingsTabs
-                font.pixelSize: 13  // Five tabs fit in the narrow panel.
+                font.pixelSize: 12  // Six tabs fit in the narrow panel.
                 Layout.fillWidth: true
                 enabled: settingsDialog.loaded && !modelsLoading
-                TabButton { text: "Chat y tareas"; width: implicitWidth }
-                TabButton { text: "Voz y audio"; width: implicitWidth }
-                TabButton { text: "Permisos"; width: implicitWidth }
-                TabButton { text: "Correo"; width: implicitWidth }
-                TabButton { text: "Iniciativa"; width: implicitWidth }
+                TabButton { text: "Chat y tareas"; width: implicitWidth; horizontalPadding: 3 }
+                TabButton { text: "Voz y audio"; width: implicitWidth; horizontalPadding: 3 }
+                TabButton { text: "Permisos"; width: implicitWidth; horizontalPadding: 3 }
+                TabButton { text: "Correo"; width: implicitWidth; horizontalPadding: 3 }
+                TabButton { text: "Iniciativa"; width: implicitWidth; horizontalPadding: 3 }
+                TabButton { text: "WhatsApp"; width: implicitWidth; horizontalPadding: 3 }
                 onCurrentIndexChanged: if (settingsScroll?.contentItem) settingsScroll.contentItem.contentY = 0
             }
             ScrollView {
@@ -1205,7 +1220,8 @@ Window {
                 contentHeight: settingsDialog.editingVoice ? audioForm.implicitHeight
                     : settingsDialog.editingPermissions ? permissionsForm.implicitHeight
                     : settingsDialog.editingMail ? mailForm.implicitHeight
-                    : settingsDialog.editingInitiative ? initiativeForm.implicitHeight : chatForm.implicitHeight
+                    : settingsDialog.editingInitiative ? initiativeForm.implicitHeight
+                    : settingsDialog.editingWhatsapp ? whatsappForm.implicitHeight : chatForm.implicitHeight
                 clip: true
                 enabled: settingsDialog.loaded && !modelsLoading
                 ColumnLayout {
@@ -1295,6 +1311,21 @@ Window {
                     visible: settingsDialog.editingInitiative
                     colors: theme
                     saved: window.initiativeSettings
+                }
+                WhatsappSettingsForm {
+                    id: whatsappForm
+                    width: settingsScroll.availableWidth
+                    visible: settingsDialog.editingWhatsapp
+                    colors: theme
+                    saved: window.whatsappSettings
+                    onLinkRequested: transport().saveWhatsapp("link", notify)
+                    onUnlinkRequested: transport().saveWhatsapp("unlink", notify)
+                }
+                Timer {  // The code changes every few seconds. Nothing is polled elsewhere.
+                    interval: 2000
+                    repeat: true
+                    running: settingsDialog.visible && settingsDialog.loaded && settingsDialog.editingWhatsapp
+                    onTriggered: if (!window.busy) window.transport().whatsapp()
                 }
                 SpeechSettingsForm {
                     id: audioForm
@@ -1455,8 +1486,9 @@ Window {
         readonly property bool desktop: window.approvalKind === "desktop"
         readonly property bool routine: window.approvalKind === "routine"
         readonly property bool command: window.approvalKind === "command"
+        readonly property bool message: window.approvalKind === "message"
         title: routine ? "Permiso persistente" : desktop ? "Confirmar cambio de escritorio"
-            : launching ? "Confirmar apertura" : command ? "Confirmar comando" : "Revisar cambio en el sistema"
+            : launching ? "Confirmar apertura" : command ? "Confirmar comando" : message ? "Confirmar WhatsApp" : "Revisar cambio en el sistema"
         modal: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         width: Math.min(400, window.width - 24)
@@ -1464,7 +1496,7 @@ Window {
         standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
             standardButton(Dialog.Ok).text = routine ? "Confirmar permiso" : desktop ? "Aplicar"
-                : launching ? "Abrir" : command ? "Ejecutar" : "Aplicar cambio"
+                : launching ? "Abrir" : command ? "Ejecutar" : message ? "Enviar" : "Aplicar cambio"
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Cancel).forceActiveFocus()
             reviewScroll.contentItem.contentY = 0
@@ -1500,6 +1532,7 @@ Window {
                 text: approvalDialog.routine ? "Solo puedes cambiar permisos persistentes con los botones del panel."
                     : approvalDialog.desktop ? "Permiso de una sola vez. Revisa los pasos; no se modifica la configuración de Hyprland."
                     : approvalDialog.launching ? "Permiso de una sola vez. La apertura se resuelve localmente."
+                    : approvalDialog.message ? "Se enviará una sola vez con tu cuenta. Revisa el destinatario y el texto."
                     : "Autorizas solo esta operación."
                 color: theme.muted
                 wrapMode: Text.Wrap

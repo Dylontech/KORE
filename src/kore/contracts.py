@@ -114,6 +114,20 @@ class MailUpdate(StrictModel):
     disconnect: StrictBool = False
 
 
+class WhatsAppResponse(StrictModel):
+    state: str = "off"
+    detail: str = ""
+    linked: bool = False
+    name: str = ""
+    notify: bool = True
+    qr: str = Field("", repr=False)  # An image, only while linking.
+
+
+class WhatsAppUpdate(StrictModel):
+    action: Literal["link", "unlink", "notify"]
+    notify: StrictBool = True
+
+
 class InitiativeSettings(StrictModel):
     enabled: StrictBool
     games: StrictBool
@@ -139,6 +153,7 @@ class SettingsResponse(StrictModel):
     speech: SpeechResponse
     sudo_only: bool = False
     mail: MailResponse = MailResponse()
+    whatsapp: WhatsAppResponse = WhatsAppResponse()
     initiative: InitiativeSettings
 
 

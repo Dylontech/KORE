@@ -1,0 +1,538 @@
+"""WhatsApp as a linked device. The Node bridge only translates; what is kept and sent is decided here."""
+import asyncio
+import json
+import os
+import secrets
+import shutil
+import sqlite3
+import sys
+import time
+from base64 import b64encode
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from .catalog import normalize
+from .mail import clean
+from .providers import ProviderError
+from .storage import data_path, private_database
+
+KEEP_DAYS = 30
+KEEP_MESSAGES = 200  # Per chat.
+MAX_TEXT = 4000
+LINE_LIMIT = 16_000_000
+SEND_TIMEOUT = 30
+BURST = 3  # Seconds to gather messages of the same chat in one notice.
+NOTICE = 60  # A busy chat must not leave a process waiting for each notice.
+
+DETAILS = {
+    "off": "Sin vincular.",
+    "connecting": "Conectando con WhatsApp…",
+    "qr": "Escanea el código desde WhatsApp → Dispositivos vinculados.",
+    "open": "Conectado.",
+    "waiting": "Sin conexión. Kore volverá a intentarlo.",
+    "expired": "Nadie escaneó el código a tiempo. Pulsa Vincular para pedir otro.",
+    "logged_out": "La sesión se cerró desde el teléfono. Vincula de nuevo para seguir.",
+    "replaced": "Otro programa tomó esta sesión. Pulsa Reconectar para recuperarla.",
+    "refused": "WhatsApp rechazó la conexión. Revisa en tu teléfono si la cuenta tiene un aviso antes de reconectar.",
+    "storage": "No se pudieron guardar las credenciales. Revisa los permisos y el espacio en disco.",
+    "missing": "Falta instalar el puente: ejecuta «npm ci --ignore-scripts» en integrations/whatsapp (Node 22.13 o posterior).",
+}
+_FINAL = {"expired", "logged_out", "replaced", "refused", "storage", "missing"}
+
+
+class WhatsAppError(ProviderError):
+    def __init__(self, message: str, code: str = "whatsapp_error"):
+        super().__init__(code, message)
+
+
+_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS account (
+        id INTEGER PRIMARY KEY CHECK (id = 1), jid TEXT NOT NULL, name TEXT NOT NULL, notify INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS aliases (lid TEXT PRIMARY KEY, pn TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS contacts (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', notify TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS chats (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', muted INTEGER NOT NULL DEFAULT 0,
+        unread INTEGER NOT NULL DEFAULT 0, time INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS messages (
+        chat TEXT NOT NULL, id TEXT NOT NULL, sender TEXT NOT NULL, mine INTEGER NOT NULL,
+        time INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (chat, id)
+    );
+    CREATE INDEX IF NOT EXISTS message_time ON messages (chat, time);
+"""
+
+
+@contextmanager
+def _database():
+    try:
+        with private_database(data_path("whatsapp.sqlite3"), _SCHEMA) as db:
+            yield db
+    except (OSError, sqlite3.Error) as exc:
+        raise WhatsAppError("No se pudieron leer o guardar los mensajes de WhatsApp.") from exc
+
+
+def account() -> dict | None:
+    with _database() as db:
+        row = db.execute("SELECT jid, name, notify FROM account").fetchone()
+    return dict(row) if row else None
+
+
+def set_notify(notify: bool) -> None:
+    with _database() as db:
+        db.execute("UPDATE account SET notify=?", (notify,))
+
+
+def forget() -> None:
+    """Credentials, contacts and messages. Nothing of the account stays here."""
+    folder = credentials()
+    if folder.is_symlink():
+        raise WhatsAppError("La carpeta de credenciales de WhatsApp no es segura. Revísala antes de continuar.")
+    try:
+        if folder.exists():
+            shutil.rmtree(folder)
+    except OSError as exc:
+        raise WhatsAppError("No pude borrar las credenciales de WhatsApp de este equipo.") from exc
+    with _database() as db:
+        for table in ("account", "aliases", "contacts", "chats", "messages"):
+            db.execute(f"DELETE FROM {table}")
+
+
+def credentials() -> Path:
+    return data_path("whatsapp")
+
+
+# --- What arrives from the bridge ---
+
+def _canonical(db, jid: str) -> str:
+    row = db.execute("SELECT pn FROM aliases WHERE lid=?", (jid,)).fetchone()
+    return row["pn"] if row else jid
+
+
+def _alias(db, alias: dict | None) -> None:
+    """WhatsApp may call the same person by phone and by LID. Join both histories."""
+    if not alias or _canonical(db, alias["lid"]) == alias["pn"]:
+        return
+    lid, pn = alias["lid"], alias["pn"]
+    db.execute("INSERT OR REPLACE INTO aliases VALUES (?, ?)", (lid, pn))
+    if row := db.execute("SELECT * FROM contacts WHERE id=?", (lid,)).fetchone():
+        _contact(db, pn, row["name"], row["notify"])
+        db.execute("DELETE FROM contacts WHERE id=?", (lid,))
+    if row := db.execute("SELECT * FROM chats WHERE id=?", (lid,)).fetchone():
+        db.execute("""INSERT INTO chats VALUES (:pn, :name, :muted, :unread, :time) ON CONFLICT (id) DO UPDATE SET
+                      name=CASE chats.name WHEN '' THEN excluded.name ELSE chats.name END,
+                      muted=CASE chats.muted WHEN 0 THEN excluded.muted ELSE chats.muted END,
+                      unread=chats.unread + excluded.unread, time=MAX(chats.time, excluded.time)""",
+                   {**dict(row), "pn": pn})
+        db.execute("DELETE FROM chats WHERE id=?", (lid,))
+    db.execute("UPDATE OR IGNORE messages SET chat=? WHERE chat=?", (pn, lid))
+    db.execute("DELETE FROM messages WHERE chat=?", (lid,))
+    db.execute("UPDATE messages SET sender=? WHERE sender=?", (pn, lid))
+
+
+def _contact(db, jid: str, name: str = "", notify: str = "") -> None:
+    db.execute("""INSERT INTO contacts VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+                  name=CASE excluded.name WHEN '' THEN contacts.name ELSE excluded.name END,
+                  notify=CASE excluded.notify WHEN '' THEN contacts.notify ELSE excluded.notify END""",
+               (jid, clean(name, 80), clean(notify, 80)))
+
+
+def _message(db, item: dict, own: str, now: float) -> str | None:
+    """Store one message. Returns its chat when it is new."""
+    _alias(db, item["alias"])
+    chat, sender = _canonical(db, item["chat"]), _canonical(db, item["sender"])
+    if item["name"] and sender:
+        _contact(db, sender, notify=item["name"])
+    if item["time"] < now - KEEP_DAYS * 86400:
+        return None
+    if not db.execute("INSERT OR IGNORE INTO messages VALUES (?, ?, ?, ?, ?, ?)", (
+        chat, item["id"], sender, item["mine"], item["time"], item["text"],
+    )).rowcount:
+        return None
+    db.execute("INSERT OR IGNORE INTO chats (id) VALUES (?)", (chat,))
+    db.execute("UPDATE chats SET time=MAX(time, ?) WHERE id=?", (item["time"], chat))
+    if not item.get("history"):
+        # Answering from any device means that the chat was read.
+        unread = "0" if item["mine"] or chat == own else "unread + 1"
+        db.execute(f"UPDATE chats SET unread={unread} WHERE id=?", (chat,))
+    return chat
+
+
+def store(event: str, items: list[dict], now: float | None = None) -> list[dict]:
+    """Keep a batch. Returns the messages worth a notice: new, live, from a person and not muted."""
+    now = time.time() if now is None else now
+    notices = []
+    with _database() as db:
+        saved = db.execute("SELECT * FROM account").fetchone()
+        own = saved["jid"] if saved else ""
+        for item in items:
+            if event == "aliases":
+                _alias(db, item)
+            elif event == "contacts":
+                _alias(db, item["alias"])
+                _contact(db, _canonical(db, item["id"]), item["name"], item["notify"])
+            elif event == "chats":
+                _alias(db, item.get("alias"))
+                jid = _canonical(db, item["id"])
+                db.execute("INSERT OR IGNORE INTO chats (id) VALUES (?)", (jid,))
+                for key in ("muted", "unread"):
+                    if key in item:
+                        db.execute(f"UPDATE chats SET {key}=? WHERE id=?", (int(item[key]), jid))
+                if item.get("name"):
+                    db.execute("UPDATE chats SET name=? WHERE id=?", (clean(item["name"], 80), jid))
+                if item.get("time"):
+                    db.execute("UPDATE chats SET time=MAX(time, ?) WHERE id=?", (int(item["time"]), jid))
+            elif event == "deleted":
+                jid = _canonical(db, item["id"])
+                db.execute("DELETE FROM chats WHERE id=?", (jid,))
+                db.execute("DELETE FROM messages WHERE chat=?", (jid,))
+            elif event == "changes":
+                db.execute("UPDATE messages SET text=? WHERE chat=? AND id=?",
+                           (item["text"], _canonical(db, item["chat"]), item["id"]))
+            elif event == "messages":
+                chat = _message(db, item, own, now)
+                if not chat or not item["live"] or item["mine"] or chat == own or chat.endswith("@g.us"):
+                    continue
+                muted = db.execute("SELECT muted FROM chats WHERE id=?", (chat,)).fetchone()["muted"]
+                if saved and saved["notify"] and muted >= 0 and muted <= now * 1000:
+                    notices.append({"chat": chat, "name": _names(db, own)(chat), "text": item["text"]})
+        if event == "messages":
+            db.execute("DELETE FROM messages WHERE time < ?", (now - KEEP_DAYS * 86400,))
+            for chat in {_canonical(db, item["chat"]) for item in items}:
+                db.execute("""DELETE FROM messages WHERE chat=? AND id NOT IN (
+                              SELECT id FROM messages WHERE chat=? ORDER BY time DESC, rowid DESC LIMIT ?)""",
+                           (chat, chat, KEEP_MESSAGES))
+    return notices
+
+
+# --- What the user can ask for ---
+
+@dataclass(frozen=True)
+class Chat:
+    jid: str
+    name: str
+    unread: int = 0
+    time: int = 0
+
+    @property
+    def group(self) -> bool:
+        return self.jid.endswith("@g.us")
+
+    @property
+    def detail(self) -> str:
+        """Tells apart two people with the same name."""
+        if self.group:
+            return "grupo"
+        user, _, server = self.jid.partition("@")
+        return f"número terminado en {user[-4:]}" if server == "s.whatsapp.net" else "número oculto"
+
+
+@dataclass(frozen=True)
+class Message:
+    sender: str
+    mine: bool
+    time: int
+    text: str
+
+    def line(self) -> str:
+        return f"[{datetime.fromtimestamp(self.time):%d/%m %H:%M}] {self.sender}: {clean(self.text, 1500, lines=True)}"
+
+
+def _names(db, own: str):
+    def name(jid: str) -> str:
+        if jid == own:
+            return "Tú"
+        contact = db.execute("SELECT * FROM contacts WHERE id=?", (jid,)).fetchone()
+        chat = db.execute("SELECT name FROM chats WHERE id=?", (jid,)).fetchone()
+        user, _, server = jid.partition("@")
+        return ((contact and contact["name"]) or (chat and chat["name"]) or (contact and contact["notify"])
+                or ("Grupo sin nombre" if server == "g.us" else f"+{user}" if server == "s.whatsapp.net"
+                    else "Contacto sin nombre"))
+    return name
+
+
+def _own(db) -> str:
+    row = db.execute("SELECT jid FROM account").fetchone()
+    if not row:
+        raise WhatsAppError("Vincula tu WhatsApp en ⚙ → WhatsApp.")
+    return row["jid"]
+
+
+def chats(*, unread: bool = False, limit: int = 10) -> list[Chat]:
+    with _database() as db:
+        name = _names(db, _own(db))
+        where = "unread != 0" if unread else "time > 0"
+        rows = db.execute(f"SELECT * FROM chats WHERE {where} ORDER BY time DESC LIMIT ?", (limit,)).fetchall()
+        return [Chat(row["id"], name(row["id"]), max(1, row["unread"]) if row["unread"] else 0, row["time"])
+                for row in rows]
+
+
+def read(jid: str, limit: int = 15) -> list[Message]:
+    with _database() as db:
+        name = _names(db, _own(db))
+        rows = db.execute("SELECT * FROM messages WHERE chat=? ORDER BY time DESC, rowid DESC LIMIT ?",
+                          (jid, limit)).fetchall()
+        return [Message("Tú" if row["mine"] else name(row["sender"]), bool(row["mine"]), row["time"], row["text"])
+                for row in reversed(rows)]
+
+
+def find(query: str) -> tuple[list[Chat], list[Chat]]:
+    """Chats and contacts called exactly that, and those that only contain it. Never guesses between them."""
+    wanted = normalize(query).strip("¿?¡!.,;:«»\"' ")
+    if not wanted:
+        return [], []
+    exact, partial = [], []
+    with _database() as db:
+        own = _own(db)
+        name = _names(db, own)
+        for row in db.execute("""SELECT ids.id, chats.name, COALESCE(chats.time, 0) AS time FROM
+                                 (SELECT id FROM chats UNION SELECT id FROM contacts UNION SELECT jid FROM account) AS ids
+                                 LEFT JOIN chats ON chats.id = ids.id ORDER BY time DESC""").fetchall():
+            jid = row["id"]
+            label = name(jid)
+            contact = db.execute("SELECT * FROM contacts WHERE id=?", (jid,)).fetchone()
+            called = {normalize(label), *({"yo", "mi", "mi mismo", "mi misma"} if jid == own else ())}
+            # The public name is chosen by the other person: it never counts as exact.
+            public = normalize(contact["notify"]) if contact else ""
+            saved = jid == own or (contact and contact["name"]) or row["name"]
+            if wanted in called and saved:
+                exact.append(Chat(jid, label, time=row["time"]))
+            elif any(all(any(part.startswith(word) for part in text.split()) for word in wanted.split())
+                     for text in {*called, public} if text):
+                partial.append(Chat(jid, label, time=row["time"]))
+    return exact, partial
+
+
+@dataclass(frozen=True)
+class SendMessage:
+    """One text for one chat. The recipient is fixed before asking."""
+    chat: Chat
+    text: str
+    # Chosen before sending: WhatsApp drops a repeated ID, so nothing can arrive twice.
+    id: str = field(default_factory=lambda: "3EB0" + secrets.token_hex(9).upper())
+
+    def describe(self) -> tuple[str, str]:
+        return (f"¿Envío este WhatsApp a {self.chat.name}?",
+                f"Para: {self.chat.name} ({self.chat.detail})\n\n{self.text}")
+
+
+# --- The process ---
+
+def bridge_folder() -> Path:
+    return Path(os.getenv("KORE_WHATSAPP_BRIDGE") or Path(__file__).resolve().parents[2] / "integrations/whatsapp")
+
+
+def _command() -> list[str]:
+    node, folder = shutil.which("node"), bridge_folder()
+    if not node or not (folder / "node_modules/@whiskeysockets/baileys").is_dir():
+        raise WhatsAppError(DETAILS["missing"])
+    own = credentials()
+    own.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if own.is_symlink():
+        raise WhatsAppError(DETAILS["storage"])
+    own.mkdir(mode=0o700, exist_ok=True)
+    own.chmod(0o700)
+    # Third-party code: no other files, no programs and none of Kore's keys.
+    return [node, "--permission", f"--allow-fs-read={folder.resolve()}", f"--allow-fs-read={own}",
+            f"--allow-fs-write={own}", str(folder.resolve() / "bridge.mjs"), str(own)]
+
+
+async def _picture(text: str) -> str:
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "qrencode", "-t", "PNG", "-s", "6", "-m", "3", "-o", "-", stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    except OSError:
+        return ""
+    png, _ = await process.communicate(text.encode())
+    return "data:image/png;base64," + b64encode(png).decode() if png else ""
+
+
+class Bridge:
+    """Keeps the linked session alive. A failure here never reaches the rest of Kore."""
+    def __init__(self, scheduler, command=_command):
+        self.scheduler = scheduler
+        self.command = command
+        self.state = "off"
+        self.qr = ""
+        self.linking = False
+        self.stopped = False
+        self.process = None
+        self.wake = asyncio.Event()
+        self.idle = asyncio.Event()
+        self.idle.set()
+        self.waiting: dict[str, asyncio.Future] = {}
+        self.burst: list[dict] = []
+        self.closed = False  # WhatsApp confirmed the last unlink.
+        self.failures = 0
+
+    async def run(self) -> None:
+        while True:
+            self.wake.clear()
+            delay = None
+            try:
+                if not self.stopped and (self.linking or await asyncio.to_thread(account)):
+                    await self._session()
+                    if self.state not in _FINAL and not self.stopped:
+                        self.failures += 1
+                        delay = min(300, 5 * 2 ** min(self.failures, 6))
+                        self.state = "waiting"
+            except (ProviderError, OSError, ValueError, KeyError, TypeError) as exc:
+                # Never its text: it could quote a message.
+                print(f"kore: whatsapp: {type(exc).__name__}", file=sys.stderr, flush=True)
+                self.failures += 1
+                delay = min(300, 5 * 2 ** min(self.failures, 6))
+                if self.state not in _FINAL:
+                    self.state = "waiting"
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self.wake.wait(), delay)
+
+    async def _session(self) -> None:
+        try:
+            command = await asyncio.to_thread(self.command)
+        except WhatsAppError:
+            self.state, self.stopped, self.linking = "missing", True, False
+            return
+        self.idle.clear()
+        self.state = "connecting"
+        try:
+            self.process = await asyncio.create_subprocess_exec(
+                *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL, limit=LINE_LIMIT,
+                env={key: os.environ[key] for key in ("PATH", "HOME", "LANG", "TZ") if key in os.environ})
+            while line := await self.process.stdout.readline():
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    await self._event(event)
+        finally:
+            process, self.process = self.process, None
+            self.qr = ""
+            for future in self.waiting.values():
+                if not future.done():
+                    future.set_result("unknown")
+            if process:
+                with suppress(ProcessLookupError):
+                    process.terminate()
+                try:
+                    await asyncio.wait_for(process.wait(), 5)
+                except TimeoutError:
+                    process.kill()
+                    await process.wait()
+            self.idle.set()
+
+    async def _event(self, event: dict) -> None:
+        kind = event.get("event")
+        if kind == "qr":
+            self.qr = await _picture(event["qr"])
+            self.state = "qr"
+        elif kind == "result":
+            future = self.waiting.get(event.get("request"))
+            if future and not future.done():
+                future.set_result(event.get("outcome"))
+        elif kind == "state":
+            await self._state(event)
+        elif kind in {"aliases", "contacts", "chats", "deleted", "changes", "messages"}:
+            notices = await asyncio.to_thread(store, kind, event["items"])
+            if notices and not self.burst:
+                self.scheduler.spawn(self._announce())
+            self.burst += notices
+
+    async def _state(self, event: dict) -> None:
+        state = event["state"]
+        if state == "open":
+            await asyncio.to_thread(self._connected, event)
+            self.linking, self.failures, self.qr = False, 0, ""
+        elif state in _FINAL:
+            self.linking, self.stopped, self.qr = False, True, ""
+            if state == "logged_out" and self.state != "leaving":
+                await asyncio.to_thread(forget)
+            if state != "expired" and self.state != "leaving":
+                await self.scheduler.announce("WhatsApp desconectado", DETAILS[state])
+        if self.state == "leaving":
+            self.closed = state == "logged_out"
+        elif state in DETAILS:
+            self.state = state
+
+    @staticmethod
+    def _connected(event: dict) -> None:
+        jid, name = event["id"], clean(event.get("name") or "", 80)
+        with _database() as db:
+            db.execute("""INSERT INTO account VALUES (1, ?, ?, 1)
+                          ON CONFLICT (id) DO UPDATE SET jid=excluded.jid, name=excluded.name""", (jid, name))
+            if event.get("lid"):
+                _alias(db, {"lid": event["lid"], "pn": jid})
+
+    async def _announce(self) -> None:
+        await asyncio.sleep(BURST)
+        burst, self.burst = self.burst, []
+        for chat in dict.fromkeys(item["chat"] for item in burst):
+            found = [item for item in burst if item["chat"] == chat]
+            lines = [clean(item["text"], 200) for item in found[-3:]]
+            if len(found) > 3:
+                lines.insert(0, f"{len(found)} mensajes")
+            await self.scheduler.announce(f"WhatsApp · {found[0]['name']}", "\n".join(lines), NOTICE)
+
+    # --- Requests of the panel and the chat ---
+
+    def link(self) -> None:
+        """Start, or start again after a stop."""
+        self.linking = self.linking or self.state != "open"
+        self.stopped, self.failures = False, 0
+        if self.process is None:
+            self.state = "connecting"
+        self.wake.set()
+
+    async def unlink(self) -> bool:
+        """True when WhatsApp confirmed that this device is no longer linked."""
+        self.closed = False
+        self.stopped, self.linking = True, False
+        if self.process:
+            self.state = "leaving"
+            await self._write({"action": "logout"})
+            try:
+                await asyncio.wait_for(self.idle.wait(), 15)
+            except TimeoutError:
+                with suppress(ProcessLookupError, AttributeError):
+                    self.process.kill()
+                await self.idle.wait()
+        self.state = "off"
+        await asyncio.to_thread(forget)
+        return self.closed
+
+    async def _write(self, command: dict) -> None:
+        with suppress(ConnectionError, AttributeError):
+            self.process.stdin.write((json.dumps(command) + "\n").encode())
+            await self.process.stdin.drain()
+
+    async def send(self, message: SendMessage) -> str:
+        """Try once. Returns what is known about the delivery and never repeats it."""
+        if self.state != "open" or not self.process:
+            raise WhatsAppError("WhatsApp no está conectado. No envié el mensaje.")
+        request = secrets.token_hex(8)
+        future = self.waiting[request] = asyncio.get_running_loop().create_future()
+        try:
+            await self._write({"action": "send", "request": request, "chat": message.chat.jid,
+                               "text": message.text, "id": message.id})
+            outcome = await asyncio.wait_for(future, SEND_TIMEOUT)
+        except TimeoutError:
+            outcome = "unknown"
+        finally:
+            del self.waiting[request]
+        if outcome == "sent":
+            with suppress(ProviderError):  # It was sent: a local failure must not suggest repeating it.
+                await asyncio.to_thread(store, "messages", [{
+                    "id": message.id, "chat": message.chat.jid, "sender": "", "mine": True, "name": "",
+                    "time": int(time.time()), "text": message.text, "live": False, "alias": None}])
+            return f"Enviado a {message.chat.name}: «{message.text}»"
+        if outcome == "unknown":
+            return (f"No pude confirmar si el mensaje para {message.chat.name} se envió. "
+                    "Revisa el chat en tu teléfono antes de repetirlo.")
+        raise WhatsAppError("WhatsApp no está conectado. No envié el mensaje." if outcome == "offline"
+                            else "WhatsApp rechazó el mensaje. No se envió.")

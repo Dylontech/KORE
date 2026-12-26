@@ -29,6 +29,7 @@ from .observability import execution_event
 from .policy import Capability
 from .providers import ADVANCED_PROMPT, ProviderError, RoutedProvider
 from .web import search_query, web_search
+from .whatsapp import SendMessage
 from .workflows import RoutineChange, Workflow, parse_workflow
 
 
@@ -39,7 +40,7 @@ class Approval:
     proposal: Proposal | None = None
     model: str = ""  # Who wrote the proposal.
     local_action: (Launch | LaunchGroup | DesktopStep | WindowStep | RoutineChange | Workflow
-                   | CommandAction | None) = None
+                   | CommandAction | SendMessage | None) = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
     desktop_session: dict[str, str] = field(default_factory=dict)
@@ -55,6 +56,8 @@ class Approval:
             return "routine"
         if isinstance(self.local_action, CommandAction):
             return "command"
+        if isinstance(self.local_action, SendMessage):
+            return "message"
         if isinstance(self.local_action, (DesktopStep, WindowStep, Workflow)):
             return "desktop"
         if self.local_action:
@@ -63,10 +66,10 @@ class Approval:
 
     @property
     def needs_consent(self) -> bool:
-        """What still asks in sudo-only mode: root, and permissions that outlive the turn."""
+        """What still asks in sudo-only mode: root, speaking for the user, and lasting permissions."""
         if isinstance(self.local_action, CommandAction):
             return self.local_action.elevated
-        return isinstance(self.local_action, RoutineChange)
+        return isinstance(self.local_action, (RoutineChange, SendMessage))
 
     def matches(self, request_id, message, decision, token):
         if message != self.message:
@@ -256,7 +259,7 @@ class ConversationStore:
                 if not pending or not pending.matches(request_id, message, decision, approval_id):
                     raise ProviderError("approval_invalid", "Autorización inválida o vencida. Vuelve a solicitarla.")
                 session.pending = None
-                private = pending.kind == "command" and decision != "cancel"
+                private = pending.kind in {"command", "message"} and decision != "cancel"
                 if decision == "cancel":
                     result = ("Solicitud cancelada. No hice cambios.", "neutral", self.provider.name)
                 else:
@@ -356,6 +359,8 @@ class ConversationStore:
                      desktop_session) -> Turn | Approval:
         # First: «busca correos» is not a web search and «programa una alarma» is not code.
         reply = await self.assistant.handle(session.memo, message)
+        if isinstance(reply, SendMessage):
+            return Approval(request_id, message, local_action=reply)
         if reply is not None:
             return Turn(message, (reply, "neutral", self.provider.name), False, True)
         if isinstance(self.provider, RoutedProvider):
@@ -450,6 +455,9 @@ class ConversationStore:
             raise ProviderError("timeout", "Se agotó el tiempo de respuesta. Vuelve a intentarlo.") from exc
 
     async def _approved(self, pending: Approval):
+        if isinstance(pending.local_action, SendMessage):
+            reply = await self.assistant.whatsapp.send(pending.local_action)
+            return reply, "neutral", self.provider.name
         if pending.local_action:
             reply, emotion, source = await self._apply_local(pending.local_action, pending.desktop_session)
             try:

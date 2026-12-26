@@ -99,17 +99,17 @@ class Scheduler:
             await asyncio.gather(sound, return_exceptions=True)
             await (notice.close() if alarm else notice.release())
 
-    async def announce(self, title: str, body: str) -> bool:
+    async def announce(self, title: str, body: str, limit: float = NOTICE_LIMIT) -> bool:
         """An informative notice, such as new mail. False when it could not be shown."""
         notice = await self.desktop.show(title, body)
         if notice:
-            self.spawn(self._informed(notice))
+            self.spawn(self._informed(notice, limit))
         return notice is not None
 
-    async def _informed(self, notice) -> None:
+    async def _informed(self, notice, limit: float) -> None:
         sound = asyncio.create_task(self.desktop.play(MESSAGE))
         try:
-            async with asyncio.timeout(NOTICE_LIMIT):
+            async with asyncio.timeout(limit):
                 await notice.answer()
         except TimeoutError:
             pass

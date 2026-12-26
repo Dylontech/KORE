@@ -1,0 +1,10 @@
+{
+  "name": "kore-whatsapp-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Puente local entre Kore y WhatsApp",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "test": "node --test" },
+  "dependencies": { "@whiskeysockets/baileys": "7.3.1" }
+}

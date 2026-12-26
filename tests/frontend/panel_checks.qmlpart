@@ -607,6 +607,18 @@
                 check(!savingSettings && !errorMessage && initiativeSettings.enabled && !initiativeSettings.breaks)
                 check(panelIpc.say("prueba", 0) === "ok" && speaker.speaking && panelIpc.say("otra", 0) === "busy")
                 speaker.stop()
+                settingsDialog.open()
+                break
+            case 104:
+                settingsTabs.itemAt(5).click()
+                check(whatsappForm.visible && !initiativeForm.visible && !whatsappForm.linked && !whatsappForm.active)
+                check(!settingsDialog.standardButton(Dialog.Ok).enabled)
+                whatsappForm.linkRequested()  // The test folder has no bridge: it must fail quietly.
+                break
+            case 105:
+                if (whatsappSettings.state !== "missing") { step--; transport().whatsapp(); return }
+                check(whatsappForm.saved.detail.includes("npm ci") && !whatsappForm.active)
+                settingsDialog.close()
                 console.log("PANEL_OK")
                 Qt.quit()
             }

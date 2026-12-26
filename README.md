@@ -321,6 +321,44 @@ contraseña de aplicación tendría un acceso amplio al correo. Puedes revocarla
 posteriores y se muestra sin enlaces. Un recordatorio sugerido solo se crea si envías `crea el recordatorio 1`.
 Si consultas correos en un chat guardado, la respuesta queda en el historial local sin cifrar.
 
+### WhatsApp
+
+Kore se vincula a tu cuenta como un dispositivo más, igual que WhatsApp Web.
+
+> **Riesgo:** WhatsApp no ofrece una API para cuentas personales. Kore usa
+> [Baileys](https://github.com/WhiskeySockets/Baileys), una biblioteca no oficial contraria a sus términos.
+> WhatsApp podría bloquear tu número y no hay forma de garantizar lo contrario.
+
+1. Instala el puente. Necesitas Node 22.13 o posterior y `qrencode`:
+
+   ```bash
+   cd integrations/whatsapp && npm ci --ignore-scripts
+   ```
+
+2. En **⚙ → WhatsApp** pulsa **Vincular** y escanea el código desde **WhatsApp → Dispositivos vinculados**.
+   El historial reciente llega una sola vez, durante los primeros minutos.
+
+- Sin IA: `mis whatsapps`, `¿tengo whatsapps nuevos?`, `lee el whatsapp de Ana`, `lee el whatsapp 2`.
+- Enviar tu texto exacto: `responde a Ana: voy en camino`, `dile a Ana por whatsapp que ya llegué`,
+  `responde al whatsapp 2: gracias`.
+- Con la API para tareas avanzadas o, si no hay, la del chat: `resume el whatsapp de Ana` envía hasta 50 mensajes de
+  ese chat; `redacta una respuesta para Ana diciendo que no puedo`, hasta 20.
+
+**Kore pide permiso antes de cada envío**, también en el modo solo sudo. Revisa el destinatario y el texto. Si el
+nombre coincide con varias personas, pregunta. Si no puede confirmar un envío, lo dice y no lo repite. No contesta por
+su cuenta, no envía archivos y no escribe a números que no estén en tus chats o contactos.
+
+**Privacidad y límites:** avisa solo de mensajes de personas en chats no silenciados. Leer en Kore no marca el chat
+como leído. Los mensajes se guardan sin cifrar en `~/.local/share/kore/whatsapp.sqlite3` (modo `0600`), hasta 30 días y
+200 por chat; las credenciales, en `~/.local/share/kore/whatsapp/`. Quien copie esa carpeta puede usar tu cuenta: no la
+incluyas en copias de seguridad compartidas. El contenido de un mensaje no ejecuta acciones ni pasa a mensajes
+posteriores. Si consultas WhatsApp en un chat guardado, la respuesta queda en su historial local. No se descargan
+fotos, audios ni documentos. **Desvincular** cierra la sesión y borra las credenciales y los mensajes de este equipo.
+
+El puente se ejecuta con el modelo de permisos de Node: solo accede a su código y a sus credenciales, no puede
+iniciar programas y no recibe tus claves. Al actualizar Baileys, revisa sus avisos de seguridad y comprueba que
+`relayMessage` siga admitiendo `awaitServerAck`, una opción no documentada de la que depende la confirmación de envío.
+
 ### Abrir programas localmente
 
 Prueba «Kore, ¿puedes abrir Steam?», «abre otra terminal», «abre una nueva instancia

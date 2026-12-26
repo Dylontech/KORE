@@ -9,6 +9,8 @@ from .initiative import Initiative
 from .providers import ExternalProvider, ProviderError, RoutedProvider
 from .reminders import MissingTime, ReminderError, Words, repetition, spoken
 from .scheduler import SNOOZE, Scheduler
+from .whatsapp import Bridge, SendMessage
+from .whatsapp_commands import Commands
 
 _KIND = r"(?P<kind>recordatorios?|alarmas?)"
 _LIST = re.compile(rf"(?:(?:cuales son|muestra(?:me)?|lista|dime|ver|que|tengo) )*(?:mis )?{_KIND}(?: (?:tengo|pendientes|hay))*")
@@ -44,9 +46,13 @@ class Assistant:
         self.scheduler = scheduler or Scheduler()
         self.watcher = mail.Watcher(self.scheduler)
         self.initiative = Initiative(self)
+        self.whatsapp = Bridge(self.scheduler)
+        self.messaging = Commands(provider, self.whatsapp)
 
-    async def handle(self, memo: dict, message: str) -> str | None:
-        """Reply to a reminder command, or None to let the chat continue. memo is per session."""
+    async def handle(self, memo: dict, message: str) -> str | SendMessage | None:
+        """Reply to a personal command, or None to let the chat continue. memo is per session.
+
+        A message to send is only a proposal: the caller must ask for permission."""
         waiting = memo.pop("reminder", None)
         plain = re.sub(r"^(?:oye )?kore (?=.)", "", Words(message).plain)
         if waiting:
@@ -76,6 +82,8 @@ class Assistant:
         if (reply := await self._suggestions(plain)) is not None:
             return reply
         if (reply := await self._mail(memo, message, plain)) is not None:
+            return reply
+        if (reply := await self.messaging.handle(memo, message, plain)) is not None:
             return reply
         try:
             draft = reminders.parse(message, self.scheduler.clock())
