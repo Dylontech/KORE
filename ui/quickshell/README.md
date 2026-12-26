@@ -30,12 +30,21 @@ hl.window_rule({ match = { title = "^Kore.*$" }, no_blur = false })
 ## Avatar y futuro modelo 3D
 
 `AvatarStage.qml` dibuja el avatar detrás del chat y no recibe clics ni teclado.
-Ahora carga `HologramCore.qml`, un núcleo 2D provisional. Cualquier sustituto debe ser
+Ahora carga `AsciiAvatar.qml`, que dibuja a Kore con caracteres. Parpadea, mueve la boca
+con un ritmo aproximado mientras habla y cambia de color según el estado. El dibujo está en
+`KoreArt.js`; para regenerarlo desde la raíz con otra imagen frontal (necesita ImageMagick):
+
+```bash
+python tools/ascii_avatar.py "2D/kore frontal.png" ui/quickshell/KoreArt.js
+```
+
+El encuadre y los rasgos dibujados a mano, como ojos y boca, son constantes de ese script,
+ajustadas a la imagen actual. Cualquier sustituto debe ser
 un `Item` con estas propiedades:
 
 | Propiedad | Valor |
 |---|---|
-| `mood` | `idle`, `listening`, `thinking`, `approval` u `offline` |
+| `mood` | `idle`, `listening`, `thinking`, `speaking`, `approval` u `offline` |
 | `running` | `false` con el panel oculto: detén animaciones y dibujo |
 | `colors` | El `Theme` del panel |
 
@@ -43,10 +52,10 @@ Para añadir un modelo:
 
 1. Instala `qt6-quick3d` y convierte el GLB con `/usr/lib/qt6/bin/balsam modelo.glb`.
 2. Crea `Avatar3D.qml` con un `View3D` de fondo transparente que cumpla el contrato.
-3. En `shell.qml`, añade `source: Qt.resolvedUrl("Avatar3D.qml")` a `AvatarStage`.
+3. En `shell.qml`, cambia el `source` de `AvatarStage` a `Qt.resolvedUrl("Avatar3D.qml")`.
 
 Si el archivo no carga, por ejemplo porque falta `qt6-quick3d`, se muestra el núcleo
-2D y el chat sigue funcionando.
+2D de `HologramCore.qml` y el chat sigue funcionando.
 
 ## Voz opcional
 

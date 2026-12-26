@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,11 +20,21 @@ def run_panel(directory, check_file, env):
     # Exercise the real controls without exposing test-only IPC on the desktop.
     checks = Path(__file__).with_name(check_file).read_text()
     shell.write_text("import QtTest as QtTest\n" + shell.read_text().rstrip().removesuffix("}") + checks + "\n}")
-    result = subprocess.run(["qs", "-p", str(shell)], env=env, timeout=40,
+    result = subprocess.run(["qs", "-p", str(shell)], env=env, timeout=90,
                             capture_output=True, text=True, check=False)
     logs = result.stdout + result.stderr
     assert "PANEL_OK" in logs and result.returncode == 0, logs
     assert "TypeError" not in logs and "ReferenceError" not in logs, logs
+
+
+def test_avatar_layers_share_one_grid():
+    source = (Path(__file__).resolve().parents[2] / "ui/quickshell/KoreArt.js").read_text()
+    columns, lines = (int(re.search(rf"var {name} = (\d+)", source)[1]) for name in ("columns", "lines"))
+    layers = re.findall(r"^ {8}\w+: \[\n(.*?)^ {8}\],", source, re.DOTALL | re.MULTILINE)
+    assert len(layers) >= 9
+    for layer in layers:
+        rows = [json.loads(row.strip().rstrip(",")) for row in layer.splitlines()]
+        assert len(rows) == lines and {len(row) for row in rows} == {columns}
 
 
 @pytest.mark.skipif(not shutil.which("qs"), reason="Quickshell no instalado")

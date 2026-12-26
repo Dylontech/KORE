@@ -139,6 +139,7 @@ Window {
     }
     readonly property bool busy: pending || (!useMock && cli.busy)
     readonly property string avatarMood: approvalToken ? "approval" : pending ? "thinking"
+        : speaker.speaking ? "speaking"
         : voice.listening && voice.mode === "dictate" ? "listening" : serviceAvailable ? "idle" : "offline"
     readonly property bool canRetry: retryingService || (messages.count > 0 && messages.get(messages.count - 1).error)
     property string pendingRequestId: ""
@@ -569,6 +570,7 @@ Window {
     }
 
     AvatarStage {
+        source: Qt.resolvedUrl("AsciiAvatar.qml")
         id: avatarStage
         anchors.fill: parent
         colors: theme
@@ -688,7 +690,9 @@ Window {
                 id: emptyChatLabel
                 Layout.fillWidth: true
                 text: savedId ? "Este chat está vacío" : "¿En qué trabajamos hoy?"
-                color: theme.muted
+                color: theme.text
+                padding: 6
+                background: Rectangle { color: theme.window; radius: theme.radius }  // Over the avatar.
                 horizontalAlignment: Text.AlignHCenter
                 font.family: theme.mono
                 font.pixelSize: 17

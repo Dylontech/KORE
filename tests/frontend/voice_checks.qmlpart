@@ -104,12 +104,16 @@
                 // Kore reads the answer to a dictation with the microphone paused.
                 if (speaker.speaking) {
                     check(voice.mode === "pause" && silenceButton.visible && !manualMicButton.enabled)
+                    check(avatarStage.avatar.mood === "speaking")
                     if (++spokenTicks === 8) silenceButton.click()
                     check(spokenTicks < 30)
                     --step
                     break
                 }
                 check(spokenTicks >= 8 && !silenceButton.visible)
+                check(avatarStage.avatar.mood === "idle" && !avatarStage.avatar.mouthOpen)
+                // The drawing itself, not the fallback.
+                check(avatarStage.avatar.nextBlink > 0 && avatarStage.avatar.running)
                 composer.text = "dictado manual"
                 manualMicButton.click()
                 break
@@ -129,7 +133,7 @@
                     break
                 }
                 window.visible = false
-                check(!voice.listening && !voice.manualPending)
+                check(!voice.listening && !voice.manualPending && !avatarStage.avatar.running)
                 break
             case 12:
                 if (speaker.speaking) {
