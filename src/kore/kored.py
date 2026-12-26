@@ -10,6 +10,7 @@ import uvicorn
 from .api import create_app
 from .config import load_settings
 from .providers import FakeProvider, RoutedProvider
+from .whatsapp_window import remove_leftovers
 
 
 def terminate(_signal, _frame):
@@ -41,6 +42,7 @@ def main() -> None:
                     socket_path.unlink()
                 else:
                     raise SystemExit("Kore ya está en ejecución.")
+        remove_leftovers()
         provider = RoutedProvider(FakeProvider(), None)
         provider.configure(settings)
         config = uvicorn.Config(create_app(provider), log_level="warning")

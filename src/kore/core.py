@@ -149,6 +149,8 @@ class ConversationStore:
 
     def _forget_whatsapp(self) -> None:
         """Lists, questions and messages to send belong to an account that is gone."""
+        self.assistant.notices.clear()
+        self.assistant.windows.clear()
         self.assistant.voice.stop()
         for session in self.sessions.values():
             session.memo.pop("whatsapp", None)

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  audioOf, collect, convertChange, convertChat, convertContact, convertGroupRead, convertMessage, convertRead, convertRemoved, encode,
-  MAX_TEXT, textOf
+  collect, convertChange, convertChat, convertContact, convertGroupRead, convertMessage, convertRead, convertRemoved, encode,
+  LIMITS, MAX_TEXT, mediaOf, textOf
 } from './convert.mjs'
 
 const PN = '5215550001111@s.whatsapp.net'
@@ -81,16 +81,20 @@ test('mutes use one unit and the history does not undo them', () => {
   assert.equal(convertChat({ id: PN, muteEndTime: { toString: () => '18446744073709551615' } }, true).muted, -1)
 })
 
-test('only live voice messages of a person can be downloaded later', () => {
-  const audioMessage = { mediaKey: new Uint8Array([1, 2]), directPath: '/v/x', url: 'https://mmg.whatsapp.net/v/x', seconds: 20 }
-  const item = { key: { id: 'A', remoteJid: PN }, message: { audioMessage } }
-  assert.deepEqual(convertMessage(item, true).media,
-    { url: audioMessage.url, directPath: '/v/x', mediaKey: 'AQI=', seconds: 20 })
-  assert.equal('media' in convertMessage(item, false), false)
-  assert.equal('media' in convertMessage({ ...item, key: { ...item.key, fromMe: true } }, true), false)
-  assert.equal(audioOf({ viewOnceMessageV2: { message: { audioMessage } } }), null)
-  assert.equal(audioOf({ audioMessage: { ...audioMessage, mediaKey: null } }), null)
-  assert.equal(audioOf({ conversation: 'hola' }), null)
+test('files of a person can be downloaded later, except those to be seen once', () => {
+  const file = { mediaKey: new Uint8Array([1, 2]), directPath: '/v/x', url: 'https://mmg.whatsapp.net/v/x' }
+  const of = (message, remoteJid = PN) => convertMessage({ key: { id: 'A', remoteJid }, message }, true).media
+  assert.deepEqual(of({ audioMessage: { ...file, seconds: 20 } }),
+    { kind: 'audio', url: file.url, directPath: '/v/x', mediaKey: 'AQI=', seconds: 20 })
+  assert.equal(of({ imageMessage: { ...file, jpegThumbnail: new Uint8Array(9) } }).thumb, undefined)
+  assert.equal(of({ videoMessage: { ...file, jpegThumbnail: new Uint8Array([255]) } }).thumb, '/w==')
+  assert.equal(of({ ephemeralMessage: { message: { stickerMessage: file } } }).kind, 'sticker')
+  assert.equal(of({ audioMessage: file }, '123@g.us'), undefined)
+  for (const message of [
+    { viewOnceMessageV2: { message: { imageMessage: file } } }, { imageMessage: { ...file, viewOnce: true } },
+    { stickerMessage: { ...file, isLottie: true } }, { imageMessage: { ...file, fileLength: LIMITS.image + 1 } },
+    { imageMessage: { ...file, mediaKey: null } }, { documentMessage: file }, { conversation: 'hola' }, null
+  ]) assert.equal(mediaOf(message), null)
 })
 
 test('a download is complete or fails', async () => {
@@ -99,7 +103,7 @@ test('a download is complete or fails', async () => {
     if (broken) throw new Error('mac')
     yield Buffer.from('def')
   }
-  assert.equal((await collect(stream())).toString(), 'abcdef')
+  assert.equal((await collect(stream(), 6)).toString(), 'abcdef')
   await assert.rejects(collect(stream(), 5), error => error.large === true)
-  await assert.rejects(collect(stream(true)), /mac/)
+  await assert.rejects(collect(stream(true), 6), /mac/)
 })

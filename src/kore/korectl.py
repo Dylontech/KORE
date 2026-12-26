@@ -18,7 +18,7 @@ def _socket() -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="korectl")
-    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "settings", "save-settings", "save-stt", "save-permissions", "save-mail", "save-initiative", "whatsapp", "save-whatsapp", "models", "voice", "speak", "converse", "hush"))
+    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "settings", "save-settings", "save-stt", "save-permissions", "save-mail", "save-initiative", "whatsapp", "save-whatsapp", "models", "voice", "speak", "converse", "hush", "whatsapp-chat", "whatsapp-media"))
     args = parser.parse_args()
     if args.operation == "voice":
         from . import voice
@@ -34,7 +34,7 @@ def main() -> None:
         return
     try:
         transport = httpx.HTTPTransport(uds=str(_socket()))
-        timeout = CHAT_BRIDGE_TIMEOUT if args.operation == "chat" else 65
+        timeout = CHAT_BRIDGE_TIMEOUT if args.operation in {"chat", "whatsapp-media"} else 65
         with httpx.Client(transport=transport, base_url="http://kore", timeout=timeout) as client:
             if args.operation == "health":
                 response = client.get("/v1/health")
@@ -46,7 +46,7 @@ def main() -> None:
                 line = sys.stdin.readline(1_000_001)
                 if not line or len(line) > 1_000_000:
                     raise ValueError("Se esperaba una línea JSON válida.")
-                endpoint = "/v1/" + args.operation.removeprefix("save-")
+                endpoint = "/v1/" + args.operation.removeprefix("save-").replace("whatsapp-", "whatsapp/")
                 method = client.put if args.operation.startswith("save-") else client.post
                 response = method(endpoint, content=line, headers={"content-type": "application/json"})
             print(json.dumps(response.json(), ensure_ascii=False, separators=(",", ":")))

@@ -105,6 +105,10 @@ for line in sys.stdin:
     with open(sys.argv[1], "a") as log: log.write(line)
     if command["action"] == "logout":
         emit(event="state", state="logged_out"); break
+    if command["action"] == "media":
+        for data in ("YWJj", "ZGVm"): emit(event="part", request=command["request"], data=data)
+        emit(event="result", request=command["request"], outcome="media", size=6 if command["media"]["kind"] == "image" else 7)
+        continue
     if command["text"] == "cae": sys.exit(1)
     if command["text"] == "cierra": emit(event="state", state="logged_out"); break
     if command["text"] != "calla": emit(event="result", request=command["request"], outcome=command["text"])
@@ -172,13 +176,23 @@ async def test_session_closed_from_the_phone_does_not_retry(bridge):
     assert bridge.desktop.shown[-1][0] == "WhatsApp desconectado"
 
 
-async def test_burst_is_one_notice(bridge, monkeypatch):
-    monkeypatch.setattr(whatsapp, "BURST", 0.05)
-    for text in ("uno", "dos", "https://malo.example/x", "cuatro"):
-        await bridge._event({"event": "messages", "items": [message(text, name="Ana")]})
-    await until(lambda: bridge.desktop.shown)
-    title, body, *_ = bridge.desktop.shown[0]
-    assert title == "WhatsApp · Ana" and body == "4 mensajes\ndos\n[enlace omitido]\ncuatro"
+async def test_reads_elsewhere_and_files_come_through_the_bridge(bridge):
+    told = []
+
+    async def elsewhere(chat):
+        told.append(chat)
+    bridge.elsewhere = elsewhere
+    await bridge._event({"event": "messages", "items": [
+        message("hola", id="U"), message("viejo", LUIS, mine=True, live=False, history=True)]})
+    await bridge._event({"event": "chats", "items": [{"id": LUIS, "unread": 0, "time": NOW, "alias": None}]})
+    assert told == []  # The history says nothing about now.
+    await bridge._event({"event": "reads", "items": [{"id": "U", "chat": ANA}]})
+    await bridge._event({"event": "messages", "items": [message("voy", LUIS, mine=True, live=False)]})
+    assert told == [ANA, LUIS] and not whatsapp.unread(ANA)
+    assert await bridge.media({"kind": "image", "mediaKey": "AQI="}) == b"abcdef"
+    with pytest.raises(whatsapp.WhatsAppError, match="No pude descargar"):
+        await bridge.media({"kind": "video", "mediaKey": "AQI="})  # Incomplete.
+    assert not bridge.parts
 
 
 async def test_missing_bridge_stops_quietly(monkeypatch, tmp_path):

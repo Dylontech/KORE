@@ -41,6 +41,8 @@ from .contracts import (
     SpeechOutputSettings,
     SpeechResponse,
     SpeechUpdate,
+    WhatsAppChat,
+    WhatsAppMedia,
     WhatsAppResponse,
     WhatsAppUpdate,
 )
@@ -227,6 +229,8 @@ def create_app(provider) -> FastAPI:
             await asyncio.to_thread(whatsapp.set_notify, request.notify, request.voice)
             if not request.notify or request.voice is False:
                 store.assistant.voice.stop()
+            if not request.notify:
+                store.assistant.notices.clear()
         elif request.action == "hush":
             store.assistant.voice.stop()
         else:
@@ -234,6 +238,20 @@ def create_app(provider) -> FastAPI:
                 warning = ("Borré los datos de este equipo, pero WhatsApp no confirmó el cierre. "
                            "Quita «Kore» en tu teléfono, en Dispositivos vinculados.")
         return {"ok": True, "whatsapp": await public_whatsapp(), "warning": warning}
+
+    @app.post("/v1/whatsapp/chat")
+    async def whatsapp_chat(request: WhatsAppChat):
+        windows = store.assistant.windows
+        if request.close:
+            windows.close(request.token)
+            return {"ok": True}
+        sent, reason = await windows.send(request.token, request.text) if request.text is not None else (None, "")
+        return {"ok": True, "sent": sent, "reason": reason, "chat": await windows.view(request.token)}
+
+    @app.post("/v1/whatsapp/media")
+    async def whatsapp_media(request: WhatsAppMedia):
+        return {"ok": True, "message": request.message,
+                "media": await store.assistant.windows.media(request.token, request.message)}
 
     @app.post("/v1/models", response_model=ModelsResponse)
     async def list_models(request: ModelsRequest):

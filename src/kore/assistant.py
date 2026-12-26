@@ -11,7 +11,9 @@ from .reminders import MissingTime, ReminderError, Words, repetition, spoken
 from .scheduler import SNOOZE, Scheduler
 from .whatsapp import Bridge, SendMessage
 from .whatsapp_commands import Commands
+from .whatsapp_notices import Notices
 from .whatsapp_voice import Conversations
+from .whatsapp_window import Windows
 
 _KIND = r"(?P<kind>recordatorios?|alarmas?)"
 _LIST = re.compile(rf"(?:(?:cuales son|muestra(?:me)?|lista|dime|ver|que|tengo) )*(?:mis )?{_KIND}(?: (?:tengo|pendientes|hay))*")
@@ -48,9 +50,16 @@ class Assistant:
         self.watcher = mail.Watcher(self.scheduler)
         self.initiative = Initiative(self)
         self.whatsapp = Bridge(self.scheduler)
-        self.voice = Conversations(self.whatsapp, self.initiative.silenced)
-        self.whatsapp.tell = self.voice.add
+        self.windows = Windows(self.whatsapp)
+        self.voice = Conversations(self.whatsapp, self.initiative.silenced, self.open_whatsapp)
+        self.notices = Notices(self.scheduler, self.open_whatsapp, self.windows.watching)
+        self.notices.tell, self.notices.hush = self.voice.add, self.voice.drop
+        self.whatsapp.arrived, self.whatsapp.elsewhere = self.notices.add, self.notices.elsewhere
         self.messaging = Commands(provider, self.whatsapp)
+
+    async def open_whatsapp(self, chat: str, name: str) -> None:
+        self.notices.drop(chat)
+        await self.windows.start(chat, name)
 
     async def handle(self, memo: dict, message: str) -> str | SendMessage | None:
         """Reply to a personal command, or None to let the chat continue. memo is per session.

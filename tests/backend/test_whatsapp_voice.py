@@ -46,9 +46,9 @@ class Bridge:
         self.sent.append((message.chat.jid, message.text))
         return f"Enviado a {message.chat.name}"
 
-    async def audio(self, media):
+    async def media(self, media):
         if media["seconds"] > 60:
-            raise whatsapp.WhatsAppError("Ese audio es demasiado grande.")
+            raise whatsapp.WhatsAppError("Ese archivo es demasiado grande.")
         return b"OggS"
 
 
@@ -65,15 +65,18 @@ def talk(tmp_path, monkeypatch):
     log.touch()
 
     class Talk:
-        bridge, answers, held, busy, quiet = Bridge(), [], [], 0, False
+        bridge, answers, held, busy, quiet, windows, answer = Bridge(), [], [], 0, False, [], "ok"
 
         def __init__(self):
             async def panel(_session, seconds):
                 self.held.append(seconds)
                 self.busy -= 1
-                return "busy" if self.busy >= 0 else "ok"
+                return "busy" if self.busy >= 0 else self.answer
+
+            async def opened(chat, _name):
+                self.windows.append(chat)
             self.voice = whatsapp_voice.Conversations(
-                self.bridge, lambda: self.quiet,
+                self.bridge, lambda: self.quiet, opened,
                 lambda: [sys.executable, str(script), str(log), json.dumps(self.answers)], panel)
 
         def arrive(self, *items):
@@ -93,7 +96,7 @@ def talk(tmp_path, monkeypatch):
 
         def said(self):
             return [c["text"] for c in self.commands() if c["action"] == "say"]
-    Talk.held = []
+    Talk.held, Talk.windows = [], []
     return Talk()
 
 
@@ -103,8 +106,9 @@ def voice_note(seconds=20):
 
 
 async def test_hear_and_answer(talk):
-    said = await talk.tell(message("¿Vienes a cenar?"), answers=["yes", "yes", "Voy en camino", "send"])
-    assert said == ["Ana López te envió un mensaje. ¿Quieres oírlo?", "¿Vienes a cenar?", "¿Quieres responder?",
+    said = await talk.tell(message("¿Vienes a cenar?"), answers=["hear", "dictate", "Voy en camino", "send"])
+    assert said == ["Ana López te mandó un mensaje. ¿Lo leo, lo abro o nada?", "¿Vienes a cenar?",
+                    "¿Quieres responder, abrirlo o nada?",
                     "Dime tu mensaje.", "Para Ana López: «Voy en camino». Di envíalo, repetir o cancelar.", "Enviado."]
     assert talk.bridge.sent == [(ANA, "Voy en camino")]
     assert talk.held[-1] == 0 and all(talk.held[:-1])  # The panel gets its microphone back.
@@ -112,16 +116,16 @@ async def test_hear_and_answer(talk):
 
 async def test_audio_is_played_only_after_a_yes(talk, tmp_path):
     said = await talk.tell(voice_note(), answers=["no"])
-    assert said == ["Ana López te envió un audio de 20 segundos. ¿Quieres reproducirlo?"]
-    await talk.tell(voice_note(), answers=["yes", "no"])
+    assert said == ["Ana López te mandó un audio de 20 segundos. ¿Lo reproduzco, lo abro o nada?"]
+    await talk.tell(voice_note(), answers=["hear", "no"])
     assert [c["action"] for c in talk.commands()].count("play") == 1
     assert not list((tmp_path / "kore").iterdir())
-    assert "demasiado grande" in (await talk.tell(voice_note(90), answers=["yes", "no"]))[-2]
+    assert "demasiado grande" in (await talk.tell(voice_note(90), answers=["hear", "no"]))[-2]
 
 
 @pytest.mark.parametrize("answers", [
-    [], ["", ""], ["no"], ["yes", "no"], ["yes", "", ""], ["yes", "yes", "Hola", "no"], ["yes", "yes", "Hola", "", ""],
-    ["yes", "yes", "", "", ""], ["mute"],
+    [], ["", ""], ["no"], ["hear", "no"], ["hear", "", ""], ["hear", "dictate", "Hola", "no"],
+    ["hear", "dictate", "Hola", "", ""], ["hear", "dictate", "", "", ""], ["mute"], ["open"], ["hear", "open"],
 ])
 async def test_silence_and_doubt_send_nothing(talk, answers):
     await talk.tell(message("hola"), answers=answers)
@@ -133,7 +137,7 @@ def test_a_plain_yes_does_not_send():
 
 
 async def test_repeat_replaces_the_text(talk):
-    await talk.tell(message("hola"), answers=["yes", "yes", "Mal", "repeat", "Bien", "send"])
+    await talk.tell(message("hola"), answers=["hear", "dictate", "Mal", "repeat", "Bien", "send"])
     assert talk.bridge.sent == [(ANA, "Bien")]
 
 
@@ -150,7 +154,32 @@ async def test_several_people_take_turns_and_deleted_messages_are_not_read(talk)
     talk.arrive(message("hola", LUIS))
     whatsapp.store("removed", [{"id": gone["id"], "chat": ANA}])
     await talk.end()
-    assert [text.split("te envió")[1].split(".")[0] for text in talk.said()] == [" 2 mensajes", " un mensaje"]
+    assert [text.split("te mandó")[1].split(".")[0] for text in talk.said()] == [" 2 mensajes", " un mensaje"]
+
+
+async def test_opening_instead_of_listening(talk):
+    await talk.tell(message("uno"), message("dos"), answers=["open"])
+    assert talk.windows == [ANA] and talk.said() == ["Ana López te mandó 2 mensajes. ¿Los leo, los abro o nada?"]
+    await talk.tell(message("foto"), answers=["hear", "open"])
+    assert talk.windows == [ANA, ANA]
+
+
+async def test_without_a_panel_it_does_not_offer_a_window(talk):
+    talk.answer = ""
+    said = await talk.tell(message("hola"), answers=["hear", "no"])
+    assert said[0].endswith("¿Quieres oírlo?") and said[2] == "¿Quieres responder?" and not talk.windows
+    assert all("abrir" not in c["words"] for c in talk.commands() if c["action"] == "choose")
+
+
+@pytest.mark.parametrize("unasked", [True, False])
+async def test_a_chat_attended_elsewhere_gives_way_to_the_next(talk, unasked):
+    talk.answers = ["hang"]
+    talk.arrive(message("hola"), message("hey", LUIS))
+    await until(lambda: any(c["action"] == "choose" for c in talk.commands()))
+    talk.answers = ["no"]
+    talk.voice.drop(ANA, unasked)
+    await until(lambda: len(talk.said()) == 2 and talk.voice.task is None)
+    assert "se hace llamar" not in talk.said()[0] and "un mensaje" in talk.said()[1]
 
 
 async def test_silencing_ends_it_at_once(talk):
@@ -176,10 +205,11 @@ async def test_it_stays_quiet_when_it_would_disturb(talk, monkeypatch):
 def test_only_certain_answers_count():
     def heard(text, conf=1.0):
         return {"text": text, "result": [{"word": w, "conf": conf} for w in text.split()]}
-    assert converse._meaning(heard("sí"), whatsapp_voice.YES_NO) == "yes"
-    assert converse._meaning(heard("ahora no"), whatsapp_voice.YES_NO) == "no"
+    assert converse._meaning(heard("sí"), whatsapp_voice.HEAR) == "hear"
+    assert converse._meaning(heard("ábrelo"), whatsapp_voice.REPLY) == "open"
+    assert converse._meaning(heard("envíalo", 0.8), whatsapp_voice.SEND) == ""
     for doubtful in (heard("sí", 0.7), heard("sí no"), heard("[unk] sí"), {"text": "sí"}, {}):
-        assert converse._meaning(doubtful, whatsapp_voice.YES_NO) == ""
+        assert converse._meaning(doubtful, whatsapp_voice.HEAR) == ""
 
 
 async def test_older_database_and_setting():

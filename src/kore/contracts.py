@@ -131,6 +131,18 @@ class WhatsAppUpdate(StrictModel):
     voice: StrictBool | None = None  # Older clients leave it unchanged.
 
 
+class WhatsAppChat(StrictModel):
+    """A window on one chat. The token says which one."""
+    token: str = Field(min_length=1, max_length=64)
+    text: str | None = Field(None, max_length=4000)
+    close: StrictBool = False
+
+
+class WhatsAppMedia(StrictModel):
+    token: str = Field(min_length=1, max_length=64)
+    message: str = Field(min_length=1, max_length=128)
+
+
 class InitiativeSettings(StrictModel):
     enabled: StrictBool
     games: StrictBool

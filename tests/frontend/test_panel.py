@@ -186,3 +186,43 @@ else:
                    PATH=temp + os.pathsep + os.environ["PATH"])
         run_panel(directory, "voice_checks.qmlpart", env)
         assert (directory / "spoken").read_text() == "cancelada 0.5\nprueba 1\n"
+
+
+@pytest.mark.skipif(not shutil.which("qs") or not shutil.which("ffmpeg"), reason="Quickshell o ffmpeg no instalado")
+def test_whatsapp_reply_window():
+    with TemporaryDirectory() as temp:
+        directory = Path(temp)
+        for name, *options in (("f.jpg", "-frames:v", "1"), ("s.webp", "-c:v", "libwebp_anim", "-loop", "0")):
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=320x240:d=0.5:r=4", *options,
+                            str(directory / name)], check=True, timeout=20)
+        (directory / "korectl").write_text(f"#!{sys.executable}\n" + """
+import json, pathlib, sys
+here = pathlib.Path(__file__).parent
+operation = sys.argv[1]
+if operation not in ("whatsapp-chat", "whatsapp-media"):
+    print(json.dumps({"ok": True, "api_version": 1, "provider": "fake"})); sys.exit()
+request = json.loads(sys.stdin.readline())
+if operation == "whatsapp-media":
+    kind, name, moves = {"F": ("image", "f.jpg", False), "S": ("sticker", "s.webp", True),
+                         "A": ("audio", "a.ogg", False)}[request["message"]]
+    print(json.dumps({"ok": True, "media": {"kind": kind, "path": str(here / name), "moves": moves}})); sys.exit()
+sent, reason, log = None, "", here / "sent"
+if request.get("text") == "falla": sent, reason = False, "No pude confirmar"
+elif request.get("text"): sent = True; log.write_text(request["text"])
+def item(id, text, kind="", mine=False, at=0):
+    return {"id": id, "mine": mine, "time": 1700000000 + at, "text": text, **({"kind": kind, "seconds": 20} if kind else {})}
+messages = [item("T", "Hola <b>¿vienes?</b>"), item("F", "[foto] En la playa", "image"), item("S", "[sticker]", "sticker"),
+            item("A", "[audio]", "audio"), item("V", "[video]", "video")]
+if log.exists(): messages.append(item("M", log.read_text(), mine=True))
+print(json.dumps({"ok": True, "sent": sent, "reason": reason, "chat": {
+    "name": "Ana", "detail": "número terminado en 2222", "online": True, "messages": messages}}))
+""")
+        (directory / "pw-play").write_text("#!/bin/sh\nexec sleep 20\n")
+        for name in ("korectl", "pw-play"):
+            (directory / name).chmod(0o700)
+        shot = os.environ.get("TEST_SHOT", str(directory / "shot.png"))
+        env = dict(os.environ, XDG_RUNTIME_DIR=temp, XDG_CONFIG_HOME=temp, XDG_DATA_HOME=temp, TEST_SHOT=shot,
+                   QT_QPA_PLATFORM="offscreen", KORE_UI_MOCK="0", KORE_START_HIDDEN="0",
+                   PATH=os.pathsep.join([temp, os.environ["PATH"]]))
+        run_panel(directory, "reply_checks.qmlpart", env)
+        assert Path(shot).stat().st_size

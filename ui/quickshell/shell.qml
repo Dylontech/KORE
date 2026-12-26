@@ -68,15 +68,21 @@ Window {
         // The microphone stays paused meanwhile, so Kore does not hear itself.
         function say(text: string, volume: real): string {
             if (window.useMock) return "mock"
-            if (holding.running || speaker.speaking || (voice.listening && voice.mode === "dictate")) return "busy"
+            if (holding.running || replyWindow.playing || speaker.speaking || (voice.listening && voice.mode === "dictate")) return "busy"
             speaker.speak(text, volume)
+            return "ok"
+        }
+        // A chat of WhatsApp to answer in its own window.
+        function reply(token: string): string {
+            if (window.useMock) return "mock"
+            replyWindow.open(token)
             return "ok"
         }
         // The service talks with the user: this panel must not listen. It expires if the service dies.
         function hold(seconds: int): string {
             if (window.useMock) return "mock"
             if (seconds <= 0) { holding.stop(); return "ok" }
-            if (!holding.running && (speaker.speaking || voice.manualPending
+            if (!holding.running && (replyWindow.playing || speaker.speaking || voice.manualPending
                 || (voice.listening && voice.mode === "dictate"))) return "busy"
             holding.interval = Math.min(seconds, 400) * 1000
             holding.restart()
@@ -87,6 +93,7 @@ Window {
     Timer { id: holding }
     Process { id: hush; command: ["korectl", "hush"] }
     Theme { id: theme }
+    WhatsappReply { id: replyWindow; colors: theme; palette: window.palette; transientParent: null }
     MockTransport { id: mock }
     CliTransport { id: cli }
     SpeechOutput {
@@ -97,7 +104,7 @@ Window {
         id: voice
         reviewing: !!window.approvalToken && window.approvalKind !== "routine"
             && approvalDialog.opened && window.visible && window.active
-        paused: holding.running || speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
+        paused: holding.running || replyWindow.playing || speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
             || settingsDialog.visible || chatsDialog.visible || clearDialog.visible
             || sourceDialog.visible || editDialog.visible || deleteDialog.visible
         onWake: {

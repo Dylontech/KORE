@@ -8,12 +8,14 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys'
 import {
   aliasOf, collect, convertChange, convertChat, convertContact, convertGroupRead, convertMessage, convertRead, convertRemoved,
-  encode, isChat, MAX_TEXT
+  encode, isChat, LIMITS, MAX_TEXT
 } from './convert.mjs'
 
 const BATCH = 100
 const ACK_TIMEOUT = 20_000
-const AUDIO_TIMEOUT = 30_000
+const MEDIA_TIMEOUT = 30_000
+const VIDEO_TIMEOUT = 110_000
+const PART = 3_000_000 // Kore reads lines of a limited length.
 const LOGOUT_TIMEOUT = 8_000 // Kore waits 15 s.
 const STOP = { // Repeating any of these would not help and could harm the account.
   [DisconnectReason.loggedOut]: 'logged_out',
@@ -141,18 +143,23 @@ async function send({ request, chat, text, id }) {
   }
 }
 
-async function audio({ request, media }) {
+async function media({ request, media: file }) {
   if (!online) return emit('result', { request, outcome: 'offline' })
+  const limit = LIMITS[file?.kind]
+  if (!limit) return emit('result', { request, outcome: 'invalid' })
   let timer
   try {
     const download = async () => collect(await downloadContentFromMessage({
-      url: media.url, directPath: media.directPath, mediaKey: Buffer.from(media.mediaKey, 'base64')
-    }, 'audio'))
+      url: file.url, directPath: file.directPath, mediaKey: Buffer.from(file.mediaKey, 'base64')
+    }, file.kind), limit)
     const data = await Promise.race([
       download(),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), AUDIO_TIMEOUT) })
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), file.kind === 'video' ? VIDEO_TIMEOUT : MEDIA_TIMEOUT)
+      })
     ])
-    emit('result', { request, outcome: 'audio', data: data.toString('base64') })
+    for (let i = 0; i < data.length; i += PART) emit('part', { request, data: data.subarray(i, i + PART).toString('base64') })
+    emit('result', { request, outcome: 'media', size: data.length })
   } catch (error) {
     emit('result', { request, outcome: error?.large ? 'large' : 'failed' })
   } finally {
@@ -184,7 +191,7 @@ input.on('line', line => {
   let command
   try { command = JSON.parse(line) } catch { return }
   if (command?.action === 'send') send(command)
-  else if (command?.action === 'audio') audio(command)
+  else if (command?.action === 'media') media(command)
   else if (command?.action === 'logout') logout()
 })
 input.on('close', () => { if (!leaving) process.exit(0) }) // Kore stopped.

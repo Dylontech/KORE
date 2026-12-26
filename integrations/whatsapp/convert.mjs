@@ -46,21 +46,32 @@ export function aliasOf(first, second) {
   return lid && pn ? { lid, pn } : null
 }
 
-export const MAX_AUDIO = 5_000_000
+export const LIMITS = { image: 10_000_000, sticker: 10_000_000, audio: 5_000_000, video: 50_000_000 }
+const MAX_THUMB = 40_000
+const FILES = {
+  imageMessage: 'image', stickerMessage: 'sticker', videoMessage: 'video', ptvMessage: 'video', audioMessage: 'audio'
+}
+const base64 = bytes => Buffer.from(bytes).toString('base64')
 
-/** What is needed to download a voice message later. Those to be heard only once stay on the phone. */
-export function audioOf(message) {
-  const audio = normalizeMessageContent(message)?.audioMessage
-  if (!audio?.mediaKey?.length || !(audio.directPath || audio.url) || audio.viewOnce) return null
-  if (['viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension'].some(kind => message[kind])) return null
+/** What is needed to download a file later. Those to be seen only once stay on the phone. */
+export function mediaOf(message) {
+  if (['viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension'].some(kind => message?.[kind])) return null
+  const content = normalizeMessageContent(message)
+  const found = Object.keys(FILES).find(kind => content?.[kind])
+  if (!found) return null
+  const part = content[found]
+  const kind = FILES[found]
+  if (!part.mediaKey?.length || !(part.directPath || part.url) || part.viewOnce) return null
+  if (part.isLottie || part.mimetype === 'application/was' || number(part.fileLength) > LIMITS[kind]) return null
+  const thumb = kind === 'video' ? part.jpegThumbnail : null
   return {
-    url: audio.url || '', directPath: audio.directPath || '',
-    mediaKey: Buffer.from(audio.mediaKey).toString('base64'), seconds: number(audio.seconds)
+    kind, url: part.url || '', directPath: part.directPath || '', mediaKey: base64(part.mediaKey),
+    seconds: number(part.seconds), ...(thumb?.length && thumb.length < MAX_THUMB ? { thumb: base64(thumb) } : {})
   }
 }
 
 /** The whole file or an error: its integrity is only known at the end. */
-export async function collect(stream, limit = MAX_AUDIO) {
+export async function collect(stream, limit) {
   const chunks = []
   let size = 0
   for await (const chunk of stream) {
@@ -81,6 +92,7 @@ export function convertMessage(item, live) {
   const text = textOf(item.message)
   if (text === null) return null
   const group = !!isJidGroup(key.remoteJid)
+  const media = group ? null : mediaOf(item.message)
   const sender = group ? key.participant || item.participant : key.remoteJid
   return {
     id: key.id,
@@ -91,7 +103,7 @@ export function convertMessage(item, live) {
     time: number(item.messageTimestamp),
     text,
     live,
-    ...(live && !key.fromMe && !group && audioOf(item.message) ? { media: audioOf(item.message) } : {}),
+    ...(media ? { media } : {}),
     alias: group ? aliasOf(sender, key.participantAlt) : aliasOf(key.remoteJid, key.remoteJidAlt)
   }
 }
@@ -100,7 +112,7 @@ export function convertChange({ key, update }) {
   if (!key?.id || !isChat(key.remoteJid) || !('message' in (update ?? {}))) return null
   const edited = update.message?.editedMessage?.message
   const text = update.message === null ? '[mensaje eliminado]' : edited ? textOf(edited) : null
-  return text === null ? null : { id: key.id, chat: jidNormalizedUser(key.remoteJid), text }
+  return text === null ? null : { id: key.id, chat: jidNormalizedUser(key.remoteJid), text, removed: update.message === null }
 }
 
 /** The user read a chat on another device: a read receipt for a message that is not theirs. */

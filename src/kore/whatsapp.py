@@ -24,9 +24,8 @@ KEEP_MESSAGES = 200  # Per chat.
 MAX_TEXT = 4000
 LINE_LIMIT = 16_000_000
 SEND_TIMEOUT = 30
-AUDIO_TIMEOUT = 40
-BURST = 3  # Seconds to gather messages of the same chat in one notice.
-NOTICE = 60  # A busy chat must not leave a process waiting for each notice.
+MEDIA_TIMEOUT = 40
+VIDEO_TIMEOUT = 120
 
 DETAILS = {
     "off": "Sin vincular.",
@@ -207,8 +206,8 @@ def _store(db, event: str, item: dict, account, now: float) -> dict | None:
                           SELECT COUNT(*) FROM messages WHERE chat=? AND mine=0 AND time > ?)) WHERE id=?""",
                        (chat, row["time"], chat))
     elif event == "changes":
-        db.execute("UPDATE messages SET text=?, media=NULL WHERE chat=? AND id=?",
-                   (item["text"], _canonical(db, item["chat"]), item["id"]))
+        db.execute("UPDATE messages SET text=?, media=CASE WHEN ? THEN NULL ELSE media END WHERE chat=? AND id=?",
+                   (item["text"], bool(item.get("removed")), _canonical(db, item["chat"]), item["id"]))
     elif event == "messages":
         chat = _message(db, item, own, now)
         if not chat or not item["live"] or item["mine"] or chat == own or chat.endswith("@g.us"):
@@ -306,6 +305,39 @@ def stored(chat: str, ids: list[str]) -> list[dict]:
                            (_canonical(db, chat), number)).fetchone() for number in ids]
     return [{"text": row["text"], "media": json.loads(row["media"]) if row["media"] else None}
             for row in sorted(filter(None, rows), key=lambda row: row["time"])]
+
+
+def unread(chat: str) -> bool:
+    with _database() as db:
+        row = db.execute("SELECT unread FROM chats WHERE id=?", (_canonical(db, chat),)).fetchone()
+    return bool(row and row["unread"])
+
+
+def canonical(jids: set[str]) -> set[str]:
+    with _database() as db:
+        return {_canonical(db, jid) for jid in jids}
+
+
+def _attended(event: str, items: list[dict]) -> set[str]:
+    """Chats that another device has just read or answered. Kore's own messages do not come from the bridge."""
+    if event == "reads":
+        return {item["chat"] for item in items}
+    if event == "messages":
+        return {item["chat"] for item in items if item["mine"] and not item.get("history")}
+    if event == "chats":
+        return {item["id"] for item in items if item.get("unread") == 0 and "time" not in item}
+    return set()
+
+
+def conversation(chat: Chat, limit: int) -> tuple[Chat, list[dict]]:
+    """The chat as it is called now and its last messages, for its window."""
+    with _database() as db:
+        jid = _canonical(db, chat.jid)
+        rows = db.execute("SELECT * FROM messages WHERE chat=? ORDER BY time DESC, rowid DESC LIMIT ?",
+                          (jid, limit)).fetchall()
+        found = Chat(jid, _names(db, _own(db))(jid))
+    return found, [{"id": row["id"], "mine": bool(row["mine"]), "time": row["time"], "text": row["text"],
+                    "media": json.loads(row["media"]) if row["media"] else None} for row in reversed(rows)]
 
 
 def _own(db) -> str:
@@ -428,10 +460,11 @@ class Bridge:
         self.idle = asyncio.Event()
         self.idle.set()
         self.waiting: dict[str, asyncio.Future] = {}
-        self.burst: list[dict] = []
+        self.parts: dict[str, bytearray] = {}  # Files being downloaded.
         self.closed = False  # WhatsApp confirmed the last unlink.
         self.failures = 0
-        self.tell = lambda notices: None  # Says new messages aloud.
+        self.arrived = lambda notices: None
+        self.elsewhere = None  # Told which chats were read or answered on another device.
         self.forgotten = lambda: None  # The account is gone: open chats must drop what they keep of it.
 
     async def run(self) -> None:
@@ -508,9 +541,13 @@ class Bridge:
             await self._state(event)
         elif kind in {"aliases", "contacts", "chats", "deleted", "removed", "reads", "changes", "messages"}:
             notices = await asyncio.to_thread(store, kind, event["items"])
-            if notices and not self.burst:
-                self.scheduler.spawn(self._announce())
-            self.burst += notices
+            if notices:
+                self.arrived(notices)
+            if self.elsewhere and (found := _attended(kind, event["items"])):
+                for chat in await asyncio.to_thread(canonical, found):
+                    await self.elsewhere(chat)
+        elif kind == "part" and event.get("request") in self.parts:
+            self.parts[event["request"]] += b64decode(event["data"])
 
     async def _state(self, event: dict) -> None:
         state = event["state"]
@@ -537,19 +574,6 @@ class Bridge:
                           ON CONFLICT (id) DO UPDATE SET jid=excluded.jid, name=excluded.name""", (jid, name))
             if event.get("lid"):
                 _alias(db, {"lid": event["lid"], "pn": jid})
-
-    async def _announce(self) -> None:
-        await asyncio.sleep(BURST)
-        burst, self.burst = self.burst, []
-        saved = await asyncio.to_thread(account)
-        for chat in dict.fromkeys(item["chat"] for item in burst):
-            found = [item for item in burst if item["chat"] == chat]
-            lines = [clean(item["text"], 200) for item in found[-3:]]
-            if len(found) > 3:
-                lines.insert(0, f"{len(found)} mensajes")
-            await self.scheduler.announce(f"WhatsApp · {found[0]['name']}", "\n".join(lines), NOTICE)
-        if saved and saved["voice"]:
-            self.tell(burst)
 
     # --- Requests of the panel and the chat ---
 
@@ -584,8 +608,8 @@ class Bridge:
             self.process.stdin.write((json.dumps(command) + "\n").encode())
             await self.process.stdin.drain()
 
-    async def _request(self, command: dict, limit: float) -> dict:
-        request = secrets.token_hex(8)
+    async def _request(self, command: dict, limit: float, request: str = "") -> dict:
+        request = request or secrets.token_hex(8)
         future = self.waiting[request] = asyncio.get_running_loop().create_future()
         try:
             await self._write({**command, "request": request})
@@ -595,16 +619,25 @@ class Bridge:
         finally:
             del self.waiting[request]
 
-    async def audio(self, media: dict) -> bytes:
-        """Download one voice message. Only when the user asks to hear it."""
+    async def media(self, media: dict) -> bytes:
+        """Download one file. Only when the user asks for it or has its chat in view."""
+        kind = media.get("kind", "audio")
         if self.state != "open" or not self.process:
-            raise WhatsAppError("WhatsApp no está conectado. No pude descargar el audio.")
-        reply = await self._request({"action": "audio", "media": media}, AUDIO_TIMEOUT)
+            raise WhatsAppError("WhatsApp no está conectado. No pude descargar el archivo.")
+        request = secrets.token_hex(8)
+        self.parts[request] = bytearray()
+        try:
+            reply = await self._request({"action": "media", "media": {
+                key: media.get(key, "") for key in ("url", "directPath", "mediaKey")} | {"kind": kind}},
+                VIDEO_TIMEOUT if kind == "video" else MEDIA_TIMEOUT, request)
+            data = bytes(self.parts[request])
+        finally:
+            del self.parts[request]
         if reply.get("outcome") == "large":
-            raise WhatsAppError("Ese audio es demasiado grande. Escúchalo en tu teléfono.")
-        if reply.get("outcome") != "audio":
-            raise WhatsAppError("No pude descargar el audio. Escúchalo en tu teléfono.")
-        return b64decode(reply["data"])
+            raise WhatsAppError("Ese archivo es demasiado grande. Ábrelo en tu teléfono.")
+        if reply.get("outcome") != "media" or len(data) != reply.get("size"):
+            raise WhatsAppError("No pude descargar el archivo. Ábrelo en tu teléfono.")
+        return data
 
     async def send(self, message: SendMessage) -> str:
         """Try once. Returns what is known about the delivery and never repeats it."""

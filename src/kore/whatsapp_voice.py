@@ -18,10 +18,14 @@ from .providers import ProviderError
 from .whatsapp import Chat, SendMessage, WhatsAppError
 
 # Not «si» too: words that sound the same share the confidence and neither would be accepted.
-YES_NO = {
-    "sí": "yes", "claro": "yes", "dale": "yes", "sí por favor": "yes",
-    "no": "no", "no gracias": "no", "ahora no": "no", "luego": "no", "cancelar": "no", "cancela": "no",
-}
+# A lone «no» is often missed, so the questions offer «nada». Silence ends them too.
+# Vosk does not know «léelos» nor «ábrelos», and hears them as the singular.
+_NO = dict.fromkeys(("no", "no gracias", "ahora no", "luego", "nada", "cancelar", "cancela"), "no")
+_YES = ("sí", "sí por favor", "claro", "dale")
+_OPEN = dict.fromkeys(("abrir", "ábrelo"), "open")
+HEAR = dict.fromkeys((*_YES, "leer", "léelo", "reproducir"), "hear") | _OPEN | _NO
+REPLY = dict.fromkeys((*_YES, "responder", "responde"), "dictate") | _OPEN | _NO
+ONLY_OPEN = dict.fromkeys((*_YES, "abrir", "ábrelo"), "open") | _NO
 # A plain «sí» is easy to hear by mistake, so it does not send.
 SEND = {"envíalo": "send", "repetir": "repeat", "repite": "repeat", "cancelar": "no", "cancela": "no", "no": "no"}
 READ_LIMIT = 1500
@@ -42,6 +46,11 @@ def _duration(seconds: int) -> str:
     return " de " + " y ".join(parts) if parts else ""
 
 
+def _audio(item: dict) -> dict | None:
+    media = item["media"]
+    return media if media and media.get("kind", "audio") == "audio" else None
+
+
 def _worker() -> list[str]:
     return [sys.executable, "-m", "kore.korectl", "converse"]
 
@@ -54,11 +63,16 @@ async def _panel(session: dict[str, str], seconds: int) -> str:
 
 class Conversations:
     """One at a time. What arrives meanwhile waits for its turn."""
-    def __init__(self, bridge, quiet, command=_worker, panel=_panel):
+    def __init__(self, bridge, quiet, open_chat, command=_worker, panel=_panel):
         self.bridge = bridge
         self.quiet = quiet  # Whether the user asked not to be disturbed today.
+        self.open_chat = open_chat
         self.command = command
         self.panel = panel
+        self.has_panel = False
+        self.current = ""
+        self.asking = False  # The user has not answered yet about the current chat.
+        self.rest: dict[str, list[dict]] = {}
         self.queue: dict[str, list[dict]] = {}
         self.task: asyncio.Task | None = None
         self.process = None
@@ -74,7 +88,15 @@ class Conversations:
 
     def stop(self) -> None:
         self.queue.clear()
+        self.rest.clear()
         if self.task:
+            self.task.cancel()
+
+    def drop(self, chat: str, unasked: bool) -> None:
+        """Say no more about a chat. With unasked, only if the user has not answered yet."""
+        self.queue.pop(chat, None)
+        if self.task and self.current == chat and (self.asking or not unasked):
+            self.rest, self.queue = self.queue, {}
             self.task.cancel()
 
     async def _run(self) -> None:
@@ -93,7 +115,8 @@ class Conversations:
             dictation = (await self._do("check", 40))["dictation"]
             self.failure = ""
             while self.queue:
-                chat = next(iter(self.queue))
+                self.current = chat = next(iter(self.queue))
+                self.asking = True
                 await self._talk(self.queue.pop(chat), dictation)
         except Ended as exc:
             self.failure = str(exc)
@@ -113,13 +136,18 @@ class Conversations:
                     await process.wait()
             if held:
                 await self.panel(self.session, 0)
-            self.task = None
-            self.add([])  # What arrived while closing.
+            self.task, self.current = None, ""
+            for chat, items in self.rest.items():
+                self.queue.setdefault(chat, []).extend(items)
+            self.rest = {}
+            self.add([])  # What was left or arrived while closing.
 
     async def _hold(self) -> bool:
         """The panel may be dictating or speaking. Without a panel nobody else uses the microphone."""
         for _ in range(PANEL_TRIES):
-            if await self.panel(self.session, 60) != "busy":
+            answer = await self.panel(self.session, 60)
+            if answer != "busy":
+                self.has_panel = answer == "ok"
                 return True
             await asyncio.sleep(PANEL_RETRY)
         return False
@@ -160,18 +188,37 @@ class Conversations:
         who = name if notices[0]["saved"] else "un número que no tienes guardado" if name.startswith("+") \
             else f"alguien que no tienes guardado y se hace llamar {name}"
         start = who[0].upper() + who[1:]
+        audio = _audio(found[0])
         if len(found) > 1:
-            question = f"{start} te envió {len(found)} mensajes. ¿Quieres oírlos?"
-        elif found[0]["media"]:
-            question = f"{start} te envió un audio{_duration(found[0]['media']['seconds'])}. ¿Quieres reproducirlo?"
+            question = f"{start} te mandó {len(found)} mensajes. " + (
+                "¿Los leo, los abro o nada?" if self.has_panel else "¿Quieres oírlos?")
+        elif audio:
+            question = f"{start} te mandó un audio{_duration(audio['seconds'])}. " + (
+                "¿Lo reproduzco, lo abro o nada?" if self.has_panel else "¿Quieres oírlo?")
         else:
-            question = f"{start} te envió un mensaje. ¿Quieres oírlo?"
-        if await self._ask(question, YES_NO) != "yes":
+            question = f"{start} te mandó un mensaje. " + ("¿Lo leo, lo abro o nada?" if self.has_panel else "¿Quieres oírlo?")
+        answer = await self._ask(question, self._possible(HEAR))
+        self.asking = False
+        if answer == "open":
+            await self.open_chat(chat, name)
+        if answer != "hear":
             return
         for item in await asyncio.to_thread(whatsapp.stored, chat, ids):
-            await (self._play(item["media"]) if item["media"] else self._read(item["text"]))
-        if dictation and self.bridge.state == "open" and await self._ask("¿Quieres responder?", YES_NO) == "yes":
+            media = _audio(item)
+            await (self._play(media) if media else self._read(item["text"]))
+        dictation = dictation and self.bridge.state == "open"
+        if not dictation and not self.has_panel:
+            return
+        question, words = ("¿Lo abro?", ONLY_OPEN) if not dictation else (
+            "¿Quieres responder, abrirlo o nada?" if self.has_panel else "¿Quieres responder?", self._possible(REPLY))
+        answer = await self._ask(question, words)
+        if answer == "open":
+            await self.open_chat(chat, name)
+        elif answer == "dictate":
             await self._answer(Chat(chat, name), who)
+
+    def _possible(self, words: dict[str, str]) -> dict[str, str]:
+        return words if self.has_panel else {word: meaning for word, meaning in words.items() if meaning != "open"}
 
     async def _read(self, text: str) -> None:
         text = re.sub(r"[\[\]]", "", clean(text, READ_LIMIT, lines=True))
@@ -179,7 +226,7 @@ class Conversations:
 
     async def _play(self, media: dict) -> None:
         try:
-            data = await self.bridge.audio(media)
+            data = await self.bridge.media(media)
         except WhatsAppError as exc:
             await self._say(exc.message)
             return

@@ -348,9 +348,19 @@ Kore se vincula a tu cuenta como un dispositivo más, igual que WhatsApp Web.
 nombre coincide con varias personas, pregunta. Si no puede confirmar un envío, lo dice y no lo repite. No contesta por
 su cuenta, no envía archivos y no escribe a números que no estén en tus chats o contactos.
 
+**Avisos:** Kore avisa con el primer mensaje de una persona y calla mientras sigue escribiendo. Cuando pasan 40 s sin
+mensajes, o 3 minutos desde el primero, muestra el total. Si ya leíste o contestaste el chat en otro dispositivo, no avisa
+o retira la notificación. WhatsApp solo informa de mensajes leídos, no de chats abiertos, así que un aviso puede adelantarse
+si esa señal tarda más de 5 s.
+
+**Ventana de respuesta:** pulsa **Abrir** en la notificación. Muestra los últimos 30 mensajes de esa persona, con fotos,
+stickers, audios y videos, y un cuadro para responder. Ahí **Enviar** o Enter envían sin otro permiso, solo a ese chat;
+Mayús+Enter salta de línea. Necesita el panel de Kore en ejecución. Lo que llegó antes de esta versión puede verse solo como
+«[foto]». Los documentos, los stickers de tipo Lottie y lo que se ve una sola vez se abren en el teléfono.
+
 **Conversar por voz:** marca **⚙ → WhatsApp → Anunciarlos en voz alta y dejarme responder** (desactivado por defecto).
-Kore dice quién te escribió y pregunta si quieres oír el mensaje o reproducir el audio. Después puedes responder: di tu
-mensaje, Kore te lo repite con su destinatario y lo envía **solo si dices «envíalo»**; «repetir» vuelve a dictar y
+Cuando la persona termina de escribir, Kore pregunta si te lee los mensajes o los abre: di «leer», «abrir» o «nada». Tras
+leerlos puedes decir «responder», «abrir» o «nada». Para responder, di tu mensaje: Kore te lo repite con su destinatario y lo envía **solo si dices «envíalo»**; «repetir» vuelve a dictar y
 cualquier otra cosa, o el silencio, lo cancela. **Callar** termina la conversación.
 
 - Necesita [Piper](#instalar-la-voz-de-kore) y [Vosk](#preparar-la-voz-en-una-instalación-nueva); para responder, también
@@ -365,8 +375,9 @@ cualquier otra cosa, o el silencio, lo cancela. **Callar** termina la conversaci
 como leído. Los mensajes se guardan sin cifrar en `~/.local/share/kore/whatsapp.sqlite3` (modo `0600`), hasta 30 días y
 200 por chat; las credenciales, en `~/.local/share/kore/whatsapp/`. Quien copie esa carpeta puede usar tu cuenta: no la
 incluyas en copias de seguridad compartidas. El contenido de un mensaje no ejecuta acciones ni pasa a mensajes
-posteriores. Si consultas WhatsApp en un chat guardado, la respuesta queda en su historial local. No se descargan
-fotos ni documentos; un audio, solo cuando pides oírlo, y se borra al terminar. **Desvincular** cierra la sesión y borra las credenciales y los mensajes de este equipo.
+posteriores. Si consultas WhatsApp en un chat guardado, la respuesta queda en su historial local. Las fotos
+y los stickers se descargan solo al verlos en la ventana; los audios y videos, al pulsarlos o pedirlos. Se guardan en
+`$XDG_RUNTIME_DIR/kore/` y se borran al cerrarla. **Desvincular** cierra la sesión y borra las credenciales y los mensajes de este equipo.
 
 El puente se ejecuta con el modelo de permisos de Node: solo accede a su código y a sus credenciales, no puede
 iniciar programas y no recibe tus claves. Al actualizar Baileys, revisa sus avisos de seguridad y comprueba que

@@ -1,0 +1,73 @@
+    Timer {
+        interval: 100
+        running: true
+        repeat: true
+        property int step: 0
+        property int waited: 0
+        function w_state() {
+            const l = replyWindow.list
+            return [l.contentY, l.originY, l.contentHeight, l.height, l.atYEnd, l.itemAtIndex(0)?.height].join(" ")
+        }
+        function check(ok) {
+            if (ok) return
+            console.error("Fallo en paso", step, w_state(), replyWindow.problem, JSON.stringify(replyWindow.files))
+            running = false
+            Qt.quit()
+            throw Error("Comprobación fallida")
+        }
+        function wait(ready) {
+            if (ready) { waited = 0; ++step; return true }
+            check(++waited < 60)
+            return false
+        }
+        onTriggered: {
+            const w = replyWindow
+            switch (step) {
+            case 0:
+                check(panelIpc.reply("uno") === "ok" && w.visible && !w.composer.enabled)
+                ++step
+                break
+            case 1:
+                if (!wait(w.loaded && w.files.F?.path && w.files.S?.path)) return
+                check(w.name === "Ana" && w.rows.count === 5 && w.rows.get(0).number === "V" && !w.files.A)
+                w.composer.text = "falla"
+                w.send()
+                check(w.sending)
+                break
+            case 2:
+                if (!wait(!w.sending)) return
+                check(w.composer.text === "falla" && w.problem === "No pude confirmar")
+                w.composer.text = "voy"
+                w.send()
+                break
+            case 3:
+                if (!wait(!w.sending)) return
+                check(w.composer.text === "" && w.problem === "" && w.rows.count === 6 && w.rows.get(0).body === "voy")
+                w.play("A")
+                break
+            case 4:
+                if (!wait(w.playing)) return
+                check(voice.paused && panelIpc.hold(5) === "busy" && panelIpc.say("x", 0) === "busy")
+                w.play("A")
+                w.composer.text = "a medias"
+                break
+            case 5:
+                if (!wait(!w.playing && waited > 4)) return
+                check(w.problem === "" && w.list.atYEnd && w.list.itemAtIndex(0).height > 30)
+                w.contentItem.grabToImage(result => { result.saveToFile(Quickshell.env("TEST_SHOT")); ++step })
+                break
+            case 6: break
+            case 7:
+                w.visible = false
+                check(!w.token && !w.rows.count)
+                panelIpc.reply("dos")
+                ++step
+                break
+            case 8:
+                if (!wait(w.loaded)) return
+                check(w.composer.text === "a medias")
+                console.log("PANEL_OK")
+                Qt.quit()
+            }
+        }
+    }
