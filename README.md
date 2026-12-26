@@ -274,6 +274,11 @@ puedes pedir varias, por ejemplo **«abre Steam, Clone Hero y Chrome»**; Kore r
 todos los lanzadores con una sola lectura del catálogo antes de mostrar una autorización
 para la lista completa (hasta ocho aplicaciones distintas). Tienen prioridad el ID y el
 nombre del menú, luego los alias de aplicación y al final las correcciones de voz.
+Varios nombres pueden llevar a una misma aplicación: «visual code», «visual studio» y
+«code» abren VS Code, y «heroic» abre Heroic Games Launcher. Basta con varias palabras
+del nombre o la primera. Si coinciden varias aplicaciones, Kore no elige por ti.
+Si nombras la misma dos veces, se abre una sola vez. En un dictado también se admiten
+diferencias pequeñas («visual estudio code») y frases seguidas («Abre Steam. Abre Chrome.»).
 Editar o mezclar el dictado con texto escrito desactiva esas correcciones.
 No consulta modelos ni añade el mensaje al contexto. Si falla el inicio de una app,
 las anteriores podrían haberse abierto. Los programas abiertos pueden conectarse a

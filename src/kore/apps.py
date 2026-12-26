@@ -198,7 +198,18 @@ def _resolve(
         for preferred in _ALIASES.get(candidate, ()):
             if preferred in catalog.entries:
                 return catalog.entries[preferred]
-    raise UnknownAppError(target) if voice else AppError(
+    matches = catalog.variants(target)
+    if len(matches) == 1:
+        return catalog.entries[next(iter(matches))]
+    if voice:
+        if not matches and (key := catalog.similar(target)):
+            return catalog.entries[key]
+        raise UnknownAppError(target)
+    if matches:
+        raise AppError(f"Varias aplicaciones coinciden con «{target}»: "
+                       + ", ".join(sorted(catalog.entries[key].localized for key in matches))
+                       + ". Escribe el nombre completo.")
+    raise AppError(
         "No encontré esa aplicación. Usa solo el nombre del menú, sin rutas ni argumentos."
     )
 
@@ -235,10 +246,28 @@ def window_names(target: str) -> set[str]:
             names.add(normalize(alias))
     for name in tuple(names):
         names.update(normalize(key) for key in _ALIASES.get(name, ()))
+    if not names & (catalog.ids.keys() | catalog.names.keys()):
+        variants = catalog.variants(target)
+        if len(variants) == 1:
+            names.update(normalize(key) for key in variants)
     for name in tuple(names):
         for key in catalog.ids.get(name, set()) | catalog.names.get(name, set()):
             names.update((normalize(key), normalize(catalog.entries[key].wm_class)))
     return names - {""}
+
+
+def _variant_prefix(catalog: AppCatalog, text: str) -> str:
+    """The longest run of leading words that is part of some application name."""
+    match = re.match(r"\w+(?: \w+)*", text)
+    words = match[0].split() if match else []
+    for count in range(min(len(words), 8), 0, -1):
+        prefix = " ".join(words[:count])
+        # One word must be the whole item: «visual estudio» is not «visual».
+        if count == 1 and not re.match(r"\s*(?:$|,|(?:y|e|and)\b)", text[len(prefix):]):
+            return ""
+        if catalog.variants(prefix):
+            return prefix
+    return ""
 
 
 def _parse_targets(
@@ -255,27 +284,32 @@ def _parse_targets(
     targets = sorted(names, key=lambda name: (-len(name), name))
     launches: list[Launch] = []
     seen = set()
-    remaining = target
+    # Dictation adds full stops between sentences: «Abre Steam. Abre Chrome.»
+    remaining = re.sub(r"[.;](?=\s)", ",", target) if voice else target
     while remaining:
         if len(launches) >= MAX_LAUNCHES:
             raise AppError(f"Puedes abrir hasta {MAX_LAUNCHES} aplicaciones por solicitud.")
         candidate = next((name for name in targets if remaining.startswith(name)
                           and (len(remaining) == len(name) or remaining[len(name)] in " ,")), None)
+        variant = _variant_prefix(catalog, remaining)
+        if len(variant) > len(candidate or ""):
+            candidate = variant
         if candidate is None:
-            term = re.split(r"\s+(?:y|e|and)\s+|,", remaining, maxsplit=1)[0].strip()
-            raise UnknownAppError(term) if voice else AppError(
-                "No encontré una aplicación de la lista. Usa los nombres del menú del sistema."
-            )
+            if not voice:
+                raise AppError("No encontré una aplicación de la lista. Usa los nombres del menú del sistema.")
+            candidate = re.split(r"\s+(?:y|e|and)\s+|,", remaining, maxsplit=1)[0].strip()
         app = _resolve(catalog, candidate, voice=voice, aliases=aliases)
-        if app.desktop in seen:
-            raise AppError(f"{app.name} aparece más de una vez en la lista.")
-        seen.add(app.desktop)
-        launches.append(launch_for(app))
+        # Several names for one application open it once.
+        if app.desktop not in seen:
+            seen.add(app.desktop)
+            launches.append(launch_for(app))
         remaining = remaining[len(candidate):].lstrip()
         if remaining:
             # Also allow space-separated names, as Vosk often omits punctuation.
             remaining = remaining.removeprefix(",").lstrip()
             remaining = re.sub(r"^(?:y|e|and)\b\s*", "", remaining)
+            if voice:
+                remaining = re.sub(r"^[¿¡]?(?:abre|abreme|lanza|inicia|ejecuta) (?:el |la )?", "", remaining)
             if not remaining or re.match(r"^(?:y|e|and)\b|^,", remaining):
                 raise AppError("Falta una aplicación después del separador.")
     if not launches:

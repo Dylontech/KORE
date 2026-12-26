@@ -1,6 +1,7 @@
 """One local snapshot per request. Never interpret Exec as a command."""
 import configparser
 import difflib
+import re
 import stat
 import unicodedata
 from dataclasses import dataclass
@@ -14,6 +15,10 @@ class AppError(Exception):
 def normalize(text: str) -> str:
     text = unicodedata.normalize("NFD", text.casefold())
     return " ".join("".join(c for c in text if not unicodedata.combining(c)).split())
+
+
+# Too generic to stand for one application by themselves.
+_GENERIC = {"menu", "editor", "control", "system", "sistema", "de", "del", "el", "la"}
 
 
 def _writable_by_others(info) -> bool:
@@ -75,6 +80,37 @@ class AppCatalog:
             for value in (app.name, app.localized):
                 if label := normalize(value):
                     self.names.setdefault(label, set()).add(key)
+
+    def variants(self, term: str) -> set[str]:
+        """Launchers whose name has every word of the term: «visual code», «heroic»."""
+        words = term.split()
+        if not words or len(set(words)) != len(words):
+            return set()
+        if len(words) == 1:
+            # One word must be the brand that starts the name, not any word in it.
+            if len(term) < 3 or term in _GENERIC:
+                return set()
+            return {key for key, app in self.entries.items()
+                    if re.findall(r"\w+", normalize(app.name))[:1] == words}
+        if set(words) <= _GENERIC:
+            return set()
+        return {key for name, keys in self.names.items()
+                if set(words) <= set(re.findall(r"\w+", name)) for key in keys}
+
+    def similar(self, term: str) -> str | None:
+        """The only launcher that sounds almost like a dictated name."""
+        if len(term) < 5:
+            return None
+        scores: dict[str, float] = {}
+        for name, keys in self.names.items():
+            ratio = difflib.SequenceMatcher(None, term, name).ratio()
+            for key in keys:
+                scores[key] = max(ratio, scores.get(key, 0))
+        best = sorted(scores, key=lambda key: -scores[key])[:2]
+        if not best or scores[best[0]] < 0.88 or (
+                len(best) > 1 and scores[best[0]] - scores[best[1]] < 0.08):
+            return None
+        return best[0]
 
     def containing(self, term: str) -> bool:
         return len(term) >= 4 and any(term in name for name in self.names)

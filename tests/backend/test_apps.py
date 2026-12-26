@@ -279,12 +279,52 @@ async def test_ambiguity_requires_id(desktop, tmp_path):
     assert (await apps.parse_launch("abre other2.desktop")).desktop.stem == "other2"
 
 
-@pytest.mark.parametrize("text", ["steam steam", "steam y stim", "steam y y chrome",
-                                  "steam, ,chrome", "steam y, chrome", "chrome y google-chrome"])
-async def test_reject_duplicates_and_bad_separators(desktop, text):
+@pytest.mark.parametrize("text", ["steam y y chrome", "steam, ,chrome", "steam y, chrome"])
+async def test_reject_bad_separators(desktop, text):
     client, _, launches = desktop
     result = await post(client, message="abre " + text, source="voice")
     assert result.status_code == 409 and not launches
+
+
+@pytest.mark.parametrize("text", [
+    "Abre Visual Studio Code. Abre Visual Studio Code.", "abre visual studio code y vscode",
+    "abre visual studio", "abre visual code", "abre studio code", "abre visual estudio code",
+    "abre visual code, visual studio y code", "abre otra ventana de visual code",
+])
+async def test_many_names_open_one_app(desktop, text):
+    action = await apps.parse_launch(text, voice=True)
+    assert isinstance(action, apps.Launch) and action.name == "Visual Studio Code"
+
+
+async def test_repeated_dictated_sentences_open_each_app_once(desktop):
+    group = await apps.parse_launch("Abre Steam. Abre clone. Abre stim y google.", voice=True)
+    assert [app.name for app in group.launches] == ["Steam", "Clone Hero", "Google Chrome"]
+
+
+async def test_variants_never_guess_between_apps_or_from_generic_words(desktop, tmp_path):
+    add_launcher(tmp_path, "epic", "Epic Games Launcher")
+    add_launcher(tmp_path, "heroic", "Heroic Games Launcher")
+    add_launcher(tmp_path, "org.kde.kmenuedit", "Menu Editor")
+    assert (await apps.parse_launch("abre heroic")).desktop.stem == "heroic"
+    with pytest.raises(apps.AppError, match="Epic Games Launcher, Heroic Games Launcher"):
+        await apps.parse_launch("abre games launcher")
+    with pytest.raises(apps.UnknownAppError):
+        await apps.parse_launch("abre games launcher", voice=True)
+    for text in ("abre el menú", "abre studio", "abre visual estudio code"):
+        with pytest.raises(apps.AppError):
+            await apps.parse_launch(text)
+
+
+async def test_answering_a_repeated_name_does_not_fail(desktop):
+    client, _, launches = desktop
+    message = "Abre cosa rara. Abre cosa rara."
+    assert "«cosa rara»" in (await ask(client, "1", message))["reply"]
+    prompt = await ask(client, "2", "Visual Studio Code")
+    assert prompt["approval_scope"].count("VSCode.desktop") == 1 and not launches
+
+
+async def test_window_actions_accept_name_variants(desktop):
+    assert "com.microsoft.vscode" in apps.window_names("visual code")
 
 
 async def test_bounded_group_reads_each_launcher_once(desktop, tmp_path, monkeypatch):
@@ -425,7 +465,7 @@ async def test_question_offers_options_and_learns_the_choice(desktop, tmp_path):
 async def test_partial_name_asks_again_instead_of_reaching_the_chat(desktop):
     client, _, launches = desktop
     await ask(client, "1", "abre seta rara")
-    again = await ask(client, "2", "visual studio")
+    again = await ask(client, "2", "visual stud")
     assert again["question"]["options"][0]["id"] == "com.microsoft.VSCode" and not launches
     assert "Visual Studio Code" in (await ask(client, "3", "vscode"))["approval_reason"]
 
