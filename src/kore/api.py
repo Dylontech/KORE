@@ -1,7 +1,7 @@
 import asyncio
 import secrets
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -9,14 +9,17 @@ from fastapi.responses import JSONResponse
 
 from . import mail
 from .config import (
+    SpeechOutput,
     SpeechSettings,
     api_key_for,
     credential_key,
     default_endpoint,
     load_permissions,
+    load_speech_output,
     load_speech_settings,
     save_permissions,
     save_settings,
+    save_speech_output,
     save_speech_settings,
 )
 from .contracts import (
@@ -33,6 +36,7 @@ from .contracts import (
     PermissionsUpdate,
     SettingsResponse,
     SettingsUpdate,
+    SpeechOutputSettings,
     SpeechResponse,
     SpeechUpdate,
 )
@@ -56,6 +60,7 @@ def create_app(provider) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, lifespan=lifespan)
     legacy_speech = SpeechSettings.from_environment()
     saved_speech = load_speech_settings()
+    speech_output = load_speech_output()
     speech_revision = secrets.token_hex(12)
 
     def current_speech() -> SpeechSettings:
@@ -68,7 +73,15 @@ def create_app(provider) -> FastAPI:
     def public_speech() -> SpeechResponse:
         speech = current_speech()
         return SpeechResponse(model=speech.model, endpoint=speech.endpoint,
-                              api_key_set=bool(speech.api_key))
+                              api_key_set=bool(speech.api_key),
+                              output=SpeechOutputSettings(**asdict(speech_output)))
+
+    def spoken_volume(request: ChatRequest) -> float | None:
+        if request.source != "voice" or not speech_output.enabled:
+            return None
+        if store.private(request.session_id, request.request_id) and not speech_output.read_private:
+            return None
+        return speech_output.volume
 
     async def public_mail() -> MailResponse:
         try:
@@ -193,7 +206,7 @@ def create_app(provider) -> FastAPI:
 
     @app.put("/v1/stt")
     async def update_speech(request: SpeechUpdate):
-        nonlocal saved_speech, speech_revision
+        nonlocal saved_speech, speech_revision, speech_output
         endpoint, model = request.endpoint, request.model.strip()
         deepseek_asr = endpoint.rstrip("/") == DEEPSEEK_ASR_ENDPOINT
         # Both empty turns dictation off.
@@ -211,6 +224,10 @@ def create_app(provider) -> FastAPI:
         settings = SpeechSettings(endpoint, model, key)
         try:
             save_speech_settings(settings)
+            if request.output:
+                output = SpeechOutput(**request.output.model_dump())
+                save_speech_output(output)
+                speech_output = output
         except OSError as exc:
             raise HTTPException(500, {"code": "save_failed", "message": "No pude guardar la configuración de voz.", "retryable": True}) from exc
         if settings != saved_speech:
@@ -267,7 +284,8 @@ def create_app(provider) -> FastAPI:
             )
         reply, emotion, source = result
         return ChatResponse(session_id=request.session_id, request_id=request.request_id, reply=reply, provider=source, emotion=emotion,
-                            question=store.question(request.session_id, request.request_id))
+                            question=store.question(request.session_id, request.request_id),
+                            speak_volume=spoken_volume(request))
 
     @app.post("/v1/clear", response_model=ClearResponse)
     async def clear(request: ClearRequest):

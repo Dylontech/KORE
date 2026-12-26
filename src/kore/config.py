@@ -147,6 +147,32 @@ def load_speech_settings() -> SpeechSettings | None:
     return SpeechSettings(endpoint, model, key)
 
 
+@dataclass(frozen=True)
+class SpeechOutput:
+    enabled: bool = False
+    volume: float = 0.8
+    read_private: bool = False
+
+
+def save_speech_output(output: SpeechOutput) -> None:
+    write_private(config_path().with_name("tts.toml"),
+                  f"enabled = {json.dumps(output.enabled)}\nvolume = {output.volume}\n"
+                  f"read_private = {json.dumps(output.read_private)}\n")
+
+
+def load_speech_output() -> SpeechOutput:
+    """Silent by default. Anything unreadable stays silent."""
+    try:
+        with config_path().with_name("tts.toml").open("rb") as stream:
+            saved = tomllib.load(stream)
+        volume = float(saved["volume"])
+        if not 0 <= volume <= 1:
+            return SpeechOutput()
+        return SpeechOutput(saved["enabled"] is True, volume, saved["read_private"] is True)
+    except (OSError, ValueError, KeyError, TypeError):
+        return SpeechOutput()
+
+
 def save_permissions(sudo_only: bool) -> None:
     write_private(config_path().with_name("permissions.toml"),
                   f"sudo_only = {'true' if sudo_only else 'false'}\n")

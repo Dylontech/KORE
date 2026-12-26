@@ -3,7 +3,7 @@ import QtQuick
 QtObject {
     signal healthFinished(bool available, string provider)
     signal speechSaved(var speech)
-    signal chatFinished(string sessionId, string requestId, string reply, string provider)
+    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
     signal operationFailed(string operation, string requestId, string message)
@@ -54,7 +54,7 @@ QtObject {
             if (edited) saved.entries.length = saved.entries.findIndex(e => e.turn_id === resumeAfter) + 1
             saved.entries.push({turn_id: requestId, question: message, answer: reply, edited})
         }
-        chatFinished(sessionId, requestId, reply, "fake")
+        chatFinished(sessionId, requestId, reply, "fake", null)
     }
 
     function clear(sessionId) {
@@ -82,8 +82,8 @@ QtObject {
         mailFinished(mail, false)
         settingsFinished("fake", "fake", "", false, {}, speechSettings)
     }
-    function saveSpeech(model, endpoint, apiKey) {
-        speechSettings = {model, endpoint, api_key_set: false}
+    function saveSpeech(model, endpoint, apiKey, output) {
+        speechSettings = {model, endpoint, api_key_set: false, output}
         speechSaved(speechSettings)
     }
     function saveSettings(provider, model, endpoint, apiKey, advancedOnly) { settingsFinished(provider, model, endpoint, apiKey !== "", {}, speechSettings) }

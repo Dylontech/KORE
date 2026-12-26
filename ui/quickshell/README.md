@@ -64,6 +64,10 @@ y el modelo si lo requiere. Pulsa **Guardar voz**: no cambia el modelo del chat.
 dictado se envía a esa API. El botón 🎙 funciona sin Vosk, pero «Oye Kore» y los permisos
 por voz lo requieren. Consulta [formatos y privacidad](../../README.md#dictado-por-api).
 
+Para que Kore conteste en voz alta a lo que dictas, [instala Piper](../../README.md#instalar-la-voz-de-kore)
+y marca **Kore responde en voz alta** en esa pestaña. Mientras habla, el micrófono queda en
+pausa; **Callar** la detiene.
+
 Para permisos de un solo uso, enfoca el aviso y di la frase que muestra o **«rechazo»**.
 Para [rutinas persistentes](../../README.md#hyprland-y-rutinas-con-permiso-persistente)
 usa los botones del panel. Una rutina dictada pide confirmación cada vez que se ejecuta. Por ejemplo: `guarda rutina trabajo: ve al escritorio 2; abre la terminal`,

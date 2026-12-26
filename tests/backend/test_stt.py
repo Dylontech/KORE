@@ -11,6 +11,7 @@ from kore.providers import FakeProvider, RoutedProvider
 from kore.stt import MAX_BYTES
 
 PCM = b"\x01\x02" * 3200
+SILENT = {"enabled": False, "volume": 0.8, "read_private": False}
 HEADERS = {"content-type": "application/octet-stream"}
 
 
@@ -83,7 +84,7 @@ async def test_audio_settings_are_independent_persistent_and_destination_bound(s
         before = (await client.get("/v1/stt")).json()
         result = await client.put("/v1/stt", json={**audio, "api_key": "test-key"})
         assert result.is_success and "test-key" not in result.text
-        assert result.json()["speech"] == {**audio, "api_key_set": True}
+        assert result.json()["speech"] == {**audio, "api_key_set": True, "output": SILENT}
         chat = (await client.get("/v1/settings")).json()
         assert chat["model"] == "chat-0" and chat["advanced_model"] == "chat-1"
         assert not (tmp_path / "kore/config.toml").exists()
@@ -97,7 +98,7 @@ async def test_audio_settings_are_independent_persistent_and_destination_bound(s
     assert "test-key" not in (tmp_path / "kore/config.toml").read_text()
     async with service(load_settings()) as client:
         assert (await client.get("/v1/stt")).json()["enabled"]
-        assert (await client.get("/v1/settings")).json()["speech"] == {**audio, "api_key_set": True}
+        assert (await client.get("/v1/settings")).json()["speech"] == {**audio, "api_key_set": True, "output": SILENT}
         assert (await client.put("/v1/stt", json=audio)).is_success
         assert (await client.post("/v1/stt", content=PCM, headers=HEADERS)).is_success
         assert len(speech) == 1 and str(speech[0].url) == audio["endpoint"]
@@ -119,7 +120,7 @@ async def test_legacy_key_never_written_by_panel(speech, monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     async with service(Settings(provider="fake")) as client:
         data = (await client.get("/v1/settings")).json()["speech"]
-        assert data.pop("api_key_set") and "private" not in str(data)
+        assert data.pop("api_key_set") and data.pop("output") == SILENT and "private" not in str(data)
         result = await client.put("/v1/stt", json=data)
         assert result.json()["speech"]["api_key_set"]
         assert "private" not in (tmp_path / "kore/speech.toml").read_text()

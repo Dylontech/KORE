@@ -64,6 +64,7 @@ class ChatResponse(StrictModel):
     approval_id: str | None = None
     approval_kind: Capability | None = None
     question: Question | None = None
+    speak_volume: float | None = None  # Set only when the panel should read the reply aloud.
 
 
 class HealthResponse(StrictModel):
@@ -72,16 +73,24 @@ class HealthResponse(StrictModel):
     provider: Literal["fake", "deepseek", "gemini", "gpt", "grok"]
 
 
+class SpeechOutputSettings(StrictModel):
+    enabled: StrictBool = False
+    volume: float = Field(0.8, ge=0, le=1)
+    read_private: StrictBool = False
+
+
 class SpeechResponse(StrictModel):
     model: str
     endpoint: str
     api_key_set: bool
+    output: SpeechOutputSettings = SpeechOutputSettings()
 
 
 class SpeechUpdate(StrictModel):
     model: str = Field("", max_length=256)
     endpoint: str = Field("", max_length=2048)
     api_key: str = Field("", max_length=4096, repr=False)
+    output: SpeechOutputSettings | None = None  # Older clients leave it unchanged.
 
     @field_validator("endpoint")
     @classmethod

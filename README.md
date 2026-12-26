@@ -105,6 +105,21 @@ vacía conserva la anterior solo para el mismo modelo y URL. Para desactivar el 
 y borrar la clave, vacía los campos y guarda. También se admiten `KORE_STT_URL`,
 `KORE_STT_MODEL` y `KORE_STT_API_KEY` hasta el primer guardado de voz en el panel.
 
+### Kore responde en voz alta
+
+Kore puede leer sus respuestas con [Piper](https://github.com/OHF-Voice/piper1-gpl), que
+genera la voz en tu equipo: ni el texto ni el audio salen a internet para hablar.
+[Instala la voz](#instalar-la-voz-de-kore) y marca
+**⚙ → Voz y audio → Kore responde en voz alta**. Está desactivado por defecto.
+
+- Solo contesta en voz alta a lo que dictas. Lo escrito se responde por escrito.
+- Lee el principio de la respuesta, hasta unos 400 caracteres, sin código, tablas ni enlaces.
+  El texto completo queda en el chat.
+- Mientras habla, el micrófono queda en pausa para que no se active ni apruebe permisos con su
+  propia voz. No puedes interrumpirla hablando: pulsa **Callar**, envía otro mensaje u oculta el panel.
+- No lee correos, recordatorios ni resultados de comandos, salvo que marques esa opción.
+  Tampoco lee los avisos de permisos ni habla con la sesión bloqueada.
+
 ### Preparar la voz en una instalación nueva
 
 Para dictar con **🎙** necesitas PipeWire con `pw-record`, una sesión
@@ -149,6 +164,20 @@ Esas cifras no garantizan reconocer nombres propios como Steam o Clone Hero ni e
 rendimiento con tu micrófono. Si ya lo descargaste y tienes recursos suficientes,
 apunta `KORE_VOICE_MODEL` al directorio extraído para probarlo; Kore no lo descarga
 ni lo activa automáticamente.
+
+### Instalar la voz de Kore
+
+Requiere `pw-play`, de PipeWire. Piper tiene licencia GPL-3.0 y es una dependencia opcional.
+
+```bash
+.venv/bin/python -m pip install -c requirements-dev.lock -e '.[tts]'
+mkdir -p .venv/share/kore
+base=https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_AR/daniela/high
+curl -fL --output-dir .venv/share/kore -O "$base/es_AR-daniela-high.onnx" -O "$base/es_AR-daniela-high.onnx.json"
+```
+
+Para usar otra [voz de Piper](https://huggingface.co/rhasspy/piper-voices/tree/main/es), descarga
+sus dos archivos e indica la ruta del `.onnx` en `KORE_TTS_MODEL` al iniciar el panel.
 
 ## Chats temporales y guardados
 

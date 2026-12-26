@@ -146,6 +146,13 @@ if operation == "voice":
         cmd = json.loads(line)
         phrase = "apruebo cinco tres" if cmd["mode"] == "review" else ""
         print(json.dumps(dict(event="ready", epoch=cmd["epoch"], phrase=phrase)), flush=True)
+elif operation == "speak":
+    import time
+    from pathlib import Path
+    data = json.loads(sys.stdin.readline())
+    with Path(__file__).with_name("spoken").open("a") as log:
+        print(data["text"], data["volume"], file=log)
+    time.sleep(20)
 elif operation == "chat":
     data = json.loads(sys.stdin.readline())
     decision = data["decision"]
@@ -156,6 +163,8 @@ elif operation == "chat":
     else:
         assert data["approval_id"] in {"launch", "apply"}
         reply["reply"] = "cancelada" if decision == "cancel" else "hecho"
+        if data["source"] == "voice":
+            reply["speak_volume"] = 0.5
     print(json.dumps(reply))
 else:
     print(json.dumps(dict(ok=True, api_version=1, provider="fake")))
@@ -165,3 +174,4 @@ else:
                    QT_QPA_PLATFORM="offscreen", KORE_UI_MOCK="0", KORE_START_HIDDEN="1",
                    PATH=temp + os.pathsep + os.environ["PATH"])
         run_panel(directory, "voice_checks.qmlpart", env)
+        assert (directory / "spoken").read_text() == "cancelada 0.5\nprueba 1\n"

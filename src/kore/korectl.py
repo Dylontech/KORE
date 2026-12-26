@@ -18,11 +18,15 @@ def _socket() -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="korectl")
-    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "settings", "save-settings", "save-stt", "save-permissions", "save-mail", "models", "voice"))
+    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "settings", "save-settings", "save-stt", "save-permissions", "save-mail", "models", "voice", "speak"))
     args = parser.parse_args()
     if args.operation == "voice":
         from . import voice
         voice.main()
+        return
+    if args.operation == "speak":
+        from . import tts
+        tts.main()
         return
     try:
         transport = httpx.HTTPTransport(uds=str(_socket()))

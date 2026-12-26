@@ -6,6 +6,8 @@
         property int ticks: 0
         property int step: -1
         property int oldEpoch: -1
+        property int spokenTicks: 0
+        property int hideTicks: 0
         function check(ok) {
             if (ok) return
             console.error("Fallo de voz", step - 1, voice.status, voice.mode, window.active, errorMessage)
@@ -14,7 +16,7 @@
             throw Error("Comprobación fallida")
         }
         onTriggered: {
-            if (++ticks > 90) check(false)
+            if (++ticks > 150) check(false)
             check(!voice.failure)
             if (step === -1) {
                 check(!window.visible && panelIpc.voiceStatus() === "off")
@@ -23,8 +25,8 @@
                 step++
                 return
             }
-            // Steps 8 and 9 run after a manual dictation, with the microphone off.
-            if (window.busy || (!voice.ready && step !== 8 && step !== 9) || (approvalToken && !approvalDialog.opened)) return
+            // Steps from 8 on run after a manual dictation, some with the microphone off.
+            if (window.busy || (!voice.ready && step < 8) || (approvalToken && !approvalDialog.opened)) return
             switch (step++) {
             case 0:
                 check(!window.visible && voice.mode === "wake")
@@ -99,6 +101,15 @@
                 break
             case 9:
                 check(!approvalToken && messages.count === 2)
+                // Kore reads the answer to a dictation with the microphone paused.
+                if (speaker.speaking) {
+                    check(voice.mode === "pause" && silenceButton.visible && !manualMicButton.enabled)
+                    if (++spokenTicks === 8) silenceButton.click()
+                    check(spokenTicks < 30)
+                    --step
+                    break
+                }
+                check(spokenTicks >= 8 && !silenceButton.visible)
                 composer.text = "dictado manual"
                 manualMicButton.click()
                 break
@@ -109,8 +120,23 @@
                 check(errorMessage.includes("Falló la API de voz"))
                 manualMicButton.click()
                 check(voice.manualPending)
+                speaker.speak("prueba", 1)
+                break
+            case 11:
+                if (++hideTicks < 8) {
+                    check(speaker.speaking)
+                    --step
+                    break
+                }
                 window.visible = false
                 check(!voice.listening && !voice.manualPending)
+                break
+            case 12:
+                if (speaker.speaking) {
+                    check(++hideTicks < 30)
+                    --step
+                    break
+                }
                 console.log("PANEL_OK")
                 Qt.quit()
             }

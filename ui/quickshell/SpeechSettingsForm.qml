@@ -16,7 +16,14 @@ ColumnLayout {
     readonly property bool savedKey: !!saved.api_key_set
         && modelName.trim() === saved.model && endpoint.trim() === saved.endpoint
 
+    readonly property var output: ({
+        enabled: speakBox.checked, volume: volumeSlider.value / 100, read_private: privateBox.checked
+    })
+
     function reset() {
+        speakBox.checked = saved.output?.enabled === true
+        volumeSlider.value = Math.round((saved.output?.volume ?? 0.8) * 100)
+        privateBox.checked = saved.output?.read_private === true
         modelName = saved.model || ""
         endpoint = saved.endpoint || ""
         apiKey = ""
@@ -26,6 +33,34 @@ ColumnLayout {
         && (deepseek || !!speechModel.text.trim())
     readonly property bool empty: !speechModel.text.trim() && !speechEndpoint.text.trim() && !speechKey.text.trim()
     readonly property bool valid: empty || (complete && (!deepseek || !!speechKey.text.trim() || savedKey))
+    CheckBox { id: speakBox; text: "Kore responde en voz alta" }
+    RowLayout {
+        visible: speakBox.checked
+        Layout.fillWidth: true
+        Label { text: "Volumen"; color: audioForm.colors.text }
+        Slider {
+            id: volumeSlider
+            Layout.fillWidth: true
+            Accessible.name: "Volumen de la voz"
+            from: 0
+            to: 100
+            stepSize: 5
+            value: 80
+        }
+        Label { text: Math.round(volumeSlider.value) + " %"; color: audioForm.colors.text }
+    }
+    CheckBox {
+        id: privateBox
+        visible: speakBox.checked
+        Layout.fillWidth: true
+        text: "Leer también correos, recordatorios y comandos"
+    }
+    Label {
+        Layout.fillWidth: true
+        color: audioForm.colors.muted
+        wrapMode: Text.Wrap
+        text: "Solo contesta en voz alta a lo que le dictas. La voz se genera en este equipo con Piper. Mientras habla, el micrófono queda en pausa."
+    }
     Label { text: "Transcripción del dictado"; color: audioForm.colors.text }
     Label { visible: !audioForm.deepseek; text: "Modelo de audio"; color: audioForm.colors.text }
     TextField {

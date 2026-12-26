@@ -5,7 +5,7 @@ import Quickshell.Io
 Item {
     id: bridge
     signal healthFinished(bool available, string provider)
-    signal chatFinished(string sessionId, string requestId, string reply, string provider)
+    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume)
     signal speechSaved(var speech)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
@@ -99,7 +99,8 @@ Item {
                             bridge.approvalRequired(data.session_id, data.request_id, data.approval_reason || data.reply,
                                                     data.approval_scope, data.approval_kind, data.approval_id)
                         } else {
-                            bridge.chatFinished(data.session_id, data.request_id, data.reply, data.provider)
+                            bridge.chatFinished(data.session_id, data.request_id, data.reply, data.provider,
+                                                data.speak_volume ?? null)
                             if (data.question?.id && Array.isArray(data.question.options))
                                 bridge.questionAsked(data.session_id, data.request_id, data.question)
                         }
@@ -165,8 +166,8 @@ Item {
     function clear(sessionId) { call("clear", {session_id: sessionId}) }
     function chats(payload) { call("chats", payload) }
     function settings() { call("settings", null) }
-    function saveSpeech(model, endpoint, apiKey) {
-        call("save-stt", {model, endpoint, api_key: apiKey})
+    function saveSpeech(model, endpoint, apiKey, output) {
+        call("save-stt", {model, endpoint, api_key: apiKey, output})
     }
     function saveMail(address, password, notify) { call("save-mail", {address, password, notify}) }
     function disconnectMail() { call("save-mail", {disconnect: true}) }

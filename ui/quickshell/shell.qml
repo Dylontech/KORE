@@ -70,11 +70,15 @@ Window {
     Theme { id: theme }
     MockTransport { id: mock }
     CliTransport { id: cli }
+    SpeechOutput {
+        id: speaker
+        onFailed: function(reason) { window.errorMessage = reason }
+    }
     VoiceInput {
         id: voice
         reviewing: !!window.approvalToken && window.approvalKind !== "routine"
             && approvalDialog.opened && window.visible && window.active
-        paused: window.busy || (!!window.approvalToken && !reviewing)
+        paused: speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
             || settingsDialog.visible || chatsDialog.visible || clearDialog.visible
             || sourceDialog.visible || editDialog.visible || deleteDialog.visible
         onWake: {
@@ -176,6 +180,7 @@ Window {
         transport().chats(payload)
     }
     function resetPanel() {
+        speaker.stop()
         voice.cancelDictation()
         if (messages.count || views[temporaryId])
             dismissedChats = {action: "dismiss", source_id: temporaryId, chat_id: savedId || null}
@@ -214,6 +219,7 @@ Window {
     }
     function switchChat(id, title, entries, deletingCurrent) {
         if ((busy && cli.operation !== "chats") || approvalToken) return
+        speaker.stop()
         chatsDialog.close()
         // Reopening the active saved chat should also refresh its transcript.
         if (!id && !savedId) return
@@ -292,6 +298,7 @@ Window {
         submitMessage(option.label, null, "text", {question: question.id, option: option.id})
     }
     function submitMessage(message, resumeAfter, source, answer) {
+        speaker.stop()
         question = null
         pendingAnswer = answer || null
         pendingSource = source || "text"
@@ -309,7 +316,7 @@ Window {
         if (busy || messages.count === 0) return
         clearDialog.open()
     }
-    function addReply(session, requestId, reply) {
+    function addReply(session, requestId, reply, speakVolume) {
         if (session !== sessionId || requestId !== pendingRequestId) return
         const follow = history.atYEnd
         if (savedId && pendingResumeAfter !== null) {
@@ -328,6 +335,7 @@ Window {
         pending = false
         retryingService = false
         errorMessage = ""
+        if (typeof speakVolume === "number" && !useMock) speaker.speak(reply, speakVolume)
         if (follow) Qt.callLater(history.showLatest)
     }
     function failMessage(requestId, message) {
@@ -426,7 +434,7 @@ Window {
             savingSettings = false
             speechSettings = speech
             errorMessage = ""
-            copyNotice = useMock ? "Configuración simulada" : "Voz guardada para el próximo dictado."
+            copyNotice = useMock ? "Configuración simulada" : "Configuración de voz guardada."
             copyNoticeTimer.restart()
         }
         function onMailFinished(mail, saved) {
@@ -489,7 +497,7 @@ Window {
                 retryingService = false
             }
         }
-        function onChatFinished(session, requestId, reply, _source) { addReply(session, requestId, reply) }
+        function onChatFinished(session, requestId, reply, _source, speakVolume) { addReply(session, requestId, reply, speakVolume) }
         function onQuestionAsked(session, requestId, asked) {
             if (session !== sessionId || requestId !== pendingRequestId) return
             question = {id: asked.id, requestId, options: asked.options, suggested: asked.suggested}
@@ -601,9 +609,16 @@ Window {
             visible: !window.useMock
             Label {
                 Layout.fillWidth: true
-                text: voice.status
+                text: speaker.speaking ? "Kore está hablando" : voice.status
                 color: voice.failure ? theme.danger : voice.listening ? theme.accent : theme.muted
                 wrapMode: Text.Wrap
+            }
+            NeonButton {
+                id: silenceButton
+                visible: speaker.speaking
+                text: "Callar"
+                Accessible.name: "Callar a Kore"
+                onClicked: speaker.stop()
             }
             NeonButton {
                 id: micButton
@@ -1129,7 +1144,7 @@ Window {
             savingSettings = true
             if (editingVoice) {
                 transport().saveSpeech(audioForm.modelName.trim(),
-                    audioForm.endpoint.trim(), audioForm.apiKey.trim())
+                    audioForm.endpoint.trim(), audioForm.apiKey.trim(), audioForm.output)
             } else if (editingPermissions) {
                 transport().savePermissions(sudoOnlyBox.checked)
             } else if (editingMail) {

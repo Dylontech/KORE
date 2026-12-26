@@ -110,6 +110,7 @@ class Turn:
     message: str
     result: tuple[str, str, str]
     conversational: bool
+    private: bool = False  # Personal data or command output.
 
 
 @dataclass(frozen=True)
@@ -188,7 +189,7 @@ class ConversationStore:
         key = history.context_key(self.provider)
         return OrderedDict(
             (row["turn_id"], Turn(row["question"], (row["answer"], "neutral", self.provider.name),
-                                  row["context_key"] == key))
+                                  row["context_key"] == key, row["context_key"] != key))
             for row in history.recent(chat_id, after)
         )
 
@@ -214,6 +215,11 @@ class ConversationStore:
             return None
         return {"id": asked.token, "suggested": asked.suggested,
                 "options": [{"id": key, "label": label} for key, label in asked.options]}
+
+    def private(self, session_id: str, request_id: str) -> bool:
+        session = self.sessions.get(session_id)
+        turn = session.results.get(request_id) if session else None
+        return turn is None or turn.private
 
     async def chat(
         self, session_id: str, request_id: str, message: str, *, voice: bool = False,
@@ -245,10 +251,12 @@ class ConversationStore:
                     raise ProviderError("approval_invalid", "La pregunta ya no está vigente. Repite tu petición.")
 
             conversational = not (decision or approval_id)
+            private = False
             if not conversational:
                 if not pending or not pending.matches(request_id, message, decision, approval_id):
                     raise ProviderError("approval_invalid", "Autorización inválida o vencida. Vuelve a solicitarla.")
                 session.pending = None
+                private = pending.kind == "command" and decision != "cancel"
                 if decision == "cancel":
                     result = ("Solicitud cancelada. No hice cambios.", "neutral", self.provider.name)
                 else:
@@ -283,8 +291,8 @@ class ConversationStore:
                         session.pending = result
                         return result
                     with execution_event(request_id, result.kind):
-                        result = Turn(message, await self._approved(result), False)
-                conversational = result.conversational
+                        result = Turn(message, await self._approved(result), False, result.kind == "command")
+                conversational, private = result.conversational, result.private
                 result = result.result
 
             if session_id.startswith("saved-") and self.sessions.get(session_id) is session:
@@ -296,7 +304,7 @@ class ConversationStore:
                 except ProviderError as exc:
                     # An approved action may already have run. Never suggest retrying it.
                     result = (result[0] + "\n\n" + exc.message, result[1], result[2])
-            session.results[request_id] = Turn(message, result, conversational)
+            session.results[request_id] = Turn(message, result, conversational, private)
             if len(session.results) > 10:
                 session.results.popitem(last=False)
             return result
@@ -349,7 +357,7 @@ class ConversationStore:
         # First: «busca correos» is not a web search and «programa una alarma» is not code.
         reply = await self.assistant.handle(session.memo, message)
         if reply is not None:
-            return Turn(message, (reply, "neutral", self.provider.name), False)
+            return Turn(message, (reply, "neutral", self.provider.name), False, True)
         if isinstance(self.provider, RoutedProvider):
             query = search_query(message)
             if query:
