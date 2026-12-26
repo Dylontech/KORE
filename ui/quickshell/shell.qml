@@ -11,7 +11,28 @@ Window {
     height: 760
     minimumWidth: 360
     minimumHeight: 600
-    color: theme.background
+    color: theme.window
+    palette {
+        window: "#2f8069"  // Fusion derives field and checkbox outlines from this.
+        windowText: theme.text
+        base: theme.background
+        alternateBase: theme.surface
+        text: theme.text
+        button: "#12302a"
+        buttonText: theme.text
+        brightText: theme.text
+        highlight: theme.accent
+        highlightedText: "#04110c"
+        placeholderText: theme.muted
+        toolTipBase: theme.dialog
+        toolTipText: theme.text
+        link: theme.accent
+        light: "#1d463c"
+        midlight: "#183b33"
+        mid: "#1d463c"
+        dark: "#04100c"
+        shadow: "#020605"
+    }
     title: "Kore · panel aislado"
 
     onClosing: function(close) {
@@ -113,6 +134,8 @@ Window {
         onTriggered: window.waitingSeconds = Math.floor((Date.now() - window.sentAt) / 1000)
     }
     readonly property bool busy: pending || (!useMock && cli.busy)
+    readonly property string avatarMood: approvalToken ? "approval" : pending ? "thinking"
+        : voice.listening && voice.mode === "dictate" ? "listening" : serviceAvailable ? "idle" : "offline"
     readonly property bool canRetry: retryingService || (messages.count > 0 && messages.get(messages.count - 1).error)
     property string pendingRequestId: ""
     property var pendingResumeAfter: null
@@ -537,6 +560,17 @@ Window {
         transport().health()
     }
 
+    AvatarStage {
+        id: avatarStage
+        anchors.fill: parent
+        colors: theme
+        mood: window.avatarMood
+        running: window.visible
+        // Keep the conversation readable over the avatar.
+        opacity: messages.count ? 0.35 : 1
+        Behavior on opacity { NumberAnimation { duration: 300 } }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 18
@@ -544,15 +578,17 @@ Window {
 
         RowLayout {
             Layout.fillWidth: true
-            Label { text: "Kore"; color: theme.text; font.pixelSize: 24; font.bold: true }
+            Label { text: "KORE"; color: theme.accent; font.family: theme.mono; font.pixelSize: 24; font.bold: true; font.letterSpacing: 4 }
             Label {
                 text: cli.operation === "health" ? "Conectando…" : (serviceAvailable ? "● conectada" : "● sin conexión")
                 color: cli.operation === "health" ? theme.muted : (serviceAvailable ? theme.accent : theme.danger)
+                font.family: theme.mono
+                font.pixelSize: 12
                 Layout.alignment: Qt.AlignVCenter
             }
             Item { Layout.fillWidth: true }
             Label { text: useMock ? "Simulación" : (serviceAvailable ? provider : ""); color: theme.muted }
-            Button {
+            NeonButton {
                 text: "⚙"
                 Accessible.name: "Configuración de chat y voz"
                 enabled: !busy
@@ -569,7 +605,7 @@ Window {
                 color: voice.failure ? theme.danger : voice.listening ? theme.accent : theme.muted
                 wrapMode: Text.Wrap
             }
-            Button {
+            NeonButton {
                 id: micButton
                 text: voice.listening ? "Apagar mic." : "Activar mic."
                 Accessible.name: voice.listening ? "Apagar micrófono" : "Activar micrófono incluso con el panel oculto"
@@ -587,18 +623,16 @@ Window {
             horizontalAlignment: Text.AlignRight
         }
 
-        Rectangle {
+        NeonPanel {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.max(92, identity.implicitHeight + 32)
-            radius: theme.radius
+            Layout.preferredHeight: identity.implicitHeight + 20
+            cut: theme.radius
             color: theme.surface
+            borderColor: theme.border
             RowLayout {
                 anchors.fill: parent
-                anchors.margins: 16
-                spacing: 14
-                Rectangle { Layout.preferredWidth: 52; Layout.preferredHeight: 52; radius: 26; color: theme.accent
-                    Label { anchors.centerIn: parent; text: "K"; color: theme.background; font.pixelSize: 28; font.bold: true }
-                }
+                anchors.margins: 10
+                spacing: 10
                 ColumnLayout {
                     id: identity
                     Layout.fillWidth: true
@@ -620,7 +654,7 @@ Window {
                         wrapMode: Text.Wrap
                     }
                 }
-                Button {
+                NeonButton {
                     id: chatsButton
                     text: "Chats"
                     Accessible.name: "Cambiar o guardar chat"
@@ -641,7 +675,8 @@ Window {
                 text: savedId ? "Este chat está vacío" : "¿En qué trabajamos hoy?"
                 color: theme.muted
                 horizontalAlignment: Text.AlignHCenter
-                font.pixelSize: 20
+                font.family: theme.mono
+                font.pixelSize: 17
             }
             Label {
                 visible: !!savedId
@@ -651,7 +686,7 @@ Window {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
             }
-            Button {
+            NeonButton {
                 id: recoverTemporaryButton
                 visible: !!savedId && !!window.views[window.temporaryId]?.rows.length
                 enabled: !window.busy
@@ -660,7 +695,7 @@ Window {
                 text: "Volver a los mensajes del temporal"
                 onClicked: window.switchChat("", "", [], false)
             }
-            Item { Layout.fillHeight: true }
+            Item { Layout.preferredHeight: 12 }  // The avatar fills the space above.
         }
 
         ListView {
@@ -707,7 +742,7 @@ Window {
                     radius: width / 2
                 }
             }
-            delegate: Rectangle {
+            delegate: NeonPanel {
                 id: messageRow
                 required property string author
                 required property string body
@@ -717,8 +752,9 @@ Window {
                 required property string turnId
                 required property int index
                 width: history.width - history.barSpace
-                radius: theme.radius
+                cut: theme.radius
                 color: author === "Kore" ? theme.surface : theme.surfaceRaised
+                borderColor: error ? theme.danger : author === "Kore" ? theme.border : theme.secondary
                 implicitHeight: messageColumn.implicitHeight + 22
                 Column {
                     id: messageColumn
@@ -731,11 +767,14 @@ Window {
                             text: messageRow.author + (messageRow.pending
                                 ? " · esperando respuesta · " + window.waitingSeconds + " s"
                                 : messageRow.error ? " · error" : messageRow.edited ? " · editado" : "")
-                            color: messageRow.pending ? theme.muted : (messageRow.error ? theme.danger : theme.accent)
+                            color: messageRow.pending ? theme.muted : (messageRow.error ? theme.danger
+                                : messageRow.author === "Kore" ? theme.accent : theme.secondaryText)
+                            font.family: theme.mono
+                            font.pixelSize: 12
                             font.bold: true
                             Layout.fillWidth: true
                         }
-                        Button {
+                        NeonButton {
                             visible: messageRow.author === "Tú" && !messageRow.pending
                             enabled: !window.busy && !window.approvalToken
                             text: "Editar"
@@ -782,14 +821,15 @@ Window {
             visible: errorMessage !== ""
             Layout.fillWidth: true
             Label { text: errorMessage; textFormat: Text.PlainText; color: theme.danger; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-            Button { text: "Reintentar"; visible: canRetry; enabled: !busy; Accessible.name: "Reintentar operación"; onClicked: retryError() }
+            NeonButton { text: "Reintentar"; visible: canRetry; enabled: !busy; Accessible.name: "Reintentar operación"; onClicked: retryError() }
         }
 
-        Rectangle {
+        NeonPanel {
             Layout.fillWidth: true
             Layout.preferredHeight: 126
-            radius: theme.radius
+            cut: theme.radius
             color: theme.surface
+            borderColor: composer.activeFocus ? theme.accent : theme.border
             ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 10
@@ -812,7 +852,7 @@ Window {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    Button {
+                    NeonButton {
                         id: latestButton
                         visible: history.visible && historyBar.visible && !history.atYEnd
                         text: window.width < 400 ? "↓" : "↓ Al final"
@@ -824,7 +864,7 @@ Window {
                         }
                     }
                     Item { Layout.fillWidth: true }
-                    Button {
+                    NeonButton {
                         id: manualMicButton
                         visible: !window.useMock
                         enabled: !window.busy && !window.approvalToken && !voice.paused
@@ -839,7 +879,7 @@ Window {
                             : "Dictar sin «Oye Kore». " + window.dictationPrivacy
                         onClicked: voice.toggleManualDictation()
                     }
-                    Button {
+                    NeonButton {
                         id: webButton
                         visible: !window.useMock
                         enabled: !window.busy && !window.approvalToken
@@ -855,8 +895,8 @@ Window {
                             composer.cursorPosition = composer.length
                         }
                     }
-                    Button { text: "Limpiar"; enabled: !busy && messages.count > 0; Accessible.name: "Limpiar conversación"; onClicked: clearConversation() }
-                    Button { text: pending ? "Enviando…" : "Enviar"; enabled: !busy && composer.text.trim() !== ""; Accessible.name: "Enviar mensaje"; onClicked: sendMessage() }
+                    NeonButton { text: "Limpiar"; enabled: !busy && messages.count > 0; Accessible.name: "Limpiar conversación"; onClicked: clearConversation() }
+                    NeonButton { text: pending ? "Enviando…" : "Enviar"; enabled: !busy && composer.text.trim() !== ""; Accessible.name: "Enviar mensaje"; onClicked: sendMessage() }
                 }
             }
         }
@@ -868,8 +908,9 @@ Window {
         onTriggered: copyNotice = ""
     }
 
-    Dialog {
+    NeonDialog {
         id: chatsDialog
+        colors: theme
         property var items: []
         property string failure: ""
         property string openingId: ""
@@ -887,8 +928,6 @@ Window {
         anchors.centerIn: parent
         width: Math.min(400, window.width - 24)
         height: Math.min(380 + 56 * Math.min(3, items.length), window.height - 32)
-        palette.window: theme.surface
-        palette.windowText: theme.text
         closePolicy: window.busy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
         onOpened: {
             chatName.clear()
@@ -902,7 +941,7 @@ Window {
         contentItem: ColumnLayout {
             spacing: 8
             enabled: !window.busy
-            Button {
+            NeonButton {
                 id: temporaryButton
                 Layout.fillWidth: true
                 visible: !!savedId
@@ -934,7 +973,7 @@ Window {
                 palette.windowText: theme.text
                 palette.text: theme.text
             }
-            Button {
+            NeonButton {
                 id: saveChatButton
                 Layout.fillWidth: true
                 text: chatsDialog.includeHistory ? "Guardar conversación" : "Crear chat vacío"
@@ -970,7 +1009,7 @@ Window {
                     readonly property string countText: modelData.message_count === 0
                         ? "Sin mensajes" : modelData.message_count + " mensajes"
                     width: chatList.width - 10
-                    Button {
+                    NeonButton {
                         id: openChatButton
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
@@ -978,7 +1017,7 @@ Window {
                         Accessible.name: "Abrir " + text + ", " + chatRow.countText
                         background: Rectangle {
                             radius: 5
-                            color: openChatButton.hovered ? theme.background : theme.surfaceRaised
+                            color: openChatButton.hovered ? theme.surfaceRaised : theme.background
                             border.color: openChatButton.activeFocus ? theme.accent : "transparent"
                         }
                         contentItem: RowLayout {
@@ -1012,7 +1051,7 @@ Window {
                             window.transport().chats({action: "open", chat_id: chatRow.modelData.chat_id})
                         }
                     }
-                    Button {
+                    NeonButton {
                         text: "Eliminar"
                         Accessible.name: "Eliminar " + modelData.title
                         onClicked: {
@@ -1022,7 +1061,7 @@ Window {
                     }
                 }
             }
-            Button {
+            NeonButton {
                 Layout.alignment: Qt.AlignRight
                 text: "Cerrar"
                 onClicked: chatsDialog.close()
@@ -1030,15 +1069,14 @@ Window {
         }
     }
 
-    Dialog {
+    NeonDialog {
         id: deleteDialog
+        colors: theme
         property var chat: ({})
         anchors.centerIn: parent
         title: "Eliminar chat"
         modal: true
         width: Math.min(360, window.width - 24)
-        palette.window: theme.surface
-        palette.windowText: theme.text
         standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
             standardButton(Dialog.Ok).text = "Eliminar"
@@ -1054,10 +1092,9 @@ Window {
         onAccepted: transport().chats({action: "delete", chat_id: chat.chat_id})
     }
 
-    Dialog {
+    NeonDialog {
         id: settingsDialog
-        palette.window: theme.surface
-        palette.windowText: theme.text
+        colors: theme
         title: "Configuración"
         modal: true
         anchors.centerIn: parent
@@ -1152,7 +1189,7 @@ Window {
                         model: availableModels
                         onEditTextChanged: if (keyField) keyField.text = ""
                     }
-                    Button { text: modelsLoading ? "Consultando…" : "Detectar modelos"; onClicked: refreshModels() }
+                    NeonButton { text: modelsLoading ? "Consultando…" : "Detectar modelos"; onClicked: refreshModels() }
                     Label { text: "Dirección del servicio"; color: theme.text }
                     TextField { id: endpointField; Layout.fillWidth: true; placeholderText: "Endpoint"; onTextEdited: keyField.text = "" }
                     TextField {
@@ -1228,8 +1265,9 @@ Window {
         }
     }
 
-    Dialog {
+    NeonDialog {
         id: editDialog
+        colors: theme
         property int row: -1
         readonly property bool canSubmit: row >= 0 && row < messages.count && !window.busy
             && !window.approvalToken && !editField.inputMethodComposing
@@ -1240,8 +1278,6 @@ Window {
         anchors.centerIn: parent
         width: Math.min(400, window.width - 24)
         height: Math.min(390, window.height - 36)
-        palette.window: theme.surface
-        palette.windowText: theme.text
         standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
             standardButton(Dialog.Ok).text = "Reenviar"
@@ -1307,8 +1343,9 @@ Window {
         }
     }
 
-    Dialog {
+    NeonDialog {
         id: clearDialog
+        colors: theme
         anchors.centerIn: parent
         title: "Limpiar conversación"
         modal: true
@@ -1325,16 +1362,15 @@ Window {
     }
 
 
-    Dialog {
+    NeonDialog {
         id: sourceDialog
+        colors: theme
         property string address: ""
         title: "Abrir fuente en el navegador"
         anchors.centerIn: parent
         modal: true
         width: Math.min(400, window.width - 24)
         height: Math.min(310, window.height - 36)
-        palette.window: theme.surface
-        palette.windowText: theme.text
         standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
             standardButton(Dialog.Ok).text = "Abrir"
@@ -1360,10 +1396,9 @@ Window {
         }
     }
 
-    Dialog {
+    NeonDialog {
         id: approvalDialog
-        palette.window: theme.surface
-        palette.windowText: theme.text
+        colors: theme
         anchors.centerIn: parent
         readonly property bool launching: window.approvalKind === "launch"
         readonly property bool desktop: window.approvalKind === "desktop"
@@ -1429,7 +1464,7 @@ Window {
                     color: theme.accent
                     wrapMode: Text.Wrap
                 }
-                Button { text: "Apagar mic."; onClicked: voice.listening = false }
+                NeonButton { text: "Apagar mic."; onClicked: voice.listening = false }
             }
         }
         onAccepted: window.decideApproval(window.approvalKind)

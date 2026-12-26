@@ -16,6 +16,38 @@ La ventana es independiente y no modifica end-4 ni Hyprland. El transporte real 
 `korectl` y `kored` estén en `PATH`; el atajo intenta arrancar `kored` automáticamente si no
 encuentra una instancia activa.
 
+## Aspecto y transparencia
+
+Los colores están en `Theme.qml`; `NeonPanel`, `NeonButton` y `NeonDialog` definen
+las formas. La ventana es translúcida, pero el desenfoque lo aplica el compositor.
+Si tu configuración de Hyprland lo desactiva para todas las ventanas, añade una
+excepción después de esa regla:
+
+```lua
+hl.window_rule({ match = { title = "^Kore.*$" }, no_blur = false })
+```
+
+## Avatar y futuro modelo 3D
+
+`AvatarStage.qml` dibuja el avatar detrás del chat y no recibe clics ni teclado.
+Ahora carga `HologramCore.qml`, un núcleo 2D provisional. Cualquier sustituto debe ser
+un `Item` con estas propiedades:
+
+| Propiedad | Valor |
+|---|---|
+| `mood` | `idle`, `listening`, `thinking`, `approval` u `offline` |
+| `running` | `false` con el panel oculto: detén animaciones y dibujo |
+| `colors` | El `Theme` del panel |
+
+Para añadir un modelo:
+
+1. Instala `qt6-quick3d` y convierte el GLB con `/usr/lib/qt6/bin/balsam modelo.glb`.
+2. Crea `Avatar3D.qml` con un `View3D` de fondo transparente que cumpla el contrato.
+3. En `shell.qml`, añade `source: Qt.resolvedUrl("Avatar3D.qml")` a `AvatarStage`.
+
+Si el archivo no carga, por ejemplo porque falta `qt6-quick3d`, se muestra el núcleo
+2D y el chat sigue funcionando.
+
 ## Voz opcional
 
 Tras [preparar Vosk y PipeWire](../../README.md#micrófono-y-oye-kore), pulsa

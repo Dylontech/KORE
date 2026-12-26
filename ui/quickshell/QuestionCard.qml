@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // A concrete question inside a Kore message. Only listed options can be sent.
-Rectangle {
+NeonPanel {
     id: card
     required property var question
     required property Theme colors
@@ -18,7 +18,8 @@ Rectangle {
     function plain(text) { return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim() }
 
     color: colors.background
-    radius: 8
+    cut: 8
+    borderColor: colors.border
     implicitHeight: content.implicitHeight + 20
     ColumnLayout {
         id: content
@@ -33,7 +34,7 @@ Rectangle {
         }
         Repeater {
             model: card.suggestions
-            delegate: Button {
+            delegate: NeonButton {
                 required property var modelData
                 Layout.fillWidth: true
                 text: modelData.label
@@ -51,7 +52,7 @@ Rectangle {
         }
         Repeater {
             model: card.matches
-            delegate: Button {
+            delegate: NeonButton {
                 required property var modelData
                 Layout.fillWidth: true
                 text: modelData.label
@@ -66,7 +67,7 @@ Rectangle {
             color: card.colors.muted
             wrapMode: Text.Wrap
         }
-        Button {
+        NeonButton {
             Layout.alignment: Qt.AlignRight
             text: "Ninguna"
             Accessible.name: "Cancelar la pregunta"

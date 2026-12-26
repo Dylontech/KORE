@@ -1,13 +1,19 @@
 import QtQuick
 
 QtObject {
-    readonly property color background: "#171a1d"
-    readonly property color surface: "#22272b"
-    readonly property color surfaceRaised: "#2b3237"
-    readonly property color text: "#f3f5f4"
-    readonly property color muted: "#a7b0ad"
-    readonly property color accent: "#55d6a6"
-    readonly property color danger: "#ff8d8d"
-    readonly property int radius: 14
+    // Translucent layers: window < surfaces < insets < dialogs.
+    readonly property color window: "#d606100d"
+    readonly property color surface: "#b80b1a16"
+    readonly property color surfaceRaised: "#b8151530"
+    readonly property color background: "#d9030a08"
+    readonly property color dialog: "#f7081512"
+    readonly property color border: "#552bffae"
+    readonly property color text: "#e9f7f1"
+    readonly property color muted: "#9fbcb1"
+    readonly property color accent: "#2bffae"
+    readonly property color secondary: "#9b6bff"
+    readonly property color secondaryText: "#b999ff"  // Violet light enough for small labels.
+    readonly property color danger: "#ff6b7a"
+    readonly property string mono: "monospace"
+    readonly property int radius: 10
 }
-

@@ -42,7 +42,7 @@ ColumnLayout {
             : "Contraseña de aplicación (16 letras)"
     }
     CheckBox { id: mailNotify; checked: true; text: "Avisarme de correos nuevos" }
-    Button {
+    NeonButton {
         visible: mailForm.connected
         text: "Desconectar"
         Accessible.name: "Desconectar el correo y borrar su contraseña"

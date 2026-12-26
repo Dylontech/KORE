@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Quickshell
 
-Button {
+NeonButton {
     required property string value
     property string caption: "Copiar"
     text: feedback.running ? "✓ Copiado" : caption

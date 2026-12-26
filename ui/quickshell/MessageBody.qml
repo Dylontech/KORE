@@ -70,7 +70,7 @@ Column {
 
     Repeater {
         model: root.parts
-        delegate: Rectangle {
+        delegate: NeonPanel {
             id: part
             required property var modelData
             readonly property bool isBlock: modelData.label !== ""
@@ -78,7 +78,8 @@ Column {
             width: root.width
             implicitHeight: section.implicitHeight + 2 * inset
             color: isBlock ? root.colors.background : "transparent"
-            radius: 8
+            cut: 8
+            borderColor: isBlock ? root.colors.border : "transparent"
             Column {
                 id: section
                 x: part.inset
@@ -111,7 +112,7 @@ Column {
                     onLinkActivated: function(index) {
                         if (linked && root.links[index]) root.sourceRequested(root.links[index])
                     }
-                    font.family: part.isBlock ? "monospace" : Qt.application.font.family
+                    font.family: part.isBlock ? root.colors.mono : Qt.application.font.family
                     color: root.colors.text
                     wrapMode: TextEdit.Wrap
                     readOnly: true

@@ -4,6 +4,7 @@
         repeat: true
         running: true
         property int step: 0
+        property real avatarPhase: 0
         readonly property string html: "<form>\n  <input type=\"email\">\n\n  <button>Continuar</button>\n</form>"
         readonly property string note: "  Mantén los espacios  \n\t¡Hola!\n```"
         readonly property string reply: "Ejemplo:\n\n```html\n" + html + "\n```\n\nNota:\n~~~~\n" + note + "\n~~~~\nFin."
@@ -111,6 +112,35 @@
                 sourceDialog.reject()
                 buttons(history.itemAtIndex(1), "Copiar")[0].click()
                 check(Quickshell.clipboardText === messages.get(1).body, "copiar con fuentes sin formato HTML")
+                check(avatarStage.avatar.mood === "idle" && !avatarStage.enabled, "avatar en reposo sin entrada")
+                pending = true
+                check(avatarStage.avatar.mood === "thinking", "avatar pensando")
+                pending = false
+                approvalToken = "prueba"
+                check(avatarStage.avatar.mood === "approval", "avatar pide permiso")
+                approvalToken = ""
+                avatarStage.source = Qt.resolvedUrl("NoExiste.qml")
+                break
+            case 11:
+            case 12:
+                break
+            case 13:
+                check(avatarStage.avatar && avatarStage.avatar.mood === "idle", "un avatar roto vuelve al núcleo 2D")
+                avatarPhase = avatarStage.avatar.phase
+                break
+            case 14:
+            case 15:
+                break
+            case 16:
+                check(avatarStage.avatar.phase > avatarPhase, "avatar animado")
+                window.visible = false
+                avatarPhase = avatarStage.avatar.phase
+                break
+            case 17:
+            case 18:
+                break
+            case 19:
+                check(avatarStage.avatar.phase === avatarPhase, "avatar detenido al ocultar")
                 console.log("PANEL_OK")
                 Qt.quit()
             }
