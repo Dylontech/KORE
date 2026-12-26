@@ -209,7 +209,8 @@ no cambia el proveedor ni las políticas de retención de una API externa.
 
 Selecciona el proveedor en el panel. **Todas las conversaciones** se envían a esa API sin
 pedir permiso cada vez, y las solicitudes de archivos, código, cambios del sistema o tareas complejas van a la
-API avanzada si configuraste una. No incluyas secretos. Kore sí pide autorización antes
+API avanzada si configuraste una. Con el mensaje van los recuerdos relacionados, si no lo
+desactivas en [Memoria](#memoria). No incluyas secretos. Kore sí pide autorización antes
 de cambiar archivos, abrir aplicaciones, cerrar o mover ventanas, ejecutar comandos o guardar
 rutinas, salvo que actives el modo siguiente.
 
@@ -271,6 +272,40 @@ recordatorio y la mañana en una alarma. Solo si no entiende la fecha envía esa
 **Con el equipo apagado o suspendido no suena ninguna alarma.** Kore avisa una vez al volver, como
 «pendiente». No sustituye al despertador del teléfono. Se necesitan `kored` activo, `notify-send`
 y `pw-play`. Los datos están en `$XDG_DATA_HOME/kore/assistant.sqlite3`, sin cifrar y con permisos `0600`.
+
+### Memoria
+
+Kore recuerda solo lo que le pides. No deduce nada de tus conversaciones, correos ni WhatsApp.
+
+- **Guardar:** «recuerda que Ana es mi hermana» o «recuerda en el proyecto Faro que usa SQLite».
+- **Ver:** «¿qué recuerdas?», «¿qué recuerdas de Ana?», «recuerdos del proyecto Faro» o «¿quién es mi hermana?».
+- **Corregir y borrar:** «corrige el recuerdo 2: Ana es mi prima», «olvida el recuerdo 2» u «olvida que Ana es mi hermana».
+  «Borra los recuerdos del proyecto Faro» y «borra todos mis recuerdos» piden confirmación y no se aceptan
+  por voz, porque la voz no identifica a quien habla.
+
+Con el botón **Memoria** del panel puedes hacer lo mismo desde una lista. Para recibir un aviso a una hora usa
+«recuérdame…», que crea un recordatorio.
+
+También sirve para WhatsApp: «manda mensaje a mi hermana que ya llegué» busca a Ana en tus contactos. Un contacto que
+se llame «Mi hermana» tiene prioridad, y si hay varias personas posibles Kore pregunta. La confirmación
+muestra siempre el nombre.
+
+**Qué sale de tu equipo.** Con cada mensaje, tu API de chat recibe como máximo ocho recuerdos: los que comparten palabras
+con él y los de las personas o proyectos a los que llevan. Si preguntas con otras palabras, puede que Kore no los encuentre.
+El panel indica cuáles se enviaron. Desmarca **Enviar a la API los relacionados** para no enviar ninguno. No se añaden
+a las búsquedas web, a los resúmenes de correo y WhatsApp ni a los mensajes que van a la API avanzada. Si esa API es la misma del
+chat, recibe también la conversación y, con ella, las respuestas que usaron recuerdos. En voz alta, esas respuestas
+solo se leen si permites leer datos privados.
+
+**Al corregir o borrar**, las respuestas que usaron ese recuerdo dejan de enviarse como contexto, también en los chats
+guardados. Su texto sigue visible en esos chats, y lo que la API ya recibió no se puede retirar.
+
+Se guarda sin cifrar en `$XDG_DATA_HOME/kore/memory.sqlite3` (por defecto `~/.local/share/kore/`, modo `0600`). Kore rechaza
+lo que reconoce como contraseña o clave, pero no lo detecta todo: no guardes secretos. Para exportar los recuerdos en JSON:
+
+```bash
+echo '{"action":"list"}' | korectl memories
+```
 
 ### Iniciativa
 
