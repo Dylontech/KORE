@@ -26,6 +26,8 @@ MAX_BYTES = 200_000
 MAX_BODY = 6000
 POLL = 300
 MAX_WAIT = 3600
+SCAN_DAYS = 30
+MAX_SCAN = 50
 _ADDRESS = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}")
 _URL = re.compile(r"(?:https?|ftp|file|data|javascript):\S+|\bwww\.\S+", re.IGNORECASE)
 
@@ -58,6 +60,7 @@ class Message:
     subject: str
     when: str
     body: str = ""
+    sent: float = 0
 
     def line(self) -> str:
         return f"{self.sender} · {self.subject}" + (f" · {self.when}" if self.when else "")
@@ -246,13 +249,13 @@ def _read(uid: int, raw: bytes, with_body: bool) -> Message:
     message = email.message_from_bytes(raw, policy=email.policy.default)
     sender = _header(message, "From")
     name = re.sub(r"\s*<[^<>]*>\s*$", "", sender).strip(' "') or sender.strip("<> ")
-    when = ""
+    when, sent = "", 0
     with suppress(ValueError, TypeError, OverflowError, OSError, IndexError):
         moment = email.utils.parsedate_to_datetime(_header(message, "Date")).astimezone()
-        when = f"{moment:%d/%m/%Y %H:%M}"
+        when, sent = f"{moment:%d/%m/%Y %H:%M}", moment.timestamp()
     return Message(uid, clean(name, 80) or "Remitente desconocido",
                    clean(_header(message, "Subject"), 150) or "(sin asunto)", when,
-                   _body(message) if with_body else "")
+                   _body(message) if with_body else "", sent)
 
 
 def _body(message) -> str:
@@ -342,6 +345,23 @@ def _arrivals(saved: dict) -> tuple[int, int, int, list[Message]]:
         return box.validity, max([box.newest, *uids]), len(uids), box.fetch(uids[-3:][::-1])
 
 
+def incoming(address: str, validity: int | None, last_uid: int, now: float) -> tuple[int, int, list[Message]]:
+    """Whole messages after a position, read or not. Without a valid position, the last thirty days."""
+    with Mailbox(address, read_password(address)) as box:
+        if box.validity == validity:
+            if box.newest <= last_uid:
+                return box.validity, last_uid, []
+            uids = [uid for uid in box.search("UID", f"{last_uid + 1}:*") if uid > last_uid]
+        else:
+            first = datetime.fromtimestamp(now - SCAN_DAYS * 86400)
+            month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][first.month - 1]
+            uids = box.search("SINCE", f"{first.day:02}-{month}-{first.year}")
+        uids = uids[-MAX_SCAN:]
+        found = [message for i in range(0, len(uids), MAX_MESSAGES)
+                 for message in box.fetch(uids[i:i + MAX_MESSAGES], body=True)]
+        return box.validity, max([box.newest, *uids]), found
+
+
 class Watcher:
     """Announce new mail locally: neither the sender nor the subject reaches the model."""
     def __init__(self, scheduler):
@@ -374,9 +394,7 @@ class Watcher:
         try:
             validity, newest, total, messages = await asyncio.to_thread(_arrivals, saved)
         except Rejected:
-            # Repeating a bad login could lock the account. Say it once and wait for a change.
-            self.rejected = True
-            await self._show("Correo desconectado", "Gmail rechazó la contraseña. Revísala en ⚙ → Correo.")
+            await self.reject()
             return
         if messages:
             title = "Correo nuevo" if total == 1 else f"{total} correos nuevos"
@@ -387,6 +405,11 @@ class Watcher:
                 return  # Keep the position so that the next check announces it.
         if (validity, newest) != (saved["validity"], saved["last_uid"]):
             await asyncio.to_thread(_advance, saved["address"], validity, newest)
+
+    async def reject(self) -> None:
+        # Repeating a bad login could lock the account. Say it once and wait for a change.
+        self.rejected = True
+        await self._show("Correo desconectado", "Gmail rechazó la contraseña. Revísala en ⚙ → Correo.")
 
     async def _show(self, title: str, body: str) -> bool:
         return await self.scheduler.announce(title, body)

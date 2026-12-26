@@ -118,6 +118,16 @@ class Scheduler:
             await asyncio.gather(sound, return_exceptions=True)
             await notice.release()
 
+    async def reply(self, notice, limit: float) -> str:
+        """The chosen button, or an empty string. An unanswered offer does not stay around."""
+        try:
+            async with asyncio.timeout(limit):
+                return await notice.answer()
+        except TimeoutError:
+            return ""
+        finally:
+            await notice.close()
+
     async def _ring(self) -> None:
         while True:
             await self.desktop.play(ALARM)

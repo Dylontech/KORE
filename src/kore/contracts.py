@@ -114,6 +114,18 @@ class MailUpdate(StrictModel):
     disconnect: StrictBool = False
 
 
+class InitiativeSettings(StrictModel):
+    enabled: StrictBool
+    games: StrictBool
+    projects: StrictBool
+    git: StrictBool
+    breaks: StrictBool
+    digest: StrictBool
+    deadlines: StrictBool
+    deadlines_api: StrictBool
+    voice: StrictBool
+
+
 class SettingsResponse(StrictModel):
     ok: Literal[True] = True
     provider: Literal["fake", "deepseek", "gemini", "gpt", "grok"]
@@ -127,6 +139,7 @@ class SettingsResponse(StrictModel):
     speech: SpeechResponse
     sudo_only: bool = False
     mail: MailResponse = MailResponse()
+    initiative: InitiativeSettings
 
 
 class PermissionsUpdate(StrictModel):

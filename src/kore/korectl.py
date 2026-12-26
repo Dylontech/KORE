@@ -18,7 +18,7 @@ def _socket() -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="korectl")
-    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "settings", "save-settings", "save-stt", "save-permissions", "save-mail", "models", "voice", "speak"))
+    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "settings", "save-settings", "save-stt", "save-permissions", "save-mail", "save-initiative", "models", "voice", "speak"))
     args = parser.parse_args()
     if args.operation == "voice":
         from . import voice

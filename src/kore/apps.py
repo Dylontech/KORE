@@ -54,6 +54,21 @@ _NEW = re.compile(
 )
 
 
+def run_detached(command: tuple[str, ...], env: dict[str, str]) -> None:
+    # A scope keeps GUI children independent of kored. For a direct program,
+    # wait only until systemd confirms exec, not until the window is closed.
+    mode = ("--scope",) if command[0] == "/usr/bin/gio" else (
+        "--service-type=exec", "--property=ExitType=cgroup",
+        *(f"--setenv={key}" for key in env),
+    )
+    subprocess.run(
+        ["/usr/bin/systemd-run", "--user", "--quiet", "--collect", *mode, "--", *command],
+        env=env,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        check=True, timeout=12,
+    )
+
+
 @dataclass(frozen=True)
 class Launch:
     name: str
@@ -80,19 +95,7 @@ class Launch:
     def apply(self, *, session_environment: dict[str, str] | None = None) -> str:
         try:
             env = self.validate(session_environment)
-            command = self.command
-            # A scope keeps GUI children independent of kored. For a direct program,
-            # wait only until systemd confirms exec, not until the window is closed.
-            mode = ("--scope",) if command[0] == "/usr/bin/gio" else (
-                "--service-type=exec", "--property=ExitType=cgroup",
-                *(f"--setenv={key}" for key in env),
-            )
-            subprocess.run(
-                ["/usr/bin/systemd-run", "--user", "--quiet", "--collect", *mode, "--", *command],
-                env=env,
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                check=True, timeout=12,
-            )
+            run_detached(self.command, env)
         except subprocess.TimeoutExpired as exc:
             raise AppError("No pude confirmar la apertura. Revisa el escritorio antes de repetir.") from exc
         except (OSError, subprocess.CalledProcessError) as exc:

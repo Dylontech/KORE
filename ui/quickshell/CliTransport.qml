@@ -15,6 +15,7 @@ Item {
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
     signal permissionsFinished(bool sudoOnly, bool saved)
     signal mailFinished(var mail, bool saved)
+    signal initiativeFinished(var initiative, bool saved)
     signal questionAsked(string sessionId, string requestId, var question)
     signal modelsFinished(string provider, var models)
 
@@ -79,10 +80,12 @@ Item {
                     if (bridge.operation === "settings") {
                         bridge.permissionsFinished(data.sudo_only === true, false)
                         bridge.mailFinished(data.mail || {}, false)
+                        bridge.initiativeFinished(data.initiative || {}, false)
                     }
                     if (bridge.operation === "health") bridge.healthFinished(true, data.provider)
                     else if (bridge.operation === "save-stt") bridge.speechSaved(data.speech)
                     else if (bridge.operation === "save-mail") bridge.mailFinished(data.mail || {}, true)
+                    else if (bridge.operation === "save-initiative") bridge.initiativeFinished(data.initiative || {}, true)
                     else if (bridge.operation === "save-permissions") bridge.permissionsFinished(data.sudo_only === true, true)
                     else if (bridge.operation === "settings" || bridge.operation === "save-settings") bridge.settingsFinished(data.provider, data.model || "", data.endpoint || "", data.api_key_set === true, {
                         provider: data.advanced_provider || "", model: data.advanced_model || "",
@@ -171,6 +174,7 @@ Item {
     }
     function saveMail(address, password, notify) { call("save-mail", {address, password, notify}) }
     function disconnectMail() { call("save-mail", {disconnect: true}) }
+    function saveInitiative(values) { call("save-initiative", values) }
     function savePermissions(sudoOnly) { call("save-permissions", {sudo_only: sudoOnly}) }
     function saveSettings(provider, model, endpoint, apiKey, advancedOnly) {
         call("save-settings", {provider: provider, model: model, endpoint: endpoint, advanced_only: advancedOnly === true, api_key: apiKey === "" ? null : apiKey})

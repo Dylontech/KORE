@@ -7,10 +7,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import mail
+from . import deadlines, mail
 from .config import (
     SpeechOutput,
     SpeechSettings,
+    Suggestions,
     api_key_for,
     credential_key,
     default_endpoint,
@@ -29,6 +30,7 @@ from .contracts import (
     ClearRequest,
     ClearResponse,
     HealthResponse,
+    InitiativeSettings,
     MailResponse,
     MailUpdate,
     ModelsRequest,
@@ -50,7 +52,8 @@ def create_app(provider) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app):
-        background = asyncio.gather(store.assistant.scheduler.run(), store.assistant.watcher.run())
+        background = asyncio.gather(store.assistant.scheduler.run(), store.assistant.watcher.run(),
+                                    store.assistant.initiative.run())
         try:
             yield
         finally:
@@ -116,6 +119,7 @@ def create_app(provider) -> FastAPI:
             speech=public_speech(),
             sudo_only=store.sudo_only,
             mail=await public_mail(),
+            initiative=InitiativeSettings(**asdict(store.assistant.initiative.settings)),
             advanced_provider=settings.advanced_provider,
             advanced_model=settings.advanced_model,
             advanced_endpoint=settings.advanced_url,
@@ -174,16 +178,26 @@ def create_app(provider) -> FastAPI:
         store.sudo_only = request.sudo_only
         return await get_settings()
 
+    @app.put("/v1/initiative", response_model=SettingsResponse)
+    async def update_initiative(request: InitiativeSettings):
+        try:
+            store.assistant.initiative.configure(Suggestions(**request.model_dump()))
+        except OSError as exc:
+            raise HTTPException(500, {"code": "save_failed", "message": "No pude guardar las sugerencias.", "retryable": True}) from exc
+        return await get_settings()
+
     @app.put("/v1/mail")
     async def update_mail(request: MailUpdate):
         if request.disconnect:
             await asyncio.to_thread(mail.disconnect)
+            await asyncio.to_thread(deadlines.forget)
         else:
             await asyncio.to_thread(mail.connect, request.address, request.password, request.notify)
         if request.disconnect or request.password.strip():
             for session in store.sessions.values():  # Numbers of another mailbox.
                 session.memo.clear()
         store.assistant.watcher.changed()
+        store.assistant.initiative.changed.set()
         return {"ok": True, "mail": await public_mail()}
 
     @app.post("/v1/models", response_model=ModelsResponse)
@@ -296,7 +310,7 @@ def create_app(provider) -> FastAPI:
     async def provider_error(_request: Request, exc: ProviderError):
         status = {
             "voice_disabled": 403, "app_error": 409, "approval_invalid": 409, "file_error": 409, "busy": 409,
-            "reminder_error": 409, "mail_error": 409,
+            "reminder_error": 409, "mail_error": 409, "initiative_error": 409,
             "request_conflict": 409, "model_missing": 503, "provider_unavailable": 503,
             "timeout": 504, "invalid_response": 502, "external_not_configured": 503,
             "external_auth": 502, "chat_missing": 404, "invalid_request": 422,

@@ -59,6 +59,6 @@ ColumnLayout {
         Layout.fillWidth: true
         color: mailForm.colors.muted
         wrapMode: Text.Wrap
-        text: "Usa una contraseña de aplicación, no la de tu cuenta: créala en myaccount.google.com/apppasswords (requiere verificación en dos pasos). Se guarda en el llavero del sistema. Kore solo lee: no envía, borra ni marca correos. Los avisos se hacen en este equipo; el texto va a la API de IA solo cuando pides resumir o analizar."
+        text: "Usa una contraseña de aplicación, no la de tu cuenta: créala en myaccount.google.com/apppasswords (requiere verificación en dos pasos). Se guarda en el llavero del sistema. Kore solo lee: no envía, borra ni marca correos. Los avisos se hacen en este equipo; el texto va a la API de IA cuando pides resumir o analizar, y si activaste los vencimientos dudosos en Iniciativa."
     }
 }

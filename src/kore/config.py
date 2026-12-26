@@ -1,7 +1,7 @@
 import json
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -171,6 +171,35 @@ def load_speech_output() -> SpeechOutput:
         return SpeechOutput(saved["enabled"] is True, volume, saved["read_private"] is True)
     except (OSError, ValueError, KeyError, TypeError):
         return SpeechOutput()
+
+
+@dataclass(frozen=True)
+class Suggestions:
+    """What Kore may bring up by itself. Nothing until the user turns it on."""
+    enabled: bool = False
+    games: bool = True
+    projects: bool = True
+    git: bool = True
+    breaks: bool = True
+    digest: bool = True
+    deadlines: bool = True
+    deadlines_api: bool = True
+    voice: bool = True
+
+
+def save_suggestions(suggestions: Suggestions) -> None:
+    write_private(config_path().with_name("initiative.toml"),
+                  "".join(f"{key} = {json.dumps(value)}\n" for key, value in asdict(suggestions).items()))
+
+
+def load_suggestions() -> Suggestions:
+    try:
+        with config_path().with_name("initiative.toml").open("rb") as stream:
+            saved = tomllib.load(stream)
+    except (OSError, ValueError):
+        return Suggestions()
+    # Anything but an explicit true stays off.
+    return Suggestions(**{key: saved.get(key) is True for key in asdict(Suggestions())})
 
 
 def save_permissions(sudo_only: bool) -> None:

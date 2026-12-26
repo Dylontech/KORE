@@ -3,8 +3,9 @@ import asyncio
 import re
 from dataclasses import replace
 
-from . import mail, reminders
+from . import deadlines, mail, reminders
 from .config import API_TIMEOUT
+from .initiative import Initiative
 from .providers import ExternalProvider, ProviderError, RoutedProvider
 from .reminders import MissingTime, ReminderError, Words, repetition, spoken
 from .scheduler import SNOOZE, Scheduler
@@ -29,6 +30,11 @@ _MAIL_ANALYZE = re.compile(
     rf"|(?:que|cuales|hay|tengo) (?:algun )?{_MAIL}(?: \w+)? (?:son |mas )*(?:importantes?|urgentes?)")
 _MAIL_NUMBER = re.compile(rf"(?:(?:leer|revisar|responder|contestar) )?(?:el |al )?{_MAIL} (?:numero )?(?P<n>\d{{1,2}})")
 _SUGGESTED = re.compile(r"(?:crea|guarda|agrega|anade) (?:el )?recordatorio (?:numero )?(?P<n>\d)")
+_DEADLINES = re.compile(r"(?:(?:cuales son|muestra(?:me)?|lista|dime|ver|que|tengo) )*(?:mis )?vencimientos"
+                        r"(?: (?:tengo|pendientes|cercanos|hay))*")
+_SOLVED = re.compile(r"(?:borra|elimina|quita|olvida) (?:el )?vencimiento (?:numero )?(?P<n>\d+)")
+_QUIET = re.compile(r"(?:hoy )?no me (?:sugieras|preguntes|molestes)(?: nada| mas)*(?: por)?(?: hoy)?")
+_SWITCH = re.compile(r"(?:(?P<on>activa|enciende)|desactiva|apaga|quita) (?:las |tus )?sugerencias")
 _CANCEL = {"cancelar", "cancela", "no", "olvidalo", "nada"}
 
 
@@ -37,6 +43,7 @@ class Assistant:
         self.provider = provider
         self.scheduler = scheduler or Scheduler()
         self.watcher = mail.Watcher(self.scheduler)
+        self.initiative = Initiative(self)
 
     async def handle(self, memo: dict, message: str) -> str | None:
         """Reply to a reminder command, or None to let the chat continue. memo is per session."""
@@ -66,6 +73,8 @@ class Assistant:
             return await self._remove("alarm" if match["kind"].startswith("alarma") else "reminder", match["n"])
         if match := _SUGGESTED.fullmatch(plain):
             return await self._accept(memo, int(match["n"]))
+        if (reply := await self._suggestions(plain)) is not None:
+            return reply
         if (reply := await self._mail(memo, message, plain)) is not None:
             return reply
         try:
@@ -82,6 +91,30 @@ class Assistant:
             chosen = self._chosen(memo, int(match["n"]))
             draft = replace(draft, text=f"Correo de {chosen.sender}: {chosen.subject}")
         return await self._create(draft)
+
+    async def _suggestions(self, plain: str) -> str | None:
+        today = self.initiative.today()
+        if _DEADLINES.fullmatch(plain):
+            rows = await asyncio.to_thread(deadlines.pending, today)
+            if not rows:
+                return "No tengo vencimientos pendientes de tus correos."
+            lines = [f"{row['id']}. {row['sender']}: {deadlines.spoken(row, today)} · {row['subject']}" for row in rows]
+            return "\n".join(lines) + f"\n\nPara quitar uno, envía «borra el vencimiento {rows[0]['id']}»."
+        if match := _SOLVED.fullmatch(plain):
+            if not any(row["id"] == int(match["n"]) for row in deadlines.pending(today)):
+                return "No encontré ese vencimiento. Consulta «mis vencimientos»."
+            await asyncio.to_thread(deadlines.solve, int(match["n"]))
+            return "Listo, no volveré a avisarte de ese vencimiento."
+        if _QUIET.fullmatch(plain):
+            self.initiative.silence()
+            return "De acuerdo, hoy no haré más sugerencias. Tus recordatorios y alarmas siguen activos."
+        if match := _SWITCH.fullmatch(plain):
+            try:
+                self.initiative.configure(replace(self.initiative.settings, enabled=bool(match["on"])))
+            except OSError as exc:
+                raise ProviderError("save_failed", "No pude guardar las sugerencias.") from exc
+            return "Sugerencias activadas. Elige cuáles en ⚙ → Iniciativa." if match["on"] else "Sugerencias desactivadas."
+        return None
 
     async def _mail(self, memo: dict, message: str, plain: str) -> str | None:
         if match := _MAIL_ANALYZE.fullmatch(plain):

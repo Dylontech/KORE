@@ -65,6 +65,13 @@ Window {
             window.requestActivate()
         }
         function hide() { window.visible = false }
+        // The microphone stays paused meanwhile, so Kore does not hear itself.
+        function say(text: string, volume: real): string {
+            if (window.useMock) return "mock"
+            if (speaker.speaking || (voice.listening && voice.mode === "dictate")) return "busy"
+            speaker.speak(text, volume)
+            return "ok"
+        }
     }
 
     Theme { id: theme }
@@ -160,6 +167,7 @@ Window {
     property var advanced: ({})
     property var speechSettings: ({})
     property var mailSettings: ({})
+    property var initiativeSettings: ({})
     onBusyChanged: {
         if (!busy && dismissedChats) Qt.callLater(releaseChats)
         if (!busy && approvalToken && visible) approvalDialog.open()
@@ -448,6 +456,15 @@ Window {
                 : mail.address ? "Correo conectado en solo lectura." : "Correo desconectado."
             copyNoticeTimer.restart()
         }
+        function onInitiativeFinished(initiative, saved) {
+            initiativeSettings = initiative
+            if (!saved) return
+            savingSettings = false
+            errorMessage = ""
+            copyNotice = useMock ? "Configuración simulada"
+                : initiative.enabled ? "Kore tomará la iniciativa." : "Kore solo actuará cuando se lo pidas."
+            copyNoticeTimer.restart()
+        }
         function onPermissionsFinished(sudoOnly, saved) {
             sudoOnlyBox.checked = sudoOnly
             if (!saved) return
@@ -480,6 +497,7 @@ Window {
             settingsDialog.loaded = true
             audioForm.reset()
             mailForm.reset()
+            initiativeForm.reset()
             selectSettingsMode()
         }
         function onModelsFinished(source, models) {
@@ -542,7 +560,7 @@ Window {
         function onOperationFailed(operation, requestId, message) {
             if (operation === "health") failService(message)
             else if (operation === "models") { modelsLoading = false; errorMessage = message }
-            else if (operation === "settings" || operation === "save-settings" || operation === "save-stt" || operation === "save-permissions" || operation === "save-mail") {
+            else if (operation === "settings" || operation === "save-settings" || operation === "save-stt" || operation === "save-permissions" || operation === "save-mail" || operation === "save-initiative") {
                 savingSettings = false
                 errorMessage = message
             } else if (operation === "chats") {
@@ -1123,18 +1141,20 @@ Window {
         readonly property bool editingVoice: settingsTabs.currentIndex === 1
         readonly property bool editingPermissions: settingsTabs.currentIndex === 2
         readonly property bool editingMail: settingsTabs.currentIndex === 3
+        readonly property bool editingInitiative: settingsTabs.currentIndex === 4
         property bool loaded: false
         onOpened: {
             loaded = false
             settingsTabs.currentIndex = 0
             advancedOnly.checked = false
             standardButton(Dialog.Ok).text = Qt.binding(() => editingVoice ? "Guardar voz"
-                : editingPermissions ? "Guardar permisos" : editingMail ? "Guardar correo" : "Guardar chat")
+                : editingPermissions ? "Guardar permisos" : editingMail ? "Guardar correo"
+                : editingInitiative ? "Guardar iniciativa" : "Guardar chat")
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Ok).enabled = Qt.binding(function() {
                 if (!loaded || modelsLoading || window.busy) return false
                 if (editingVoice) return audioForm.valid
-                if (editingPermissions) return true
+                if (editingPermissions || editingInitiative) return true
                 if (editingMail) return mailForm.valid
                 return modelBox.editText.trim() !== ""
             })
@@ -1153,6 +1173,8 @@ Window {
                 transport().savePermissions(sudoOnlyBox.checked)
             } else if (editingMail) {
                 transport().saveMail(mailForm.address.trim(), mailForm.password, mailForm.notify)
+            } else if (editingInitiative) {
+                transport().saveInitiative(initiativeForm.values)
             } else {
                 transport().saveSettings(providerBox.currentText, modelBox.editText.trim(),
                     endpointField.text.trim(), keyField.text.trim(), advancedOnly.checked)
@@ -1165,12 +1187,14 @@ Window {
             spacing: 8
             TabBar {
                 id: settingsTabs
+                font.pixelSize: 13  // Five tabs fit in the narrow panel.
                 Layout.fillWidth: true
                 enabled: settingsDialog.loaded && !modelsLoading
                 TabButton { text: "Chat y tareas"; width: implicitWidth }
                 TabButton { text: "Voz y audio"; width: implicitWidth }
                 TabButton { text: "Permisos"; width: implicitWidth }
                 TabButton { text: "Correo"; width: implicitWidth }
+                TabButton { text: "Iniciativa"; width: implicitWidth }
                 onCurrentIndexChanged: if (settingsScroll?.contentItem) settingsScroll.contentItem.contentY = 0
             }
             ScrollView {
@@ -1180,7 +1204,8 @@ Window {
                 contentWidth: availableWidth
                 contentHeight: settingsDialog.editingVoice ? audioForm.implicitHeight
                     : settingsDialog.editingPermissions ? permissionsForm.implicitHeight
-                    : settingsDialog.editingMail ? mailForm.implicitHeight : chatForm.implicitHeight
+                    : settingsDialog.editingMail ? mailForm.implicitHeight
+                    : settingsDialog.editingInitiative ? initiativeForm.implicitHeight : chatForm.implicitHeight
                 clip: true
                 enabled: settingsDialog.loaded && !modelsLoading
                 ColumnLayout {
@@ -1263,6 +1288,13 @@ Window {
                         settingsDialog.close()
                         transport().disconnectMail()
                     }
+                }
+                InitiativeSettingsForm {
+                    id: initiativeForm
+                    width: settingsScroll.availableWidth
+                    visible: settingsDialog.editingInitiative
+                    colors: theme
+                    saved: window.initiativeSettings
                 }
                 SpeechSettingsForm {
                     id: audioForm

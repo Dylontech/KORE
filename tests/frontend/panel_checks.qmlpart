@@ -593,6 +593,20 @@
                 break
             case 101:
                 check(!savingSettings && errorMessage.includes("dirección de correo válida") && !mailSettings.address)
+                settingsDialog.open()
+                break
+            case 102:
+                settingsTabs.itemAt(4).click()
+                check(initiativeForm.visible && !mailForm.visible && initiativeForm.values.enabled === false)
+                check(settingsDialog.standardButton(Dialog.Ok).text === "Guardar iniciativa")
+                initiativeForm.change("enabled", true)
+                initiativeForm.change("breaks", false)
+                settingsDialog.accept()
+                break
+            case 103:
+                check(!savingSettings && !errorMessage && initiativeSettings.enabled && !initiativeSettings.breaks)
+                check(panelIpc.say("prueba", 0) === "ok" && speaker.speaking && panelIpc.say("otra", 0) === "busy")
+                speaker.stop()
                 console.log("PANEL_OK")
                 Qt.quit()
             }

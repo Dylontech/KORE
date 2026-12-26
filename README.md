@@ -272,6 +272,33 @@ recordatorio y la mañana en una alarma. Solo si no entiende la fecha envía esa
 «pendiente». No sustituye al despertador del teléfono. Se necesitan `kored` activo, `notify-send`
 y `pw-play`. Los datos están en `$XDG_DATA_HOME/kore/assistant.sqlite3`, sin cifrar y con permisos `0600`.
 
+### Iniciativa
+
+En **⚙ → Iniciativa** marca **Dejar que Kore tome la iniciativa**. Viene desactivado; al activarlo
+puedes elegir qué sugiere. Aparece como notificación con botones y, si la voz está activa en
+**Voz y audio**, lee la pregunta en voz alta.
+
+- **Steam:** al abrirlo pregunta a qué vas a jugar y ofrece tus tres juegos más recientes.
+- **VS Code:** al abrirlo pregunta en qué proyecto seguir. Al cerrarlo avisa si quedan cambios sin
+  commit o commits sin subir.
+- **Vencimientos:** busca en tu correo pruebas gratis, renovaciones y pagos con fecha, en español e
+  inglés. Avisa dos días antes y el último día, entre las 9:00 y las 21:00.
+- **Pausa** tras unas dos horas seguidas de uso y **resumen** la primera vez que usas el equipo cada día.
+
+Steam y VS Code preguntan solo con su primera ventana y como máximo cada tres horas. Los demás avisos
+dejan diez minutos entre sí y esperan si hay algo a pantalla completa. Kore no abre nada hasta que
+pulsas un botón, y nunca hace commit, cancela suscripciones ni abre enlaces de un correo.
+
+También puedes decir `mis vencimientos`, `borra el vencimiento 2`, `no me sugieras nada hoy` o
+`desactiva las sugerencias`.
+
+**Privacidad y límites:** las ventanas, los juegos, los proyectos y el correo se revisan en este equipo.
+La primera vez se leen hasta 50 correos de los últimos 30 días, sin marcarlos. Si uno parece un vencimiento
+pero su fecha no está clara, ese correo se envía a la API del chat, con un máximo de cinco al día; desmarca
+**Consultar a la API los correos dudosos** para evitarlo. Las reglas pueden no reconocer algún aviso, así
+que no dependas solo de Kore para cancelar una suscripción. Se necesita Hyprland. Las pausas son
+aproximadas: escribir cinco minutos sin mover el ratón ni cambiar de ventana cuenta como descanso.
+
 ### Gmail en solo lectura
 
 1. Activa la verificación en dos pasos de Google y crea una
