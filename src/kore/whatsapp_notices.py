@@ -13,7 +13,7 @@ from .providers import ProviderError
 READ_WAIT = 5  # The phone may be showing the chat already: its read receipt needs a moment.
 ACTIVE = 120  # After reading or answering on another device, the user is probably still there.
 SETTLE = 40  # Silence that means the person is done.
-LONGEST = 180  # Someone who never stops must not delay it for ever.
+LONGEST = 60  # Someone who never stops must not delay it for ever.
 OFFER = 600  # How long the buttons of a notice work.
 
 

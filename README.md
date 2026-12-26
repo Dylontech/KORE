@@ -349,7 +349,7 @@ nombre coincide con varias personas, pregunta. Si no puede confirmar un envío, 
 su cuenta, no envía archivos y no escribe a números que no estén en tus chats o contactos.
 
 **Avisos:** Kore avisa con el primer mensaje de una persona y calla mientras sigue escribiendo. Cuando pasan 40 s sin
-mensajes, o 3 minutos desde el primero, muestra el total. Si ya leíste o contestaste el chat en otro dispositivo, no avisa
+mensajes, o 1 minuto desde el primero, muestra el total. Si ya leíste o contestaste el chat en otro dispositivo, no avisa
 o retira la notificación. WhatsApp solo informa de mensajes leídos, no de chats abiertos, así que un aviso puede adelantarse
 si esa señal tarda más de 5 s.
 
