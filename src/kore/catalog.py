@@ -17,6 +17,12 @@ def normalize(text: str) -> str:
     return " ".join("".join(c for c in text if not unicodedata.combining(c)).split())
 
 
+def fold(text: str) -> str:
+    """Without case or accents and with the same length, so that positions match the original."""
+    folded = (unicodedata.normalize("NFD", char)[0].lower() for char in text)
+    return "".join(new if len(new) == 1 else old for new, old in zip(folded, text, strict=True))
+
+
 # Too generic to stand for one application by themselves.
 _GENERIC = {"menu", "editor", "control", "system", "sistema", "de", "del", "el", "la"}
 

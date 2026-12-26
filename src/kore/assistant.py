@@ -3,7 +3,7 @@ import asyncio
 import re
 from dataclasses import replace
 
-from . import deadlines, mail, reminders
+from . import deadlines, mail, memory, reminders
 from .config import API_TIMEOUT
 from .initiative import Initiative
 from .providers import ExternalProvider, ProviderError, RoutedProvider
@@ -41,6 +41,8 @@ _SOLVED = re.compile(r"(?:borra|elimina|quita|olvida) (?:el )?vencimiento (?:num
 _QUIET = re.compile(r"(?:hoy )?no me (?:sugieras|preguntes|molestes)(?: nada| mas)*(?: por)?(?: hoy)?")
 _SWITCH = re.compile(r"(?:(?P<on>activa|enciende)|desactiva|apaga|quita) (?:las |tus )?sugerencias")
 _CANCEL = {"cancelar", "cancela", "no", "olvidalo", "nada"}
+_KEPT = "Tus chats guardados conservan su texto, y lo que ya recibió la API no se puede retirar."
+_SHOWN = 30
 
 
 class Assistant:
@@ -68,6 +70,7 @@ class Assistant:
         waiting = memo.pop("reminder", None)
         asked = memo.pop("whatsapp_ask", None)  # Any other message drops the question.
         writing = memo.pop("whatsapp_text", None)
+        forgetting = memo.pop("forget", None)
         plain = re.sub(r"^(?:oye )?kore (?=.)", "", Words(message).plain)
         if writing:  # The whole message is the text, even if it looks like an order.
             return "De acuerdo, no envié nada." if plain in {"cancelar", "cancela"} \
@@ -77,6 +80,13 @@ class Assistant:
                 return "De acuerdo, no creé el recordatorio."
             if draft := reminders.parse_answer(waiting, message, self.scheduler.clock()):
                 return await self._create(draft)
+        if forgetting and not voice and plain in {"si", "si borralos", "confirmo"}:
+            count = await asyncio.to_thread(memory.delete_many, *forgetting)
+            return f"Borré {count} {'recuerdo' if count == 1 else 'recuerdos'}. {_KEPT}"
+        if forgetting and plain in _CANCEL:
+            return "De acuerdo, no borré ningún recuerdo."
+        if (order := memory.parse(message)) and (reply := await self._memory(memo, order, voice)) is not None:
+            return reply
         if match := _STOP.fullmatch(plain):
             if stopped := await self.scheduler.stop():
                 return f"Alarma detenida: {stopped[-1]['text']}."
@@ -117,6 +127,74 @@ class Assistant:
             chosen = self._chosen(memo, int(match["n"]))
             draft = replace(draft, text=f"Correo de {chosen.sender}: {chosen.subject}")
         return await self._create(draft)
+
+    async def _memory(self, memo: dict, order: memory.Order, voice: bool) -> str | None:
+        """None when it was said to the chat: «qué sabes de Python»."""
+        action, text = order.action, order.text
+        if action == "add":
+            saved, new, akin = await asyncio.to_thread(
+                memory.add, text, order.project or None, "voz" if voice else "texto")
+            if not new:
+                return f"Ya lo recordaba:\n{saved.line()}"
+            reply = f"Lo recordaré:\n{saved.line()}"
+            if akin:
+                reply += "\n\nTambién recuerdo:\n" + "\n".join(item.line() for item in akin[:5]) \
+                    + f"\nSi ya no es así, envía «olvida el recuerdo {akin[0].id}»."
+            if memory.timed(text):
+                reply += "\n\nNo te avisaré a esa hora. Para eso di «recuérdame…»."
+            return reply
+        if action == "edit":
+            if not text:
+                return f"Dime el texto nuevo, por ejemplo «corrige el recuerdo {order.number}: Ana es mi prima»."
+            saved = await asyncio.to_thread(memory.edit, order.number, text)
+            return f"Corregido:\n{saved.line()}\n\n{_KEPT}"
+        if action == "delete":
+            return f"Olvidé «{(await asyncio.to_thread(memory.delete, order.number)).text}». {_KEPT}"
+        if action == "delete_text":
+            found = await asyncio.to_thread(memory.exact, text)
+            if len(found) == 1:
+                return f"Olvidé «{(await asyncio.to_thread(memory.delete, found[0].id)).text}». {_KEPT}"
+            return self._memories("¿Cuál de estos olvido?", found, True) if found else None
+        if action in {"delete_all", "delete_project"}:
+            project = None
+            found = await asyncio.to_thread(memory.items)
+            if action == "delete_project":
+                found = await asyncio.to_thread(memory.of_project, text)
+                project = found[0].project if found else text
+            if not found:
+                return f"No tengo recuerdos del proyecto {project}." if project else "No tengo recuerdos guardados."
+            if voice:  # It does not identify who speaks.
+                return "Para borrar varios recuerdos a la vez, escríbelo o usa la ventana Memoria del panel."
+            memo["forget"] = (project,)
+            what = f"los {len(found)} recuerdos" if len(found) > 1 else "el único recuerdo"
+            return f"¿Borro {what}{f' del proyecto {project}' if project else ' que tengo'}? Responde «sí» o «no»."
+        if action == "list":
+            found = await asyncio.to_thread(memory.items)
+            return self._memories("Esto es lo que recuerdo:", found) if found else \
+                "No tengo recuerdos guardados. Dime, por ejemplo, «recuerda que Ana es mi hermana»."
+        if action == "project":
+            found = await asyncio.to_thread(memory.of_project, text)
+            return self._memories(f"Del proyecto {found[0].project} recuerdo:", found) if found else \
+                f"No tengo recuerdos del proyecto {text}."
+        if action == "who":
+            _, names = await asyncio.to_thread(memory.called, ["mi", *text.split()])
+            return f"Me dijiste que {'es' if len(names) == 1 else 'son'} {' y '.join(names)}." if names else None
+        found = await asyncio.to_thread(memory.about, text)
+        if action == "know":  # Only what was saved about somebody or a project, not any topic.
+            key = reminders.normalize(text)
+            if not any(key in {reminders.normalize(item.subject), reminders.normalize(item.project)} for item in found):
+                return None
+        if found:
+            return self._memories(f"Sobre {text} recuerdo:", found)
+        return f"No tengo recuerdos sobre {text}." if action == "about" else None
+
+    @staticmethod
+    def _memories(title: str, found: list[memory.Memory], choosing: bool = False) -> str:
+        lines = "\n".join(item.line() for item in found[:_SHOWN])
+        more = f"\n… y {len(found) - _SHOWN} más en la ventana Memoria del panel." if len(found) > _SHOWN else ""
+        number = found[0].id
+        return f"{title}\n{lines}{more}\n\nPuedes decir «olvida el recuerdo {number}»" \
+            + ("." if choosing else f" o «corrige el recuerdo {number}: …».")
 
     async def _suggestions(self, plain: str) -> str | None:
         today = self.initiative.today()

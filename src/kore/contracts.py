@@ -64,6 +64,7 @@ class ChatResponse(StrictModel):
     approval_id: str | None = None
     approval_kind: Capability | None = None
     question: Question | None = None
+    memories: list[int] = []  # Sent to the API with this message.
     speak_volume: float | None = None  # Set only when the panel should read the reply aloud.
 
 
@@ -205,6 +206,14 @@ class ClearResponse(StrictModel):
     ok: Literal[True] = True
     session_id: str
     cleared: Literal[True] = True
+
+
+class MemoriesRequest(StrictModel):
+    action: Literal["list", "add", "edit", "delete", "delete_project", "delete_all", "share"]
+    id: int | None = Field(None, ge=1)
+    text: str = Field("", max_length=4000)
+    project: str | None = Field(None, max_length=200)
+    share: StrictBool | None = None
 
 
 class ChatEntry(StrictModel):

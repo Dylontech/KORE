@@ -26,7 +26,7 @@ SYSTEM_PROMPT = (
     "y consulta Gmail en solo lectura con «mis correos», «busca correos de Ana» o «resume mis correos nuevos». "
     "Kore ofrece búsquedas en internet con /web. En este turno no tienes "
     "resultados web: no inventes búsquedas ni fuentes. No puedes ver la pantalla "
-    "ni recordar otras sesiones. No afirmes haber realizado acciones. "
+    "ni leer otras conversaciones. Kore guarda recuerdos en este equipo solo con «recuerda que…» y los muestra con «mis recuerdos». No afirmes haber realizado acciones. "
     + COPY_FORMAT
 )
 
@@ -262,8 +262,8 @@ class RoutedProvider:
             return None
         return self.require_external()
 
-    async def complete(self, turns: Sequence[dict[str, str]]):
-        return await self.chat.complete(turns)
+    async def complete(self, turns: Sequence[dict[str, str]], **kwargs):
+        return await self.chat.complete(turns, **kwargs)
 
     async def list_models(self, provider: str, endpoint: str | None, api_key: str | None) -> list[str]:
         if provider == "fake":

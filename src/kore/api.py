@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import deadlines, mail, whatsapp
+from . import deadlines, mail, memory, whatsapp
 from .config import (
     SpeechOutput,
     SpeechSettings,
@@ -15,9 +15,11 @@ from .config import (
     api_key_for,
     credential_key,
     default_endpoint,
+    load_memory_sharing,
     load_permissions,
     load_speech_output,
     load_speech_settings,
+    save_memory_sharing,
     save_permissions,
     save_settings,
     save_speech_output,
@@ -33,6 +35,7 @@ from .contracts import (
     InitiativeSettings,
     MailResponse,
     MailUpdate,
+    MemoriesRequest,
     ModelsRequest,
     ModelsResponse,
     PermissionsUpdate,
@@ -329,6 +332,28 @@ def create_app(provider) -> FastAPI:
     async def chats(request: ChatsRequest):
         return {"ok": True, "action": request.action, **store.manage_chats(request)}
 
+    @app.post("/v1/memories")
+    def memories(request: MemoriesRequest):  # In a thread: it reads and writes files.
+        action = request.action
+        if (action in {"edit", "delete"} and request.id is None) or (action == "share" and request.share is None) \
+                or (action == "delete_project" and not (request.project or "").strip()):
+            raise ProviderError("invalid_request", "Falta indicar el recuerdo.")
+        if action == "add":
+            memory.add(request.text, (request.project or "").strip() or None, "panel")
+        elif action == "edit":
+            memory.edit(request.id, request.text, request.project)
+        elif action == "delete":
+            memory.delete(request.id)
+        elif action in {"delete_project", "delete_all"}:
+            memory.delete_many(request.project if action == "delete_project" else None)
+        elif action == "share":
+            try:
+                save_memory_sharing(request.share)
+            except OSError as exc:
+                raise ProviderError("save_failed", "No pude guardar ese ajuste.") from exc
+        return {"ok": True, "action": action, "share": load_memory_sharing(),
+                "memories": [item.public() for item in memory.items()]}
+
     @app.post("/v1/chat", response_model=ChatResponse)
     async def chat(request: ChatRequest):
         message = request.message.strip()
@@ -353,6 +378,7 @@ def create_app(provider) -> FastAPI:
         reply, emotion, source = result
         return ChatResponse(session_id=request.session_id, request_id=request.request_id, reply=reply, provider=source, emotion=emotion,
                             question=store.question(request.session_id, request.request_id),
+                            memories=store.memories(request.session_id, request.request_id),
                             speak_volume=spoken_volume(request))
 
     @app.post("/v1/clear", response_model=ClearResponse)
@@ -364,7 +390,7 @@ def create_app(provider) -> FastAPI:
     async def provider_error(_request: Request, exc: ProviderError):
         status = {
             "voice_disabled": 403, "app_error": 409, "approval_invalid": 409, "file_error": 409, "busy": 409,
-            "reminder_error": 409, "mail_error": 409, "initiative_error": 409, "whatsapp_error": 409,
+            "reminder_error": 409, "mail_error": 409, "initiative_error": 409, "whatsapp_error": 409, "memory_error": 409,
             "request_conflict": 409, "model_missing": 503, "provider_unavailable": 503,
             "timeout": 504, "invalid_response": 502, "external_not_configured": 503,
             "external_auth": 502, "chat_missing": 404, "invalid_request": 422,

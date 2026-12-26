@@ -16,6 +16,7 @@ from datetime import datetime
 from difflib import SequenceMatcher
 from pathlib import Path
 
+from . import memory
 from .catalog import normalize
 from .mail import clean
 from .providers import ProviderError
@@ -375,6 +376,24 @@ _EVERYONE = """SELECT ids.id, chats.name, COALESCE(chats.time, 0) AS time FROM
 
 
 def find(query: str, *, group: bool = False) -> tuple[list[Chat], list[Chat]]:
+    """As _named, and «mi hermana» is also who the user said it is. A contact with that name comes first."""
+    exact, partial = _named(query, group=group)
+    words = query.split()
+    count, names = (0, []) if exact or group else memory.called(words)
+    if not names or count != len(words):
+        return exact, partial
+    for name in names:
+        same, close = _named(name)
+        exact += same
+        partial += close
+    exact, partial = ([*{chat.jid: chat for chat in found}.values()] for found in (exact, partial))
+    if len(names) > 1 or (exact and _named(query)[1]):
+        # Several people fit, even if only one has that exact name.
+        return [], [*{chat.jid: chat for chat in [*exact, *partial]}.values()]
+    return exact, partial
+
+
+def _named(query: str, *, group: bool = False) -> tuple[list[Chat], list[Chat]]:
     """Chats and contacts called exactly that, and those that only contain it. Never guesses between them."""
     wanted = normalize(query).strip("¿?¡!.,;:«»\"' ")
     if not wanted:
@@ -435,6 +454,8 @@ def leading_name(words: list[str]) -> int:
         wanted = set(plain[:count]) - {""}
         if wanted - _NOT_ALONE and any(wanted <= label for label in labels):
             return count
+    if count := memory.called(words)[0]:
+        return count
     # «a mí» is the user, but «a mi hermana» is not.
     if plain[:2] in (["mi", "mismo"], ["mi", "misma"]):
         return 2

@@ -216,6 +216,21 @@ def load_permissions() -> bool:
         return False
 
 
+def save_memory_sharing(share: bool) -> None:
+    write_private(config_path().with_name("memory.toml"), f"share = {json.dumps(share)}\n")
+
+
+def load_memory_sharing() -> bool:
+    """Whether related memories go with a chat message. A damaged file sends nothing."""
+    try:
+        with config_path().with_name("memory.toml").open("rb") as stream:
+            return tomllib.load(stream).get("share") is True
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def load_settings() -> Settings:
     data: dict[str, object] = {}
     path = _config_path()

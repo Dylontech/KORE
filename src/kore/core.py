@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import history
+from . import history, memory
 from .apps import (
     AppError,
     Launch,
@@ -21,13 +21,19 @@ from .apps import (
 from .assistant import Assistant
 from .catalog import normalize
 from .commands import CommandAction, parse_command
-from .config import API_TIMEOUT
+from .config import API_TIMEOUT, load_memory_sharing
 from .contracts import ChatsRequest
 from .files import FileError, Proposal, parse_action
 from .hyprland import DesktopStep, WindowStep, parse_desktop
 from .observability import execution_event
 from .policy import Capability
-from .providers import ADVANCED_PROMPT, ProviderError, RoutedProvider
+from .providers import (
+    ADVANCED_PROMPT,
+    SYSTEM_PROMPT,
+    ExternalProvider,
+    ProviderError,
+    RoutedProvider,
+)
 from .web import search_query, web_search
 from .whatsapp import SendMessage
 from .whatsapp_commands import Compose
@@ -116,6 +122,9 @@ class Turn:
     conversational: bool
     private: bool = False  # Personal data or command output.
     silent: bool = False  # Kore is about to speak about it by other means.
+    # Number and version of every memory behind the answer, also through earlier turns.
+    memories: frozenset[tuple[int, int]] = frozenset()
+    shared: tuple[int, ...] = ()  # Those sent with this very message.
 
 
 @dataclass(frozen=True)
@@ -204,10 +213,11 @@ class ConversationStore:
         return history.open_chat(chat_id)
 
     def _saved_turns(self, chat_id: str, after: str | None = None) -> OrderedDict[str, Turn]:
-        key = history.context_key(self.provider)
+        key, used = history.context_key(self.provider), history.used(chat_id)
         return OrderedDict(
             (row["turn_id"], Turn(row["question"], (row["answer"], "neutral", self.provider.name),
-                                  row["context_key"] == key, row["context_key"] != key))
+                                  row["context_key"] == key, row["context_key"] != key,
+                                  memories=used.get(row["turn_id"], frozenset())))
             for row in history.recent(chat_id, after)
         )
 
@@ -238,6 +248,11 @@ class ConversationStore:
         session = self.sessions.get(session_id)
         turn = session.results.get(request_id) if session else None
         return turn is None or turn.private
+
+    def memories(self, session_id: str, request_id: str) -> list[int]:
+        session = self.sessions.get(session_id)
+        turn = session.results.get(request_id) if session else None
+        return list(turn.shared) if turn else []
 
     def silent(self, session_id: str, request_id: str) -> bool:
         session = self.sessions.get(session_id)
@@ -274,7 +289,7 @@ class ConversationStore:
                     raise ProviderError("approval_invalid", "La pregunta ya no está vigente. Repite tu petición.")
 
             conversational = not (decision or approval_id)
-            private = silent = False
+            private, turn = False, None
             if not conversational:
                 if not pending or not pending.matches(request_id, message, decision, approval_id):
                     raise ProviderError("approval_invalid", "Autorización inválida o vencida. Vuelve a solicitarla.")
@@ -315,19 +330,21 @@ class ConversationStore:
                         return result
                     with execution_event(request_id, result.kind):
                         result = Turn(message, await self._approved(result), False, result.kind == "command")
-                conversational, private, silent = result.conversational, result.private, result.silent
-                result = result.result
+                turn, result = result, result.result
+                conversational, private = turn.conversational, turn.private
 
+            turn = turn or Turn(message, result, conversational, private)
             if session_id.startswith("saved-") and self.sessions.get(session_id) is session:
                 key = history.context_key(self.provider) if conversational else None
                 try:
-                    history.append(session_id, request_id, message, result[0], session.resume_after, key)
+                    history.append(session_id, request_id, message, result[0], session.resume_after, key,
+                                   turn.memories)
                     if session.resume_after is not None:
                         session.results = self._saved_turns(session_id)
                 except ProviderError as exc:
                     # An approved action may already have run. Never suggest retrying it.
                     result = (result[0] + "\n\n" + exc.message, result[1], result[2])
-            session.results[request_id] = Turn(message, result, conversational, private, silent)
+            session.results[request_id] = replace(turn, result=result)
             if len(session.results) > 10:
                 session.results.popitem(last=False)
             return result
@@ -425,26 +442,44 @@ class ConversationStore:
             if planner:
                 with execution_event(request_id, "advanced"):
                     return await self._advanced(planner, context, request_id, message, desktop_session)
-        turns = [*self._turns(context), {"role": "user", "content": message}]
-        reply, emotion = await self._complete(self.provider, turns)
-        return Turn(message, (reply, emotion, self.provider.name), True)
+        turns, used = await asyncio.to_thread(self._turns, context)
+        found = await asyncio.to_thread(self._related, message)
+        extra = {"prompt": SYSTEM_PROMPT + memory.prompt(found)} if found else {}
+        reply, emotion = await self._complete(self.provider, [*turns, {"role": "user", "content": message}], **extra)
+        return Turn(message, (reply, emotion, self.provider.name), True, bool(found),
+                    memories=used | {(item.id, item.updated) for item in found},
+                    shared=tuple(item.id for item in found))
+
+    def _related(self, message: str) -> list[memory.Memory]:
+        """Only the chat API receives memories: never the one that proposes commands nor a search."""
+        if not isinstance(getattr(self.provider, "chat", None), ExternalProvider) or not load_memory_sharing():
+            return []
+        try:
+            return memory.related(message)
+        except memory.MemoryStoreError:
+            return []  # The chat must still answer.
 
     @staticmethod
-    def _turns(context) -> list[dict[str, str]]:
-        turns = []
+    def _turns(context) -> tuple[list[dict[str, str]], frozenset]:
+        """What the API may see again, and the memories behind it."""
+        turns, used = [], frozenset()
+        known = frozenset().union(*(turn.memories for turn in context.values()))
+        valid = memory.current(known) if known and load_memory_sharing() else set()
         for turn in context.values():
             # Never leak rejected messages or local file paths to a later chat API.
-            if turn.conversational:
+            # An answer that used a memory is gone with it, or with its correction.
+            if turn.conversational and turn.memories <= valid:
+                used |= turn.memories
                 turns.append({"role": "user", "content": turn.message})
                 turns.append({"role": "assistant", "content": turn.result[0]})
-        return turns
+        return turns, used
 
     async def _advanced(self, planner, context, request_id, message, desktop_session) -> Turn | Approval:
         chat = self.provider.chat
         # A different API only receives this message, never the conversation.
         shared = (chat.name, getattr(chat, "url", None)) == (planner.name, planner.url)
-        turns = [*(self._turns(context) if shared else []), {"role": "user", "content": message}]
-        reply, emotion = await self._complete(planner, turns, prompt=ADVANCED_PROMPT)
+        turns, used = await asyncio.to_thread(self._turns, context) if shared else ([], frozenset())
+        reply, emotion = await self._complete(planner, [*turns, {"role": "user", "content": message}], prompt=ADVANCED_PROMPT)
         try:
             command = parse_command(reply)
         except AppError as exc:
@@ -454,7 +489,7 @@ class ConversationStore:
         with _file_errors():
             action = parse_action(reply)
             if not action:
-                return Turn(message, (reply, emotion, planner.name), shared)
+                return Turn(message, (reply, emotion, planner.name), shared, memories=used)
             proposal = await asyncio.to_thread(Proposal.prepare, action)
         return Approval(request_id, message, proposal, f"{planner.name} · {planner.model}")
 

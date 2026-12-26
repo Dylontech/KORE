@@ -2,10 +2,10 @@
 import asyncio
 import json
 import re
-import unicodedata
 from dataclasses import dataclass
 
 from . import whatsapp
+from .catalog import fold
 from .config import API_TIMEOUT
 from .mail import clean
 from .providers import ProviderError, RoutedProvider
@@ -51,12 +51,6 @@ _CHOICE = re.compile(rf"(?:(?:el|la|al|a) )?(?:(?:numero|opcion) )?(?P<n>{_NUM})
 _NOT_A_NAME = {"el", "la", "lo", "los", "las", "un", "una", "ella", "ellos", "ellas", "eso", "esto", "ese", "esa", "este",
                "esta", "aquello", "todo", "todos"}
 _CANCEL = {"cancelar", "cancela", "no", "olvidalo", "nada", "ninguno", "ninguna"}
-
-
-def fold(text: str) -> str:
-    """Without case or accents and with the same length, so that positions match the original."""
-    folded = (unicodedata.normalize("NFD", char)[0].lower() for char in text)
-    return "".join(new if len(new) == 1 else old for new, old in zip(folded, text, strict=True))
 
 
 # Dictation joins the name and the text with a full stop, or with nothing at all.
@@ -228,7 +222,8 @@ class Commands:
         if not exact and not partial:
             if not explicit:
                 return None  # «responde a la pregunta: …» is for the chat.
-            raise WhatsAppError("No encontré ese contacto o grupo. Usa el nombre con el que aparece en tu WhatsApp.")
+            hint = f" Si es alguien cercano, envía antes «recuerda que Ana es {name}»." if name.startswith("mi ") else ""
+            raise WhatsAppError("No encontré ese contacto o grupo. Usa el nombre con el que aparece en tu WhatsApp." + hint)
         if not sure and not exact and len(partial) == 1:
             return await action(partial[0])
         options = (exact or partial)[:8]
