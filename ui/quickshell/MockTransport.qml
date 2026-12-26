@@ -11,6 +11,7 @@ QtObject {
     signal chatsFinished(var data)
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
     signal permissionsFinished(bool sudoOnly, bool saved)
+    signal mailFinished(var mail, bool saved)
     signal questionAsked(string sessionId, string requestId, var question)
     signal modelsFinished(string provider, var models)
 
@@ -63,12 +64,22 @@ QtObject {
 
     property var speechSettings: ({})
     property bool sudoOnly: false
+    property var mail: ({})
+    function saveMail(address, _password, notify) {
+        mail = {address, notify, rejected: false}
+        mailFinished(mail, true)
+    }
+    function disconnectMail() {
+        mail = {}
+        mailFinished(mail, true)
+    }
     function savePermissions(value) {
         sudoOnly = value
         permissionsFinished(value, true)
     }
     function settings() {
         permissionsFinished(sudoOnly, false)
+        mailFinished(mail, false)
         settingsFinished("fake", "fake", "", false, {}, speechSettings)
     }
     function saveSpeech(model, endpoint, apiKey) {

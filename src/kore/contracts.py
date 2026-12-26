@@ -92,6 +92,19 @@ class SpeechUpdate(StrictModel):
         return endpoint
 
 
+class MailResponse(StrictModel):
+    address: str = ""
+    notify: bool = False
+    rejected: bool = False
+
+
+class MailUpdate(StrictModel):
+    address: str = Field("", max_length=254)
+    password: str = Field("", max_length=256, repr=False)
+    notify: StrictBool = True
+    disconnect: StrictBool = False
+
+
 class SettingsResponse(StrictModel):
     ok: Literal[True] = True
     provider: Literal["fake", "deepseek", "gemini", "gpt", "grok"]
@@ -104,6 +117,7 @@ class SettingsResponse(StrictModel):
     advanced_key_set: bool = False
     speech: SpeechResponse
     sudo_only: bool = False
+    mail: MailResponse = MailResponse()
 
 
 class PermissionsUpdate(StrictModel):

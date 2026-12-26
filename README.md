@@ -225,6 +225,46 @@ noticias de Arch Linux». Una pregunta normal no activa la búsqueda automática
    Kore informa del error en lugar de presentar una respuesta normal como búsqueda.
    Los resultados no ejecutan acciones ni se envían como contexto de mensajes posteriores.
 
+### Recordatorios y alarmas
+
+Se crean y guardan en este equipo, escritos o dictados, sin pedir autorización:
+
+- `recuérdame mañana a las 5 pm pagar la luz` o `recuérdame en 20 minutos sacar el pan`.
+- `pon una alarma a las 7 am`, `despiértame de lunes a viernes a las 6:30` o `pon un temporizador de 10 minutos`.
+- `mis recordatorios`, `mis alarmas`, `borra el recordatorio 2`.
+- `detén la alarma` y `pospón 10 minutos`.
+
+Un recordatorio muestra una notificación con un sonido breve. Una alarma suena hasta que la
+detienes o la pospones, con un máximo de cinco minutos. Kore responde siempre con la fecha y hora
+exactas. Sin a. m. o p. m. usa la próxima ocurrencia; para otro día, de 1 a 6 se entiende la tarde en un
+recordatorio y la mañana en una alarma. Solo si no entiende la fecha envía esa frase a la API configurada.
+
+**Con el equipo apagado o suspendido no suena ninguna alarma.** Kore avisa una vez al volver, como
+«pendiente». No sustituye al despertador del teléfono. Se necesitan `kored` activo, `notify-send`
+y `pw-play`. Los datos están en `$XDG_DATA_HOME/kore/assistant.sqlite3`, sin cifrar y con permisos `0600`.
+
+### Gmail en solo lectura
+
+1. Activa la verificación en dos pasos de Google y crea una
+   [contraseña de aplicación](https://myaccount.google.com/apppasswords).
+2. En **⚙ → Correo** escribe tu dirección y esa contraseña, y pulsa **Guardar correo**. Kore
+   comprueba la conexión y guarda la contraseña en el llavero del escritorio mediante `secret-tool`.
+   Si el llavero no está disponible, no conecta: no hay alternativa en texto plano.
+3. Kore revisa la bandeja cada cinco minutos y avisa con remitente y asunto. Los correos
+   anteriores a la conexión no se anuncian.
+
+- Sin IA: `¿tengo correos nuevos?`, `mis correos`, `busca correos de Ana`, `lee el correo 2`,
+  `recuérdame el correo 2 mañana a las 9`.
+- Con la API para tareas avanzadas o, si no hay, la del chat: `resume mis correos nuevos`, `analiza el correo 2`,
+  `¿qué correos son importantes?`. Se envían remitente, asunto, fecha y texto de hasta diez
+  correos, nunca los adjuntos.
+
+Kore no envía, borra ni marca correos. Ese límite lo impone Kore, no Google: quien obtenga la
+contraseña de aplicación tendría un acceso amplio al correo. Puedes revocarla en tu cuenta de Google.
+**Desconectar** la borra del llavero. El contenido de un correo no ejecuta acciones, no pasa a mensajes
+posteriores y se muestra sin enlaces. Un recordatorio sugerido solo se crea si envías `crea el recordatorio 1`.
+Si consultas correos en un chat guardado, la respuesta queda en el historial local sin cifrar.
+
 ### Abrir programas localmente
 
 Prueba «Kore, ¿puedes abrir Steam?», «abre otra terminal», «abre una nueva instancia
@@ -359,6 +399,6 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 - Panel Quickshell aislado: cargado correctamente con el smoke test frontend.
 - El panel incluye copiar respuestas, confirmación de limpieza, scroll, nombres accesibles y reintento de mensajes/servicio.
 - La fase de integración end-4 tiene un staging opcional, informe de compatibilidad y reversión protegida; no modifica la configuración activa.
-- Siguen pendientes la integración activa con end-4, síntesis de voz, aprendizaje automático de hábitos y un posible conector de correo de solo lectura con permiso propio.
-- Las pruebas de acciones usan carpetas temporales, API simulada y dobles de Hyprland. No prueban el micrófono ni reorganizan el escritorio real.
+- Siguen pendientes la integración activa con end-4, síntesis de voz, aprendizaje automático de hábitos y calendario.
+- Las pruebas de acciones usan carpetas temporales, API simulada y dobles de Hyprland, del llavero y de Gmail. No prueban el micrófono ni reorganizan el escritorio real.
 

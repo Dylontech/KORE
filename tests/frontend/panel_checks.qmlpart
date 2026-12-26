@@ -576,6 +576,23 @@
                 break
             case 99:
                 check(!question && messages.get(messages.count - 1).body.includes("no abrí nada"))
+                settingsDialog.open()
+                break
+            case 100:
+                settingsTabs.itemAt(3).click()
+                check(mailForm.visible && !chatForm.visible && !permissionsForm.visible && mailForm.notify)
+                check(settingsDialog.standardButton(Dialog.Ok).text === "Guardar correo" && !mailForm.connected)
+                mailForm.address = "ana@example.com"
+                check(!settingsDialog.standardButton(Dialog.Ok).enabled)
+                mailForm.password = "clave de prueba"
+                check(settingsDialog.standardButton(Dialog.Ok).enabled)
+                mailForm.address = "sin arroba"
+                check(!mailForm.password && !settingsDialog.standardButton(Dialog.Ok).enabled)
+                settingsDialog.standardButton(Dialog.Ok).enabled = true
+                settingsDialog.accept()
+                break
+            case 101:
+                check(!savingSettings && errorMessage.includes("dirección de correo válida") && !mailSettings.address)
                 console.log("PANEL_OK")
                 Qt.quit()
             }

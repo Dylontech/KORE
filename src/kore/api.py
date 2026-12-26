@@ -1,10 +1,13 @@
+import asyncio
 import secrets
+from contextlib import asynccontextmanager
 from dataclasses import replace
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from . import mail
 from .config import (
     SpeechSettings,
     api_key_for,
@@ -23,6 +26,8 @@ from .contracts import (
     ClearRequest,
     ClearResponse,
     HealthResponse,
+    MailResponse,
+    MailUpdate,
     ModelsRequest,
     ModelsResponse,
     PermissionsUpdate,
@@ -37,8 +42,18 @@ from .stt import DEEPSEEK_ASR_ENDPOINT, MAX_BYTES, SpeechAPI
 
 
 def create_app(provider) -> FastAPI:
-    app = FastAPI(docs_url=None, redoc_url=None)
     store = ConversationStore(provider, sudo_only=load_permissions())
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        background = asyncio.gather(store.assistant.scheduler.run(), store.assistant.watcher.run())
+        try:
+            yield
+        finally:
+            background.cancel()
+            await asyncio.gather(background, return_exceptions=True)
+
+    app = FastAPI(docs_url=None, redoc_url=None, lifespan=lifespan)
     legacy_speech = SpeechSettings.from_environment()
     saved_speech = load_speech_settings()
     speech_revision = secrets.token_hex(12)
@@ -54,6 +69,16 @@ def create_app(provider) -> FastAPI:
         speech = current_speech()
         return SpeechResponse(model=speech.model, endpoint=speech.endpoint,
                               api_key_set=bool(speech.api_key))
+
+    async def public_mail() -> MailResponse:
+        try:
+            saved = await asyncio.to_thread(mail.account)
+        except ProviderError:
+            saved = None  # The other settings must stay reachable.
+        if not saved:
+            return MailResponse()
+        return MailResponse(address=saved["address"], notify=bool(saved["notify"]),
+                            rejected=store.assistant.watcher.rejected)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, _exc: RequestValidationError):
@@ -77,6 +102,7 @@ def create_app(provider) -> FastAPI:
         return SettingsResponse(
             speech=public_speech(),
             sudo_only=store.sudo_only,
+            mail=await public_mail(),
             advanced_provider=settings.advanced_provider,
             advanced_model=settings.advanced_model,
             advanced_endpoint=settings.advanced_url,
@@ -134,6 +160,18 @@ def create_app(provider) -> FastAPI:
             raise HTTPException(500, {"code": "save_failed", "message": "No pude guardar los permisos.", "retryable": True}) from exc
         store.sudo_only = request.sudo_only
         return await get_settings()
+
+    @app.put("/v1/mail")
+    async def update_mail(request: MailUpdate):
+        if request.disconnect:
+            await asyncio.to_thread(mail.disconnect)
+        else:
+            await asyncio.to_thread(mail.connect, request.address, request.password, request.notify)
+        if request.disconnect or request.password.strip():
+            for session in store.sessions.values():  # Numbers of another mailbox.
+                session.memo.clear()
+        store.assistant.watcher.changed()
+        return {"ok": True, "mail": await public_mail()}
 
     @app.post("/v1/models", response_model=ModelsResponse)
     async def list_models(request: ModelsRequest):
@@ -240,6 +278,7 @@ def create_app(provider) -> FastAPI:
     async def provider_error(_request: Request, exc: ProviderError):
         status = {
             "voice_disabled": 403, "app_error": 409, "approval_invalid": 409, "file_error": 409, "busy": 409,
+            "reminder_error": 409, "mail_error": 409,
             "request_conflict": 409, "model_missing": 503, "provider_unavailable": 503,
             "timeout": 504, "invalid_response": 502, "external_not_configured": 503,
             "external_auth": 502, "chat_missing": 404, "invalid_request": 422,

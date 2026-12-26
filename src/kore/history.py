@@ -1,14 +1,13 @@
 """Local storage only for explicitly named chats. Never persist pending approvals."""
 import hashlib
 import json
-import os
 import secrets
 import sqlite3
 import time
-from contextlib import closing, contextmanager
-from pathlib import Path
+from contextlib import contextmanager
 
 from .providers import ProviderError
+from .storage import data_path, private_database
 
 
 def context_key(provider) -> str:
@@ -18,38 +17,27 @@ def context_key(provider) -> str:
     return hashlib.sha256(json.dumps(key).encode()).hexdigest()
 
 
+_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS chats (
+        chat_id TEXT PRIMARY KEY, title TEXT NOT NULL, updated INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS turns (
+        chat_id TEXT REFERENCES chats ON DELETE CASCADE,
+        turn_id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL,
+        edited INTEGER NOT NULL, context_key TEXT,
+        UNIQUE(chat_id, turn_id)
+    );
+"""
+
+
 def _path():
-    base = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share")
-    return base / "kore" / "chats.sqlite3"
+    return data_path("chats.sqlite3")
 
 
 @contextmanager
 def _database():
-    path = _path()
     try:
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if path.parent.is_symlink() or path.is_symlink():
-            raise OSError("unsafe history path")
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        try:
-            os.fchmod(fd, 0o600)
-        finally:
-            os.close(fd)
-        with closing(sqlite3.connect(path, timeout=2)) as db, db:
-            db.row_factory = sqlite3.Row
-            db.executescript("""
-                PRAGMA foreign_keys=ON;
-                PRAGMA secure_delete=ON;
-                CREATE TABLE IF NOT EXISTS chats (
-                    chat_id TEXT PRIMARY KEY, title TEXT NOT NULL, updated INTEGER NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS turns (
-                    chat_id TEXT REFERENCES chats ON DELETE CASCADE,
-                    turn_id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL,
-                    edited INTEGER NOT NULL, context_key TEXT,
-                    UNIQUE(chat_id, turn_id)
-                );
-            """)
+        with private_database(_path(), _SCHEMA) as db:
             yield db
     except (OSError, sqlite3.Error) as exc:
         raise ProviderError("history_error", "No se pudo leer o guardar el historial local.") from exc

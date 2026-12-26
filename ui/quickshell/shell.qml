@@ -131,6 +131,7 @@ Window {
     property string approvalToken: ""
     property var advanced: ({})
     property var speechSettings: ({})
+    property var mailSettings: ({})
     onBusyChanged: {
         if (!busy && dismissedChats) Qt.callLater(releaseChats)
         if (!busy && approvalToken && visible) approvalDialog.open()
@@ -405,6 +406,16 @@ Window {
             copyNotice = useMock ? "Configuración simulada" : "Voz guardada para el próximo dictado."
             copyNoticeTimer.restart()
         }
+        function onMailFinished(mail, saved) {
+            mailSettings = mail
+            if (!saved) return
+            savingSettings = false
+            errorMessage = ""
+            mailForm.reset()
+            copyNotice = useMock ? "Configuración simulada"
+                : mail.address ? "Correo conectado en solo lectura." : "Correo desconectado."
+            copyNoticeTimer.restart()
+        }
         function onPermissionsFinished(sudoOnly, saved) {
             sudoOnlyBox.checked = sudoOnly
             if (!saved) return
@@ -436,6 +447,7 @@ Window {
             if (!settingsDialog.visible) return
             settingsDialog.loaded = true
             audioForm.reset()
+            mailForm.reset()
             selectSettingsMode()
         }
         function onModelsFinished(source, models) {
@@ -498,7 +510,7 @@ Window {
         function onOperationFailed(operation, requestId, message) {
             if (operation === "health") failService(message)
             else if (operation === "models") { modelsLoading = false; errorMessage = message }
-            else if (operation === "settings" || operation === "save-settings" || operation === "save-stt" || operation === "save-permissions") {
+            else if (operation === "settings" || operation === "save-settings" || operation === "save-stt" || operation === "save-permissions" || operation === "save-mail") {
                 savingSettings = false
                 errorMessage = message
             } else if (operation === "chats") {
@@ -1054,25 +1066,28 @@ Window {
         standardButtons: Dialog.Cancel | Dialog.Ok
         readonly property bool editingVoice: settingsTabs.currentIndex === 1
         readonly property bool editingPermissions: settingsTabs.currentIndex === 2
+        readonly property bool editingMail: settingsTabs.currentIndex === 3
         property bool loaded: false
         onOpened: {
             loaded = false
             settingsTabs.currentIndex = 0
             advancedOnly.checked = false
             standardButton(Dialog.Ok).text = Qt.binding(() => editingVoice ? "Guardar voz"
-                : editingPermissions ? "Guardar permisos" : "Guardar chat")
+                : editingPermissions ? "Guardar permisos" : editingMail ? "Guardar correo" : "Guardar chat")
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Ok).enabled = Qt.binding(function() {
                 if (!loaded || modelsLoading || window.busy) return false
                 if (editingVoice) return audioForm.valid
                 if (editingPermissions) return true
+                if (editingMail) return mailForm.valid
                 return modelBox.editText.trim() !== ""
             })
             keyField.clear()
             audioForm.apiKey = ""
+            mailForm.password = ""
             transport().settings()
         }
-        onRejected: { keyField.clear(); audioForm.apiKey = "" }
+        onRejected: { keyField.clear(); audioForm.apiKey = ""; mailForm.password = "" }
         onAccepted: {
             savingSettings = true
             if (editingVoice) {
@@ -1080,12 +1095,15 @@ Window {
                     audioForm.endpoint.trim(), audioForm.apiKey.trim())
             } else if (editingPermissions) {
                 transport().savePermissions(sudoOnlyBox.checked)
+            } else if (editingMail) {
+                transport().saveMail(mailForm.address.trim(), mailForm.password, mailForm.notify)
             } else {
                 transport().saveSettings(providerBox.currentText, modelBox.editText.trim(),
                     endpointField.text.trim(), keyField.text.trim(), advancedOnly.checked)
             }
             keyField.clear()
             audioForm.apiKey = ""
+            mailForm.password = ""
         }
         contentItem: ColumnLayout {
             spacing: 8
@@ -1093,9 +1111,10 @@ Window {
                 id: settingsTabs
                 Layout.fillWidth: true
                 enabled: settingsDialog.loaded && !modelsLoading
-                TabButton { text: "Chat y tareas" }
-                TabButton { text: "Voz y audio" }
-                TabButton { text: "Permisos" }
+                TabButton { text: "Chat y tareas"; width: implicitWidth }
+                TabButton { text: "Voz y audio"; width: implicitWidth }
+                TabButton { text: "Permisos"; width: implicitWidth }
+                TabButton { text: "Correo"; width: implicitWidth }
                 onCurrentIndexChanged: if (settingsScroll?.contentItem) settingsScroll.contentItem.contentY = 0
             }
             ScrollView {
@@ -1104,14 +1123,15 @@ Window {
                 Layout.fillHeight: true
                 contentWidth: availableWidth
                 contentHeight: settingsDialog.editingVoice ? audioForm.implicitHeight
-                    : settingsDialog.editingPermissions ? permissionsForm.implicitHeight : chatForm.implicitHeight
+                    : settingsDialog.editingPermissions ? permissionsForm.implicitHeight
+                    : settingsDialog.editingMail ? mailForm.implicitHeight : chatForm.implicitHeight
                 clip: true
                 enabled: settingsDialog.loaded && !modelsLoading
                 ColumnLayout {
                     id: chatForm
                     width: settingsScroll.availableWidth
                     spacing: 6
-                    visible: !settingsDialog.editingVoice && !settingsDialog.editingPermissions
+                    visible: settingsTabs.currentIndex === 0
                     CheckBox {
                         id: advancedOnly
                         text: "Configurar API para tareas avanzadas"
@@ -1173,6 +1193,19 @@ Window {
                         textFormat: Text.PlainText
                         color: sudoOnlyBox.checked ? theme.danger : theme.muted
                         wrapMode: Text.Wrap
+                    }
+                }
+                MailSettingsForm {
+                    id: mailForm
+                    width: settingsScroll.availableWidth
+                    visible: settingsDialog.editingMail
+                    colors: theme
+                    simulated: window.useMock
+                    saved: window.mailSettings
+                    onDisconnectRequested: {
+                        savingSettings = true
+                        settingsDialog.close()
+                        transport().disconnectMail()
                     }
                 }
                 SpeechSettingsForm {

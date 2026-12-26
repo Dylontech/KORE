@@ -18,6 +18,7 @@ from .apps import (
     resolve_app_answer,
     system_catalog,
 )
+from .assistant import Assistant
 from .catalog import normalize
 from .commands import CommandAction, parse_command
 from .config import API_TIMEOUT
@@ -131,12 +132,14 @@ class Session:
     pending: Approval | None = None
     pending_alias: AliasQuestion | None = None
     resume_after: str | None = None
+    memo: dict = field(default_factory=dict)  # Follow-ups of the assistant's own commands.
 
 
 class ConversationStore:
     def __init__(self, provider: Any, *, sudo_only: bool = False):
         self.provider = provider
         self.sudo_only = sudo_only
+        self.assistant = Assistant(provider)
         self.sessions: OrderedDict[str, Session] = OrderedDict()
 
     def manage_chats(self, request: ChatsRequest) -> dict:
@@ -343,6 +346,10 @@ class ConversationStore:
 
     async def _route(self, session_id, session, request_id, message, context, voice,
                      desktop_session) -> Turn | Approval:
+        # First: «busca correos» is not a web search and «programa una alarma» is not code.
+        reply = await self.assistant.handle(session.memo, message)
+        if reply is not None:
+            return Turn(message, (reply, "neutral", self.provider.name), False)
         if isinstance(self.provider, RoutedProvider):
             query = search_query(message)
             if query:
