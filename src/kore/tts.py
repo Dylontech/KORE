@@ -15,7 +15,7 @@ _MODEL = "es_AR-daniela-high.onnx"
 MAX_SPOKEN = 400
 
 
-def speakable(text: str) -> str:
+def speakable(text: str, limit: int = MAX_SPOKEN) -> str:
     """The start of a reply as plain sentences, without what only makes sense on screen."""
     text = re.sub(r"^ {0,3}(```|~~~).*?(?:^ {0,3}\1[^\n]*$|\Z)", "\n", text, flags=re.DOTALL | re.MULTILINE)
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
@@ -35,11 +35,11 @@ def speakable(text: str) -> str:
             # Items and headings need a pause of their own.
             lines.append(line if line[-1] in ".,;:!?…" else line + ".")
     text = " ".join(lines)
-    if len(text) <= MAX_SPOKEN:
+    if len(text) <= limit:
         return text
-    cut = text[:MAX_SPOKEN + 1]
+    cut = text[:limit + 1]
     ends = [match.end() for match in re.finditer(r"[.!?…](?=\s)", cut)]
-    return cut[:ends[-1]] if ends else cut.rsplit(" ", 1)[0][:MAX_SPOKEN] + "…"
+    return cut[:ends[-1]] if ends else cut.rsplit(" ", 1)[0][:limit] + "…"
 
 
 def _load_voice():
@@ -56,11 +56,11 @@ def _load_voice():
         raise RuntimeError("No pude cargar la voz de Piper.") from exc
 
 
-def speak(text: str, volume: float) -> None:
-    text = speakable(text)
+def speak(text: str, volume: float, voice=None, limit: int = MAX_SPOKEN) -> None:
+    text = speakable(text, limit)
     if not text or not _session_active():
         return
-    voice = _load_voice()
+    voice = voice or _load_voice()
     with subprocess.Popen(
         ["pw-play", "--raw", "--rate", str(voice.config.sample_rate), "--channels", "1",
          "--format", "s16", "--volume", f"{volume:.2f}",

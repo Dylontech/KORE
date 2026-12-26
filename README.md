@@ -348,12 +348,25 @@ Kore se vincula a tu cuenta como un dispositivo más, igual que WhatsApp Web.
 nombre coincide con varias personas, pregunta. Si no puede confirmar un envío, lo dice y no lo repite. No contesta por
 su cuenta, no envía archivos y no escribe a números que no estén en tus chats o contactos.
 
+**Conversar por voz:** marca **⚙ → WhatsApp → Anunciarlos en voz alta y dejarme responder** (desactivado por defecto).
+Kore dice quién te escribió y pregunta si quieres oír el mensaje o reproducir el audio. Después puedes responder: di tu
+mensaje, Kore te lo repite con su destinatario y lo envía **solo si dices «envíalo»**; «repetir» vuelve a dictar y
+cualquier otra cosa, o el silencio, lo cancela. **Callar** termina la conversación.
+
+- Necesita [Piper](#instalar-la-voz-de-kore) y [Vosk](#preparar-la-voz-en-una-instalación-nueva); para responder, también
+  la API de dictado. Usa el volumen de **Voz y audio**.
+- Abre el micrófono solo para cada respuesta, aunque esté apagado. «Sí», «no» y «envíalo» se reconocen en tu equipo; el
+  mensaje dictado se envía a la API de dictado.
+- **La voz no identifica a quien habla:** alguien cercano puede oír tus mensajes, contestar y confirmar un envío.
+- No habla con la sesión bloqueada, con algo a pantalla completa ni si dijiste «no me molestes». La notificación aparece igual.
+- No anuncia grupos ni chats silenciados. Los audios de una sola escucha se oyen en el teléfono.
+
 **Privacidad y límites:** avisa solo de mensajes de personas en chats no silenciados. Leer en Kore no marca el chat
 como leído. Los mensajes se guardan sin cifrar en `~/.local/share/kore/whatsapp.sqlite3` (modo `0600`), hasta 30 días y
 200 por chat; las credenciales, en `~/.local/share/kore/whatsapp/`. Quien copie esa carpeta puede usar tu cuenta: no la
 incluyas en copias de seguridad compartidas. El contenido de un mensaje no ejecuta acciones ni pasa a mensajes
 posteriores. Si consultas WhatsApp en un chat guardado, la respuesta queda en su historial local. No se descargan
-fotos, audios ni documentos. **Desvincular** cierra la sesión y borra las credenciales y los mensajes de este equipo.
+fotos ni documentos; un audio, solo cuando pides oírlo, y se borra al terminar. **Desvincular** cierra la sesión y borra las credenciales y los mensajes de este equipo.
 
 El puente se ejecuta con el modelo de permisos de Node: solo accede a su código y a sus credenciales, no puede
 iniciar programas y no recibe tus claves. Al actualizar Baileys, revisa sus avisos de seguridad y comprueba que

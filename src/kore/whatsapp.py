@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -24,6 +24,7 @@ KEEP_MESSAGES = 200  # Per chat.
 MAX_TEXT = 4000
 LINE_LIMIT = 16_000_000
 SEND_TIMEOUT = 30
+AUDIO_TIMEOUT = 40
 BURST = 3  # Seconds to gather messages of the same chat in one notice.
 NOTICE = 60  # A busy chat must not leave a process waiting for each notice.
 
@@ -51,7 +52,8 @@ class WhatsAppError(ProviderError):
 
 _SCHEMA = """
     CREATE TABLE IF NOT EXISTS account (
-        id INTEGER PRIMARY KEY CHECK (id = 1), jid TEXT NOT NULL, name TEXT NOT NULL, notify INTEGER NOT NULL
+        id INTEGER PRIMARY KEY CHECK (id = 1), jid TEXT NOT NULL, name TEXT NOT NULL, notify INTEGER NOT NULL,
+        voice INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS aliases (lid TEXT PRIMARY KEY, pn TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS contacts (
@@ -63,16 +65,22 @@ _SCHEMA = """
     );
     CREATE TABLE IF NOT EXISTS messages (
         chat TEXT NOT NULL, id TEXT NOT NULL, sender TEXT NOT NULL, mine INTEGER NOT NULL,
-        time INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (chat, id)
+        time INTEGER NOT NULL, text TEXT NOT NULL, media TEXT, PRIMARY KEY (chat, id)
     );
     CREATE INDEX IF NOT EXISTS message_time ON messages (chat, time);
 """
+
+# Columns that databases of earlier versions lack.
+_ADDED = (("account", "voice", "INTEGER NOT NULL DEFAULT 0"), ("messages", "media", "TEXT"))
 
 
 @contextmanager
 def _database():
     try:
         with private_database(data_path("whatsapp.sqlite3"), _SCHEMA) as db:
+            for table, column, kind in _ADDED:
+                if column not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
             yield db
     except (OSError, sqlite3.Error) as exc:
         raise WhatsAppError("No se pudieron leer o guardar los mensajes de WhatsApp.") from exc
@@ -80,13 +88,13 @@ def _database():
 
 def account() -> dict | None:
     with _database() as db:
-        row = db.execute("SELECT jid, name, notify FROM account").fetchone()
+        row = db.execute("SELECT jid, name, notify, voice FROM account").fetchone()
     return dict(row) if row else None
 
 
-def set_notify(notify: bool) -> None:
+def set_notify(notify: bool, voice: bool | None = None) -> None:
     with _database() as db:
-        db.execute("UPDATE account SET notify=?", (notify,))
+        db.execute("UPDATE account SET notify=?, voice=COALESCE(?, voice)", (notify, voice))
 
 
 def forget() -> None:
@@ -151,8 +159,10 @@ def _message(db, item: dict, own: str, now: float) -> str | None:
         _contact(db, sender, notify=item["name"])
     if item["time"] < now - KEEP_DAYS * 86400:
         return None
-    if not db.execute("INSERT OR IGNORE INTO messages VALUES (?, ?, ?, ?, ?, ?)", (
+    if not db.execute("""INSERT OR IGNORE INTO messages (chat, id, sender, mine, time, text, media)
+                         VALUES (?, ?, ?, ?, ?, ?, ?)""", (
         chat, item["id"], sender, item["mine"], item["time"], item["text"],
+        json.dumps(item["media"]) if item.get("media") else None,
     )).rowcount:
         return None
     db.execute("INSERT OR IGNORE INTO chats (id) VALUES (?)", (chat,))
@@ -197,7 +207,7 @@ def _store(db, event: str, item: dict, account, now: float) -> dict | None:
                           SELECT COUNT(*) FROM messages WHERE chat=? AND mine=0 AND time > ?)) WHERE id=?""",
                        (chat, row["time"], chat))
     elif event == "changes":
-        db.execute("UPDATE messages SET text=? WHERE chat=? AND id=?",
+        db.execute("UPDATE messages SET text=?, media=NULL WHERE chat=? AND id=?",
                    (item["text"], _canonical(db, item["chat"]), item["id"]))
     elif event == "messages":
         chat = _message(db, item, own, now)
@@ -205,7 +215,8 @@ def _store(db, event: str, item: dict, account, now: float) -> dict | None:
             return None
         muted = db.execute("SELECT muted FROM chats WHERE id=?", (chat,)).fetchone()["muted"]
         if account and account["notify"] and 0 <= muted <= now * 1000:
-            return {"chat": chat, "name": _names(db, own)(chat), "text": item["text"]}
+            return {"chat": chat, "name": _names(db, own)(chat), "text": item["text"], "id": item["id"],
+                    "saved": _saved(db, chat)}
     return None
 
 
@@ -280,6 +291,21 @@ def _names(db, own: str):
                 or ("Grupo sin nombre" if server == "g.us" else f"+{user}" if server == "s.whatsapp.net"
                     else "Contacto sin nombre"))
     return name
+
+
+def _saved(db, jid: str) -> bool:
+    """Whether the name was given by the user and not by the other person."""
+    return db.execute("""SELECT 1 FROM contacts WHERE id=:jid AND name != '' UNION
+                         SELECT 1 FROM chats WHERE id=:jid AND name != ''""", {"jid": jid}).fetchone() is not None
+
+
+def stored(chat: str, ids: list[str]) -> list[dict]:
+    """Those messages as they are now: they may have been edited or deleted since they arrived."""
+    with _database() as db:
+        rows = [db.execute("SELECT text, media, time FROM messages WHERE chat=? AND id=?",
+                           (_canonical(db, chat), number)).fetchone() for number in ids]
+    return [{"text": row["text"], "media": json.loads(row["media"]) if row["media"] else None}
+            for row in sorted(filter(None, rows), key=lambda row: row["time"])]
 
 
 def _own(db) -> str:
@@ -405,6 +431,7 @@ class Bridge:
         self.burst: list[dict] = []
         self.closed = False  # WhatsApp confirmed the last unlink.
         self.failures = 0
+        self.tell = lambda notices: None  # Says new messages aloud.
         self.forgotten = lambda: None  # The account is gone: open chats must drop what they keep of it.
 
     async def run(self) -> None:
@@ -457,7 +484,7 @@ class Bridge:
             self.qr = ""
             for future in self.waiting.values():
                 if not future.done():
-                    future.set_result("unknown")
+                    future.set_result({"outcome": "unknown"})
             if process:
                 with suppress(ProcessLookupError):
                     process.terminate()
@@ -476,7 +503,7 @@ class Bridge:
         elif kind == "result":
             future = self.waiting.get(event.get("request"))
             if future and not future.done():
-                future.set_result(event.get("outcome"))
+                future.set_result(event)
         elif kind == "state":
             await self._state(event)
         elif kind in {"aliases", "contacts", "chats", "deleted", "removed", "reads", "changes", "messages"}:
@@ -506,7 +533,7 @@ class Bridge:
     def _connected(event: dict) -> None:
         jid, name = event["id"], clean(event.get("name") or "", 80)
         with _database() as db:
-            db.execute("""INSERT INTO account VALUES (1, ?, ?, 1)
+            db.execute("""INSERT INTO account (id, jid, name, notify) VALUES (1, ?, ?, 1)
                           ON CONFLICT (id) DO UPDATE SET jid=excluded.jid, name=excluded.name""", (jid, name))
             if event.get("lid"):
                 _alias(db, {"lid": event["lid"], "pn": jid})
@@ -514,12 +541,15 @@ class Bridge:
     async def _announce(self) -> None:
         await asyncio.sleep(BURST)
         burst, self.burst = self.burst, []
+        saved = await asyncio.to_thread(account)
         for chat in dict.fromkeys(item["chat"] for item in burst):
             found = [item for item in burst if item["chat"] == chat]
             lines = [clean(item["text"], 200) for item in found[-3:]]
             if len(found) > 3:
                 lines.insert(0, f"{len(found)} mensajes")
             await self.scheduler.announce(f"WhatsApp · {found[0]['name']}", "\n".join(lines), NOTICE)
+        if saved and saved["voice"]:
+            self.tell(burst)
 
     # --- Requests of the panel and the chat ---
 
@@ -554,20 +584,34 @@ class Bridge:
             self.process.stdin.write((json.dumps(command) + "\n").encode())
             await self.process.stdin.drain()
 
+    async def _request(self, command: dict, limit: float) -> dict:
+        request = secrets.token_hex(8)
+        future = self.waiting[request] = asyncio.get_running_loop().create_future()
+        try:
+            await self._write({**command, "request": request})
+            return await asyncio.wait_for(future, limit)
+        except TimeoutError:
+            return {"outcome": "unknown"}
+        finally:
+            del self.waiting[request]
+
+    async def audio(self, media: dict) -> bytes:
+        """Download one voice message. Only when the user asks to hear it."""
+        if self.state != "open" or not self.process:
+            raise WhatsAppError("WhatsApp no está conectado. No pude descargar el audio.")
+        reply = await self._request({"action": "audio", "media": media}, AUDIO_TIMEOUT)
+        if reply.get("outcome") == "large":
+            raise WhatsAppError("Ese audio es demasiado grande. Escúchalo en tu teléfono.")
+        if reply.get("outcome") != "audio":
+            raise WhatsAppError("No pude descargar el audio. Escúchalo en tu teléfono.")
+        return b64decode(reply["data"])
+
     async def send(self, message: SendMessage) -> str:
         """Try once. Returns what is known about the delivery and never repeats it."""
         if self.state != "open" or not self.process:
             raise WhatsAppError("WhatsApp no está conectado. No envié el mensaje.")
-        request = secrets.token_hex(8)
-        future = self.waiting[request] = asyncio.get_running_loop().create_future()
-        try:
-            await self._write({"action": "send", "request": request, "chat": message.chat.jid,
-                               "text": message.text, "id": message.id})
-            outcome = await asyncio.wait_for(future, SEND_TIMEOUT)
-        except TimeoutError:
-            outcome = "unknown"
-        finally:
-            del self.waiting[request]
+        outcome = (await self._request({"action": "send", "chat": message.chat.jid, "text": message.text,
+                                        "id": message.id}, SEND_TIMEOUT)).get("outcome")
         if outcome == "sent":
             with suppress(ProviderError):  # It was sent: a local failure must not suggest repeating it.
                 await asyncio.to_thread(store, "messages", [{

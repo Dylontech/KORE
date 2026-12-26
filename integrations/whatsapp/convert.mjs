@@ -46,6 +46,35 @@ export function aliasOf(first, second) {
   return lid && pn ? { lid, pn } : null
 }
 
+export const MAX_AUDIO = 5_000_000
+
+/** What is needed to download a voice message later. Those to be heard only once stay on the phone. */
+export function audioOf(message) {
+  const audio = normalizeMessageContent(message)?.audioMessage
+  if (!audio?.mediaKey?.length || !(audio.directPath || audio.url) || audio.viewOnce) return null
+  if (['viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension'].some(kind => message[kind])) return null
+  return {
+    url: audio.url || '', directPath: audio.directPath || '',
+    mediaKey: Buffer.from(audio.mediaKey).toString('base64'), seconds: number(audio.seconds)
+  }
+}
+
+/** The whole file or an error: its integrity is only known at the end. */
+export async function collect(stream, limit = MAX_AUDIO) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of stream) {
+    size += chunk.length
+    if (size > limit) { // Leaving the loop also closes the download.
+      const error = new Error('large')
+      error.large = true
+      throw error
+    }
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks)
+}
+
 export function convertMessage(item, live) {
   const key = item?.key
   if (!key?.id || !isChat(key.remoteJid)) return null
@@ -62,6 +91,7 @@ export function convertMessage(item, live) {
     time: number(item.messageTimestamp),
     text,
     live,
+    ...(live && !key.fromMe && !group && audioOf(item.message) ? { media: audioOf(item.message) } : {}),
     alias: group ? aliasOf(sender, key.participantAlt) : aliasOf(key.remoteJid, key.remoteJidAlt)
   }
 }

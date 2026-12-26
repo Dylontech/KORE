@@ -190,9 +190,9 @@ Item {
     function saveMail(address, password, notify) { call("save-mail", {address, password, notify}) }
     function disconnectMail() { call("save-mail", {disconnect: true}) }
     function whatsapp() { call("whatsapp", null) }
-    function saveWhatsapp(action, notify) {
-        if (operation === "whatsapp") queued = {action, notify}
-        else call("save-whatsapp", {action, notify})
+    function saveWhatsapp(action, notify, voice) {
+        if (operation === "whatsapp") queued = {action, notify, voice}
+        else call("save-whatsapp", {action, notify, voice})
     }
     function saveInitiative(values) { call("save-initiative", values) }
     function savePermissions(sudoOnly) { call("save-permissions", {sudo_only: sudoOnly}) }

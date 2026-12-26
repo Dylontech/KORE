@@ -8,12 +8,16 @@ ColumnLayout {
     required property Theme colors
     required property var saved
     property alias notify: whatsappNotify.checked
+    property alias voice: whatsappVoice.checked
     readonly property bool linked: saved.linked === true
     readonly property bool active: ["connecting", "qr", "open", "waiting"].includes(saved.state || "off")
     signal linkRequested()
     signal unlinkRequested()
 
-    function reset() { notify = saved.notify !== false }
+    function reset() {
+        notify = saved.notify !== false
+        voice = saved.voice === true
+    }
 
     Label {
         Layout.fillWidth: true
@@ -46,6 +50,19 @@ ColumnLayout {
         enabled: whatsappForm.linked
         checked: true
         text: "Avisarme de mensajes de personas"
+    }
+    CheckBox {
+        id: whatsappVoice
+        enabled: whatsappForm.linked && whatsappNotify.checked
+        text: "Anunciarlos en voz alta y dejarme responder"
+    }
+    Label {
+        Layout.fillWidth: true
+        visible: whatsappVoice.checked
+        color: whatsappForm.saved.voice_error ? whatsappForm.colors.danger : whatsappForm.colors.muted
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+        text: whatsappForm.saved.voice_error || "Kore pregunta antes de leer un mensaje o reproducir un audio, y abre el micrófono solo para oír tu respuesta. Cualquiera que esté cerca puede oírlos o contestar: la voz no identifica a quien habla. Lo que dictas se envía a la API de voz."
     }
     RowLayout {
         NeonButton {

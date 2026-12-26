@@ -11,6 +11,7 @@ from .reminders import MissingTime, ReminderError, Words, repetition, spoken
 from .scheduler import SNOOZE, Scheduler
 from .whatsapp import Bridge, SendMessage
 from .whatsapp_commands import Commands
+from .whatsapp_voice import Conversations
 
 _KIND = r"(?P<kind>recordatorios?|alarmas?)"
 _LIST = re.compile(rf"(?:(?:cuales son|muestra(?:me)?|lista|dime|ver|que|tengo) )*(?:mis )?{_KIND}(?: (?:tengo|pendientes|hay))*")
@@ -47,6 +48,8 @@ class Assistant:
         self.watcher = mail.Watcher(self.scheduler)
         self.initiative = Initiative(self)
         self.whatsapp = Bridge(self.scheduler)
+        self.voice = Conversations(self.whatsapp, self.initiative.silenced)
+        self.whatsapp.tell = self.voice.add
         self.messaging = Commands(provider, self.whatsapp)
 
     async def handle(self, memo: dict, message: str) -> str | SendMessage | None:

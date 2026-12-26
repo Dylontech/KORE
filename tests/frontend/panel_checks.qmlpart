@@ -606,13 +606,21 @@
             case 103:
                 check(!savingSettings && !errorMessage && initiativeSettings.enabled && !initiativeSettings.breaks)
                 check(panelIpc.say("prueba", 0) === "ok" && speaker.speaking && panelIpc.say("otra", 0) === "busy")
+                check(panelIpc.hold(5) === "busy")
                 speaker.stop()
                 settingsDialog.open()
                 break
             case 104:
+                if (speaker.speaking) { step--; return }  // Its echo is fading.
                 settingsTabs.itemAt(5).click()
                 check(whatsappForm.visible && !initiativeForm.visible && !whatsappForm.linked && !whatsappForm.active)
                 check(!settingsDialog.standardButton(Dialog.Ok).enabled)
+                check(panelIpc.hold(5) === "ok" && voice.paused && panelIpc.say("otra", 0) === "busy")
+                check(silenceButton.visible && holding.interval === 5000 && !holding.repeat)
+                panelIpc.hold(0)
+                check(!holding.running)
+                whatsappForm.notify = true
+                check(!whatsappForm.voice)
                 transport().whatsapp()  // A click during the status poll waits for it.
                 check(cli.polling)
                 whatsappForm.linkRequested()  // The test folder has no bridge: it must fail quietly.

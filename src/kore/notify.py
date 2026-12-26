@@ -94,3 +94,23 @@ class Desktop:
                 pass
             finally:
                 await _finish(player)
+
+
+async def run_helper(session: dict[str, str], *command: str, limit: float, line: str = "") -> str:
+    """The output of a helper, or an empty string if it failed."""
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *command, env=os.environ | session, stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    except OSError:
+        return ""
+    try:
+        out, _ = await asyncio.wait_for(process.communicate(line.encode()), limit)
+        return out.decode("utf-8", "replace").strip() if process.returncode == 0 else ""
+    except TimeoutError:
+        return ""
+    finally:
+        if process.returncode is None:
+            with suppress(ProcessLookupError):
+                process.terminate()
+            await process.wait()

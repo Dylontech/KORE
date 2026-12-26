@@ -106,7 +106,8 @@ def create_app(provider) -> FastAPI:
             saved = None  # The other settings must stay reachable.
         return WhatsAppResponse(
             state=bridge.state, detail=whatsapp.DETAILS.get(bridge.state, ""), linked=bool(saved), qr=bridge.qr,
-            name=saved["name"] if saved else "", notify=bool(saved["notify"]) if saved else True)
+            name=saved["name"] if saved else "", notify=bool(saved["notify"]) if saved else True,
+            voice=bool(saved and saved["voice"]), voice_error=store.assistant.voice.failure)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, _exc: RequestValidationError):
@@ -223,7 +224,11 @@ def create_app(provider) -> FastAPI:
         if request.action == "link":
             bridge.link()
         elif request.action == "notify":
-            await asyncio.to_thread(whatsapp.set_notify, request.notify)
+            await asyncio.to_thread(whatsapp.set_notify, request.notify, request.voice)
+            if not request.notify or request.voice is False:
+                store.assistant.voice.stop()
+        elif request.action == "hush":
+            store.assistant.voice.stop()
         else:
             if not await bridge.unlink():
                 warning = ("Borré los datos de este equipo, pero WhatsApp no confirmó el cierre. "

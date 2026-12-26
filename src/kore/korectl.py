@@ -18,7 +18,7 @@ def _socket() -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="korectl")
-    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "settings", "save-settings", "save-stt", "save-permissions", "save-mail", "save-initiative", "whatsapp", "save-whatsapp", "models", "voice", "speak"))
+    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "settings", "save-settings", "save-stt", "save-permissions", "save-mail", "save-initiative", "whatsapp", "save-whatsapp", "models", "voice", "speak", "converse", "hush"))
     args = parser.parse_args()
     if args.operation == "voice":
         from . import voice
@@ -28,12 +28,18 @@ def main() -> None:
         from . import tts
         tts.main()
         return
+    if args.operation == "converse":
+        from . import converse
+        converse.main()
+        return
     try:
         transport = httpx.HTTPTransport(uds=str(_socket()))
         timeout = CHAT_BRIDGE_TIMEOUT if args.operation == "chat" else 65
         with httpx.Client(transport=transport, base_url="http://kore", timeout=timeout) as client:
             if args.operation == "health":
                 response = client.get("/v1/health")
+            elif args.operation == "hush":
+                response = client.put("/v1/whatsapp", json={"action": "hush"})
             elif args.operation in {"settings", "whatsapp"}:
                 response = client.get("/v1/" + args.operation)
             else:

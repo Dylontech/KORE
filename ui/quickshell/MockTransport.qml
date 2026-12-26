@@ -77,9 +77,9 @@ QtObject {
     }
     property var whatsappState: ({})
     function whatsapp() { whatsappFinished(whatsappState, false, "") }
-    function saveWhatsapp(action, notify) {
+    function saveWhatsapp(action, notify, voice) {
         whatsappState = action === "unlink" ? {}
-            : {state: "open", linked: true, name: "Simulación", detail: "Conectado (simulado).", notify}
+            : {state: "open", linked: true, name: "Simulación", detail: "Conectado (simulado).", notify, voice}
         whatsappFinished(whatsappState, true, "")
     }
     property var initiative: ({})

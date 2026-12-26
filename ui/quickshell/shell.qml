@@ -68,12 +68,24 @@ Window {
         // The microphone stays paused meanwhile, so Kore does not hear itself.
         function say(text: string, volume: real): string {
             if (window.useMock) return "mock"
-            if (speaker.speaking || (voice.listening && voice.mode === "dictate")) return "busy"
+            if (holding.running || speaker.speaking || (voice.listening && voice.mode === "dictate")) return "busy"
             speaker.speak(text, volume)
+            return "ok"
+        }
+        // The service talks with the user: this panel must not listen. It expires if the service dies.
+        function hold(seconds: int): string {
+            if (window.useMock) return "mock"
+            if (seconds <= 0) { holding.stop(); return "ok" }
+            if (!holding.running && (speaker.speaking || voice.manualPending
+                || (voice.listening && voice.mode === "dictate"))) return "busy"
+            holding.interval = Math.min(seconds, 400) * 1000
+            holding.restart()
             return "ok"
         }
     }
 
+    Timer { id: holding }
+    Process { id: hush; command: ["korectl", "hush"] }
     Theme { id: theme }
     MockTransport { id: mock }
     CliTransport { id: cli }
@@ -85,7 +97,7 @@ Window {
         id: voice
         reviewing: !!window.approvalToken && window.approvalKind !== "routine"
             && approvalDialog.opened && window.visible && window.active
-        paused: speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
+        paused: holding.running || speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
             || settingsDialog.visible || chatsDialog.visible || clearDialog.visible
             || sourceDialog.visible || editDialog.visible || deleteDialog.visible
         onWake: {
@@ -639,16 +651,19 @@ Window {
             visible: !window.useMock
             Label {
                 Layout.fillWidth: true
-                text: speaker.speaking ? "Kore está hablando" : voice.status
+                text: holding.running ? "Hablando de WhatsApp" : speaker.speaking ? "Kore está hablando" : voice.status
                 color: voice.failure ? theme.danger : voice.listening ? theme.accent : theme.muted
                 wrapMode: Text.Wrap
             }
             NeonButton {
                 id: silenceButton
-                visible: speaker.speaking
+                visible: speaker.speaking || holding.running
                 text: "Callar"
                 Accessible.name: "Callar a Kore"
-                onClicked: speaker.stop()
+                onClicked: {
+                    if (holding.running) hush.running = true
+                    speaker.stop()
+                }
             }
             NeonButton {
                 id: micButton
@@ -1188,7 +1203,7 @@ Window {
             } else if (editingInitiative) {
                 transport().saveInitiative(initiativeForm.values)
             } else if (editingWhatsapp) {
-                transport().saveWhatsapp("notify", whatsappForm.notify)
+                transport().saveWhatsapp("notify", whatsappForm.notify, whatsappForm.voice)
             } else {
                 transport().saveSettings(providerBox.currentText, modelBox.editText.trim(),
                     endpointField.text.trim(), keyField.text.trim(), advancedOnly.checked)
@@ -1318,8 +1333,8 @@ Window {
                     visible: settingsDialog.editingWhatsapp
                     colors: theme
                     saved: window.whatsappSettings
-                    onLinkRequested: transport().saveWhatsapp("link", notify)
-                    onUnlinkRequested: transport().saveWhatsapp("unlink", notify)
+                    onLinkRequested: transport().saveWhatsapp("link", whatsappForm.notify, whatsappForm.voice)
+                    onUnlinkRequested: transport().saveWhatsapp("unlink", whatsappForm.notify, whatsappForm.voice)
                 }
                 Timer {  // The code changes every few seconds. Nothing is polled elsewhere.
                     interval: 2000

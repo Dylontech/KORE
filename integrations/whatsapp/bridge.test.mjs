@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  convertChange, convertChat, convertContact, convertGroupRead, convertMessage, convertRead, convertRemoved, encode,
+  audioOf, collect, convertChange, convertChat, convertContact, convertGroupRead, convertMessage, convertRead, convertRemoved, encode,
   MAX_TEXT, textOf
 } from './convert.mjs'
 
@@ -79,4 +79,27 @@ test('mutes use one unit and the history does not undo them', () => {
   assert.equal(convertChat({ id: PN, muteEndTime: 1800000000 }, true).muted, 1800000000000)
   assert.equal(convertChat({ id: PN, muteEndTime: 1800000000000 }).muted, 1800000000000)
   assert.equal(convertChat({ id: PN, muteEndTime: { toString: () => '18446744073709551615' } }, true).muted, -1)
+})
+
+test('only live voice messages of a person can be downloaded later', () => {
+  const audioMessage = { mediaKey: new Uint8Array([1, 2]), directPath: '/v/x', url: 'https://mmg.whatsapp.net/v/x', seconds: 20 }
+  const item = { key: { id: 'A', remoteJid: PN }, message: { audioMessage } }
+  assert.deepEqual(convertMessage(item, true).media,
+    { url: audioMessage.url, directPath: '/v/x', mediaKey: 'AQI=', seconds: 20 })
+  assert.equal('media' in convertMessage(item, false), false)
+  assert.equal('media' in convertMessage({ ...item, key: { ...item.key, fromMe: true } }, true), false)
+  assert.equal(audioOf({ viewOnceMessageV2: { message: { audioMessage } } }), null)
+  assert.equal(audioOf({ audioMessage: { ...audioMessage, mediaKey: null } }), null)
+  assert.equal(audioOf({ conversation: 'hola' }), null)
+})
+
+test('a download is complete or fails', async () => {
+  async function * stream(broken) {
+    yield Buffer.from('abc')
+    if (broken) throw new Error('mac')
+    yield Buffer.from('def')
+  }
+  assert.equal((await collect(stream())).toString(), 'abcdef')
+  await assert.rejects(collect(stream(), 5), error => error.large === true)
+  await assert.rejects(collect(stream(true)), /mac/)
 })

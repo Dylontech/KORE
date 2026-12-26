@@ -41,7 +41,8 @@ def test_history_is_kept_without_notices_and_live_messages_give_one(linked):
     assert whatsapp.store("messages", [old, message("caduco", history=True, live=False, at=-40 * 86400)]) == []
     assert whatsapp.chats()[0].unread == 2
     new = message("hola")
-    assert whatsapp.store("messages", [new]) == [{"chat": ANA, "name": "Ana López", "text": "hola"}]
+    assert whatsapp.store("messages", [new]) == [
+        {"chat": ANA, "name": "Ana López", "text": "hola", "id": new["id"], "saved": True}]
     assert whatsapp.store("messages", [new, old]) == []  # Delivered twice.
     assert whatsapp.chats()[0].unread == 3
     assert [m.text for m in whatsapp.read(ANA)] == ["viejo", "hola"]

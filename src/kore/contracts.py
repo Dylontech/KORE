@@ -120,12 +120,15 @@ class WhatsAppResponse(StrictModel):
     linked: bool = False
     name: str = ""
     notify: bool = True
+    voice: bool = False
+    voice_error: str = ""  # Why it could not speak the last time.
     qr: str = Field("", repr=False)  # An image, only while linking.
 
 
 class WhatsAppUpdate(StrictModel):
-    action: Literal["link", "unlink", "notify"]
+    action: Literal["link", "unlink", "notify", "hush"]
     notify: StrictBool = True
+    voice: StrictBool | None = None  # Older clients leave it unchanged.
 
 
 class InitiativeSettings(StrictModel):

@@ -4,15 +4,16 @@ import { createInterface } from 'node:readline'
 import process from 'node:process'
 import { join } from 'node:path'
 import makeWASocket, {
-  Browsers, DisconnectReason, isJidBroadcast, isJidNewsletter, jidNormalizedUser, S_WHATSAPP_NET, useSqliteAuthState
+  Browsers, DisconnectReason, downloadContentFromMessage, isJidBroadcast, isJidNewsletter, jidNormalizedUser, S_WHATSAPP_NET, useSqliteAuthState
 } from '@whiskeysockets/baileys'
 import {
-  aliasOf, convertChange, convertChat, convertContact, convertGroupRead, convertMessage, convertRead, convertRemoved,
+  aliasOf, collect, convertChange, convertChat, convertContact, convertGroupRead, convertMessage, convertRead, convertRemoved,
   encode, isChat, MAX_TEXT
 } from './convert.mjs'
 
 const BATCH = 100
 const ACK_TIMEOUT = 20_000
+const AUDIO_TIMEOUT = 30_000
 const LOGOUT_TIMEOUT = 8_000 // Kore waits 15 s.
 const STOP = { // Repeating any of these would not help and could harm the account.
   [DisconnectReason.loggedOut]: 'logged_out',
@@ -140,6 +141,25 @@ async function send({ request, chat, text, id }) {
   }
 }
 
+async function audio({ request, media }) {
+  if (!online) return emit('result', { request, outcome: 'offline' })
+  let timer
+  try {
+    const download = async () => collect(await downloadContentFromMessage({
+      url: media.url, directPath: media.directPath, mediaKey: Buffer.from(media.mediaKey, 'base64')
+    }, 'audio'))
+    const data = await Promise.race([
+      download(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), AUDIO_TIMEOUT) })
+    ])
+    emit('result', { request, outcome: 'audio', data: data.toString('base64') })
+  } catch (error) {
+    emit('result', { request, outcome: error?.large ? 'large' : 'failed' })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function logout() {
   leaving = true
   if (!auth.creds.me) removed = true // Nobody scanned the code: there is no device to remove.
@@ -164,6 +184,7 @@ input.on('line', line => {
   let command
   try { command = JSON.parse(line) } catch { return }
   if (command?.action === 'send') send(command)
+  else if (command?.action === 'audio') audio(command)
   else if (command?.action === 'logout') logout()
 })
 input.on('close', () => { if (!leaving) process.exit(0) }) // Kore stopped.

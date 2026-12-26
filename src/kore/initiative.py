@@ -12,7 +12,7 @@ from pathlib import Path
 from . import activity, deadlines, hyprland, mail, reminders
 from .catalog import AppError
 from .config import Suggestions, load_speech_output, load_suggestions, save_suggestions
-from .notify import MESSAGE
+from .notify import MESSAGE, run_helper
 from .providers import ProviderError
 from .scheduler import NOTICE_LIMIT
 from .storage import data_path, private_database
@@ -107,6 +107,9 @@ class Initiative:
         save_suggestions(settings)
         self.settings = settings
         self.changed.set()
+
+    def silenced(self) -> bool:
+        return _muted("all", self.today())
 
     def silence(self) -> None:
         _mute("all", self.today())
@@ -285,23 +288,7 @@ class Initiative:
                             line=json.dumps({"text": text, "volume": output.volume}) + "\n")
 
     async def _run(self, *command: str, limit: float, line: str = "") -> str:
-        """The output of a helper, or an empty string if it failed."""
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *command, env=os.environ | self.session, stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        except OSError:
-            return ""
-        try:
-            out, _ = await asyncio.wait_for(process.communicate(line.encode()), limit)
-            return out.decode("utf-8", "replace").strip() if process.returncode == 0 else ""
-        except TimeoutError:
-            return ""
-        finally:
-            if process.returncode is None:
-                with suppress(ProcessLookupError):
-                    process.terminate()
-                await process.wait()
+        return await run_helper(self.session, *command, limit=limit, line=line)
 
     async def _remind(self, text: str, due: float | None = None) -> None:
         if due is None:
@@ -345,12 +332,7 @@ class Initiative:
         return used
 
     async def _busy_screen(self) -> bool:
-        try:
-            rows = await asyncio.to_thread(hyprland._query, "clients", self.session)
-        except AppError:
-            return False
-        return any(isinstance(row.get("fullscreen"), int) and row["fullscreen"] & 2 and row.get("visible", True)
-                   for row in rows)
+        return await asyncio.to_thread(hyprland.fullscreen, self.session)
 
     async def _digest(self, now: float):
         moment = datetime.fromtimestamp(now)

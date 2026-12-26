@@ -260,3 +260,13 @@ def parse_desktop(message: str) -> DesktopStep | WindowStep | None:
     if re.match(r"(?:(?:ve al|cambia al|enfoca|mueve) (?:el |la )?(?:escritorio|workspace|monitor|ventana))\b", text):
         raise AppError("Destino no válido. Ejemplo: mueve la ventana de kitty al escritorio 2.")
     return None
+
+
+def fullscreen(session: dict[str, str]) -> bool:
+    """A game, a video or a presentation is on screen."""
+    try:
+        rows = _query("clients", session)
+    except AppError:
+        return False
+    return any(isinstance(row.get("fullscreen"), int) and row["fullscreen"] & 2 and row.get("visible", True)
+               for row in rows)
