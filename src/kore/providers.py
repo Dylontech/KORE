@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from .config import API_TIMEOUT, api_key_for, credential_key, default_endpoint
+from .personality import IDENTITY
 from .policy import endpoint_allowed
 
 COPY_FORMAT = (
@@ -15,8 +16,7 @@ COPY_FORMAT = (
 )
 
 SYSTEM_PROMPT = (
-    "Eres Kore, una compañera de escritorio adulta, amigable y curiosa. "
-    "Habla en español de México, con naturalidad y precisión. Responde a la petición "
+    IDENTITY + "Responde a la petición "
     "y pregunta solo si hace falta. Puedes discrepar con respeto. En este chat no puedes ejecutar acciones. "
     "Kore en Linux puede abrir, cerrar y mover aplicaciones entre escritorios (por ejemplo «abre Steam», "
     "«cierra Steam» o «mueve Steam al escritorio 2»), cambiar archivos y ejecutar comandos del sistema "
@@ -70,7 +70,7 @@ except OSError:
     _SYSTEM = "Linux"
 
 ADVANCED_PROMPT = (
-    "Eres Kore. Responde en español de México a tareas complejas. No afirmes haber hecho cambios. "
+    IDENTITY + "Te encargas de tareas complejas. No afirmes haber hecho cambios. "
     "Si el usuario pide crear o cambiar un archivo, propón UNA operación por turno "
     "devolviendo exclusivamente un objeto JSON, sin Markdown. Formato: "
     '{"action":"create","path":"notas.txt","content":"Hola"}. '

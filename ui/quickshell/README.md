@@ -86,7 +86,7 @@ activación. Usa **Apagar mic.** para detenerla.
 
 ## Configuración y reapertura
 
-En **⚙ → Chat y tareas** se configura el proveedor de chat. Permite seleccionar `deepseek`,
+En **⚙ → Chat** se configura el proveedor de chat. Permite seleccionar `deepseek`,
 `gemini`, `gpt` o `grok`, indicar modelo, endpoint y clave. La clave se guarda únicamente
 en la configuración local de Kore con permisos privados.
 

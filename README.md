@@ -5,7 +5,7 @@
 Asistente personal para Linux y Hyprland, con un servicio local y un panel Quickshell. Por texto o
 con «Oye Kore» puede:
 
-- conversar mediante la API que elijas y [recordar lo que le pidas](#memoria);
+- conversar mediante la API que elijas, [con el estilo que prefieras](#personalidad), y [recordar lo que le pidas](#memoria);
 - [abrir programas](#abrir-programas-localmente), [mover ventanas y ejecutar rutinas](#hyprland-y-rutinas-con-permiso-persistente);
 - [cambiar archivos](#cambios-de-archivos-con-autorización) y [ejecutar comandos](#comandos-del-sistema), con tu autorización;
 - crear [recordatorios y alarmas](#recordatorios-y-alarmas), consultar [Gmail](#gmail-en-solo-lectura) y usar [WhatsApp](#whatsapp).
@@ -20,6 +20,8 @@ El proyecto sigue en la versión 0.1.0 y aún no publica versiones: estos son lo
 
 **26 de diciembre de 2026**
 
+- **[Personalidad](#personalidad):** elige su tono, la extensión de sus respuestas, su humor y cómo te llama, en ⚙ → Estilo o
+  diciendo «sé más breve». Es la misma con cualquier API y puedes verla y reiniciarla.
 - **[Memoria](#memoria):** guarda lo que le pides, también por proyecto. Puedes verlo, corregirlo y borrarlo por chat, por voz o en
   la ventana **Memoria**. Tu API de chat recibe solo los recuerdos relacionados con cada mensaje, y puedes desactivarlo.
 - **[WhatsApp](#whatsapp) por voz:** lee los mensajes, reproduce audios y toma una respuesta dictada. «Manda mensaje a Ana»
@@ -76,7 +78,7 @@ printf '%s\n' '{"session_id":"panel-1"}' | PYTHONPATH=src .venv/bin/python -m ko
 ## Conectar una API
 
 Kore no ejecuta modelos de lenguaje en tu equipo. Configura el proveedor, el modelo y la
-clave en **⚙ → Chat y tareas**, o inicia el servicio y guarda los datos desde el panel:
+clave en **⚙ → Chat**, o inicia el servicio y guarda los datos desde el panel:
 
 ```bash
 PYTHONPATH=src .venv/bin/python -m kore.kored
@@ -349,6 +351,22 @@ lo que reconoce como contraseña o clave, pero no lo detecta todo: no guardes se
 echo '{"action":"list"}' | korectl memories
 ```
 
+### Personalidad
+
+Kore usa la misma identidad con cualquier API. Puedes ajustar cómo habla en **⚙ → Estilo** o por chat y voz:
+
+- `sé más breve`, `responde con más detalle`, `háblame de usted`, `sé más directa` o `no hagas bromas`.
+- `llámame Ana`, `¿cómo me llamo?` u `olvida mi nombre`.
+- `¿cuál es tu personalidad?` para verla y `reinicia tu personalidad` para volver al inicio, también sin nombre.
+
+El cambio se mantiene hasta que lo modifiques. Kore no aprende rasgos por su cuenta.
+
+- El estilo cambia cómo habla, **no sus permisos**. Se aplica al chat, las tareas avanzadas, las búsquedas y los resúmenes de
+  correo y WhatsApp. No cambia los borradores de WhatsApp, que imitan tu tono, ni los mensajes fijos de Kore.
+- Tu nombre se envía solo a la API de chat, con cada mensaje. Si lo borras, puede seguir en las respuestas anteriores de una
+  conversación abierta: empieza otra para que la API no lo reciba.
+- Se guarda en `$XDG_CONFIG_HOME/kore/personality.toml`. Lo que no se pueda leer vuelve a su valor inicial.
+
 ### Iniciativa
 
 En **⚙ → Iniciativa** marca **Dejar que Kore tome la iniciativa**. Viene desactivado; al activarlo
@@ -606,6 +624,6 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 - Panel Quickshell aislado: cargado correctamente con el smoke test frontend.
 - El panel incluye copiar respuestas, confirmación de limpieza, scroll, nombres accesibles y reintento de mensajes/servicio.
 - La fase de integración end-4 tiene un staging opcional, informe de compatibilidad y reversión protegida; no modifica la configuración activa.
-- Siguen pendientes la integración activa con end-4, la personalidad, el aprendizaje automático de hábitos y el calendario.
+- Siguen pendientes la integración activa con end-4, el aprendizaje automático de hábitos y el calendario.
 - Las pruebas de acciones usan carpetas temporales, API simulada y dobles de Hyprland, del llavero, de Gmail y de WhatsApp. No prueban el micrófono ni reorganizan el escritorio real.
 

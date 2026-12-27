@@ -15,6 +15,7 @@ QtObject {
     signal mailFinished(var mail, bool saved)
     signal whatsappFinished(var whatsapp, bool saved, string warning)
     signal initiativeFinished(var initiative, bool saved)
+    signal personalityFinished(var personality, bool saved)
     signal questionAsked(string sessionId, string requestId, var question)
     signal modelsFinished(string provider, var models)
 
@@ -106,6 +107,11 @@ QtObject {
         initiative = values
         initiativeFinished(values, true)
     }
+    property var personality: ({})
+    function savePersonality(values) {
+        personality = values
+        personalityFinished(values, true)
+    }
     function savePermissions(value) {
         sudoOnly = value
         permissionsFinished(value, true)
@@ -114,6 +120,7 @@ QtObject {
         permissionsFinished(sudoOnly, false)
         mailFinished(mail, false)
         initiativeFinished(initiative, false)
+        personalityFinished(personality, false)
         whatsappFinished(whatsappState, false, "")
         settingsFinished("fake", "fake", "", false, {}, speechSettings)
     }

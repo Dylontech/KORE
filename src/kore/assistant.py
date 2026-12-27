@@ -3,7 +3,7 @@ import asyncio
 import re
 from dataclasses import replace
 
-from . import deadlines, mail, memory, reminders
+from . import deadlines, mail, memory, personality, reminders
 from .config import API_TIMEOUT
 from .initiative import Initiative
 from .providers import ExternalProvider, ProviderError, RoutedProvider
@@ -86,6 +86,8 @@ class Assistant:
         if forgetting and plain in _CANCEL:
             return "De acuerdo, no borré ningún recuerdo."
         if (order := memory.parse(message)) and (reply := await self._memory(memo, order, voice)) is not None:
+            return reply
+        if (order := personality.parse(message)) and (reply := await self._personality(order)) is not None:
             return reply
         if match := _STOP.fullmatch(plain):
             if stopped := await self.scheduler.stop():
@@ -189,6 +191,13 @@ class Assistant:
         return f"No tengo recuerdos sobre {text}." if action == "about" else None
 
     @staticmethod
+    async def _personality(order: personality.Order) -> str | None:
+        try:
+            return await asyncio.to_thread(personality.obey, order)
+        except OSError as exc:
+            raise ProviderError("save_failed", "No pude guardar mi personalidad.") from exc
+
+    @staticmethod
     def _memories(title: str, found: list[memory.Memory], choosing: bool = False) -> str:
         lines = "\n".join(item.line() for item in found[:_SHOWN])
         more = f"\n… y {len(found) - _SHOWN} más en la ventana Memoria del panel." if len(found) > _SHOWN else ""
@@ -283,7 +292,7 @@ class Assistant:
             async with asyncio.timeout(min(API_TIMEOUT, 90)):
                 reply, _ = await api.complete(
                     mail.analysis_turn(message, [(by_uid[item.uid], item) for item in items]),
-                    prompt=mail.ANALYSIS_PROMPT)
+                    prompt=mail.ANALYSIS_PROMPT + personality.load().prompt())
         except TimeoutError as exc:
             raise ProviderError("timeout", "La API tardó demasiado en analizar los correos.") from exc
         answer, suggested = mail.parse_analysis(reply)

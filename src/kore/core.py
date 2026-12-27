@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import history, memory
+from . import history, memory, personality
 from .apps import (
     AppError,
     Launch,
@@ -444,7 +444,10 @@ class ConversationStore:
                     return await self._advanced(planner, context, request_id, message, desktop_session)
         turns, used = await asyncio.to_thread(self._turns, context)
         found = await asyncio.to_thread(self._related, message)
-        extra = {"prompt": SYSTEM_PROMPT + memory.prompt(found)} if found else {}
+        extra = {}
+        if (isinstance(getattr(self.provider, "chat", None), ExternalProvider)
+                and (added := personality.load().prompt(name=True) + (memory.prompt(found) if found else ""))):
+            extra = {"prompt": SYSTEM_PROMPT + added}
         reply, emotion = await self._complete(self.provider, [*turns, {"role": "user", "content": message}], **extra)
         return Turn(message, (reply, emotion, self.provider.name), True, bool(found),
                     memories=used | {(item.id, item.updated) for item in found},
@@ -479,7 +482,8 @@ class ConversationStore:
         # A different API only receives this message, never the conversation.
         shared = (chat.name, getattr(chat, "url", None)) == (planner.name, planner.url)
         turns, used = await asyncio.to_thread(self._turns, context) if shared else ([], frozenset())
-        reply, emotion = await self._complete(planner, [*turns, {"role": "user", "content": message}], prompt=ADVANCED_PROMPT)
+        reply, emotion = await self._complete(planner, [*turns, {"role": "user", "content": message}],
+                                              prompt=ADVANCED_PROMPT + personality.load().prompt())
         try:
             command = parse_command(reply)
         except AppError as exc:

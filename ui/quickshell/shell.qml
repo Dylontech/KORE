@@ -188,6 +188,7 @@ Window {
     property var speechSettings: ({})
     property var mailSettings: ({})
     property var initiativeSettings: ({})
+    property var personalitySettings: ({})
     property var whatsappSettings: ({})
     onBusyChanged: {
         if (!busy && dismissedChats) Qt.callLater(releaseChats)
@@ -495,6 +496,14 @@ Window {
                 : initiative.enabled ? "Kore tomará la iniciativa." : "Kore solo actuará cuando se lo pidas."
             copyNoticeTimer.restart()
         }
+        function onPersonalityFinished(personality, saved) {
+            personalitySettings = personality
+            if (!saved) return
+            savingSettings = false
+            errorMessage = ""
+            copyNotice = useMock ? "Configuración simulada" : "Personalidad guardada"
+            copyNoticeTimer.restart()
+        }
         function onPermissionsFinished(sudoOnly, saved) {
             sudoOnlyBox.checked = sudoOnly
             if (!saved) return
@@ -528,6 +537,7 @@ Window {
             audioForm.reset()
             mailForm.reset()
             initiativeForm.reset()
+            personalityForm.reset()
             whatsappForm.reset()
             selectSettingsMode()
         }
@@ -596,7 +606,7 @@ Window {
             if (operation === "health") failService(message)
             else if (operation === "whatsapp") {}  // The next poll tries again.
             else if (operation === "models") { modelsLoading = false; errorMessage = message }
-            else if (operation === "settings" || operation === "save-settings" || operation === "save-stt" || operation === "save-permissions" || operation === "save-mail" || operation === "save-initiative" || operation === "save-whatsapp") {
+            else if (operation === "settings" || operation === "save-settings" || operation === "save-stt" || operation === "save-permissions" || operation === "save-mail" || operation === "save-initiative" || operation === "save-personality" || operation === "save-whatsapp") {
                 savingSettings = false
                 errorMessage = message
             } else if (operation === "memories") {
@@ -1210,6 +1220,7 @@ Window {
         readonly property bool editingMail: settingsTabs.currentIndex === 3
         readonly property bool editingInitiative: settingsTabs.currentIndex === 4
         readonly property bool editingWhatsapp: settingsTabs.currentIndex === 5
+        readonly property bool editingPersonality: settingsTabs.currentIndex === 6
         property bool loaded: false
         onOpened: {
             loaded = false
@@ -1217,7 +1228,8 @@ Window {
             advancedOnly.checked = false
             standardButton(Dialog.Ok).text = Qt.binding(() => editingVoice ? "Guardar voz"
                 : editingPermissions ? "Guardar permisos" : editingMail ? "Guardar correo"
-                : editingInitiative ? "Guardar iniciativa" : editingWhatsapp ? "Guardar avisos" : "Guardar chat")
+                : editingInitiative ? "Guardar iniciativa" : editingWhatsapp ? "Guardar avisos"
+                : editingPersonality ? "Guardar personalidad" : "Guardar chat")
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Ok).enabled = Qt.binding(function() {
                 if (!loaded || modelsLoading || (window.busy && !(editingWhatsapp && cli.polling))) return false
@@ -1225,6 +1237,7 @@ Window {
                 if (editingPermissions || editingInitiative) return true
                 if (editingMail) return mailForm.valid
                 if (editingWhatsapp) return whatsappForm.linked
+                if (editingPersonality) return personalityForm.valid
                 return modelBox.editText.trim() !== ""
             })
             keyField.clear()
@@ -1244,6 +1257,8 @@ Window {
                 transport().saveMail(mailForm.address.trim(), mailForm.password, mailForm.notify)
             } else if (editingInitiative) {
                 transport().saveInitiative(initiativeForm.values)
+            } else if (editingPersonality) {
+                transport().savePersonality(personalityForm.result)
             } else if (editingWhatsapp) {
                 transport().saveWhatsapp("notify", whatsappForm.notify, whatsappForm.voice)
             } else {
@@ -1258,15 +1273,16 @@ Window {
             spacing: 8
             TabBar {
                 id: settingsTabs
-                font.pixelSize: 12  // Six tabs fit in the narrow panel.
+                font.pixelSize: 12  // Seven tabs fit in the narrow panel.
                 Layout.fillWidth: true
                 enabled: settingsDialog.loaded && !modelsLoading
-                TabButton { text: "Chat y tareas"; width: implicitWidth; horizontalPadding: 3 }
+                TabButton { text: "Chat"; width: implicitWidth; horizontalPadding: 3 }
                 TabButton { text: "Voz y audio"; width: implicitWidth; horizontalPadding: 3 }
                 TabButton { text: "Permisos"; width: implicitWidth; horizontalPadding: 3 }
                 TabButton { text: "Correo"; width: implicitWidth; horizontalPadding: 3 }
                 TabButton { text: "Iniciativa"; width: implicitWidth; horizontalPadding: 3 }
                 TabButton { text: "WhatsApp"; width: implicitWidth; horizontalPadding: 3 }
+                TabButton { text: "Estilo"; Accessible.name: "Personalidad"; width: implicitWidth; horizontalPadding: 3 }
                 onCurrentIndexChanged: if (settingsScroll?.contentItem) settingsScroll.contentItem.contentY = 0
             }
             ScrollView {
@@ -1278,7 +1294,8 @@ Window {
                     : settingsDialog.editingPermissions ? permissionsForm.implicitHeight
                     : settingsDialog.editingMail ? mailForm.implicitHeight
                     : settingsDialog.editingInitiative ? initiativeForm.implicitHeight
-                    : settingsDialog.editingWhatsapp ? whatsappForm.implicitHeight : chatForm.implicitHeight
+                    : settingsDialog.editingWhatsapp ? whatsappForm.implicitHeight
+                    : settingsDialog.editingPersonality ? personalityForm.implicitHeight : chatForm.implicitHeight
                 clip: true
                 enabled: settingsDialog.loaded && !modelsLoading
                 ColumnLayout {
@@ -1368,6 +1385,13 @@ Window {
                     visible: settingsDialog.editingInitiative
                     colors: theme
                     saved: window.initiativeSettings
+                }
+                PersonalitySettingsForm {
+                    id: personalityForm
+                    width: settingsScroll.availableWidth
+                    visible: settingsDialog.editingPersonality
+                    colors: theme
+                    saved: window.personalitySettings
                 }
                 WhatsappSettingsForm {
                     id: whatsappForm

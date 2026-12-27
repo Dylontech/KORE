@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import deadlines, mail, memory, whatsapp
+from . import deadlines, mail, memory, personality, whatsapp
 from .config import (
     SpeechOutput,
     SpeechSettings,
@@ -39,6 +39,7 @@ from .contracts import (
     ModelsRequest,
     ModelsResponse,
     PermissionsUpdate,
+    PersonalitySettings,
     SettingsResponse,
     SettingsUpdate,
     SpeechOutputSettings,
@@ -140,6 +141,7 @@ def create_app(provider) -> FastAPI:
             mail=await public_mail(),
             whatsapp=await public_whatsapp(),
             initiative=InitiativeSettings(**asdict(store.assistant.initiative.settings)),
+            personality=PersonalitySettings(**asdict(personality.load())),
             advanced_provider=settings.advanced_provider,
             advanced_model=settings.advanced_model,
             advanced_endpoint=settings.advanced_url,
@@ -204,6 +206,17 @@ def create_app(provider) -> FastAPI:
             store.assistant.initiative.configure(Suggestions(**request.model_dump()))
         except OSError as exc:
             raise HTTPException(500, {"code": "save_failed", "message": "No pude guardar las sugerencias.", "retryable": True}) from exc
+        return await get_settings()
+
+    @app.put("/v1/personality", response_model=SettingsResponse)
+    async def update_personality(request: PersonalitySettings):
+        name = personality.valid_name(request.name)
+        if name is None:
+            raise ProviderError("invalid_request", f"El nombre admite hasta {personality.MAX_NAME} letras, sin números.")
+        try:
+            personality.save(personality.Personality(request.tone, request.length, request.humor, name))
+        except OSError as exc:
+            raise HTTPException(500, {"code": "save_failed", "message": "No pude guardar la personalidad.", "retryable": True}) from exc
         return await get_settings()
 
     @app.put("/v1/mail")

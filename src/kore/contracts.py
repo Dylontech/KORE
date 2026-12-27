@@ -156,6 +156,13 @@ class InitiativeSettings(StrictModel):
     voice: StrictBool
 
 
+class PersonalitySettings(StrictModel):
+    tone: Literal["friendly", "direct", "formal"] = "friendly"
+    length: Literal["normal", "short", "long"] = "normal"
+    humor: Literal["normal", "none", "playful"] = "normal"
+    name: str = Field("", max_length=200)
+
+
 class SettingsResponse(StrictModel):
     ok: Literal[True] = True
     provider: Literal["fake", "deepseek", "gemini", "gpt", "grok"]
@@ -171,6 +178,7 @@ class SettingsResponse(StrictModel):
     mail: MailResponse = MailResponse()
     whatsapp: WhatsAppResponse = WhatsAppResponse()
     initiative: InitiativeSettings
+    personality: PersonalitySettings = PersonalitySettings()
 
 
 class PermissionsUpdate(StrictModel):

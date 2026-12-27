@@ -637,16 +637,39 @@
             case 105:
                 if (whatsappSettings.state !== "missing") { step--; transport().whatsapp(); return }
                 check(whatsappForm.saved.detail.includes("npm ci") && !whatsappForm.active)
+                settingsTabs.itemAt(6).click()
+                check(personalityForm.visible && !whatsappForm.visible && personalityForm.values.tone === "friendly")
+                check(settingsTabs.contentWidth <= 368)  // Every tab is in sight in a panel of the default width.
+                named(personalityForm, "userName").text = "Ana 2"
+                check(!settingsDialog.standardButton(Dialog.Ok).enabled)
+                personalityForm.change("tone", "formal")
+                personalityForm.change("length", "short")
+                named(personalityForm, "userName").text = "José Ñu"
+                check(settingsDialog.standardButton(Dialog.Ok).enabled)
+                named(personalityForm, "userName").text = "Ana"
+                check(named(personalityForm, "tone").currentIndex === 2)
+                settingsDialog.accept()
+                break
+            case 106:
+                check(!savingSettings && !errorMessage && personalitySettings.tone === "formal"
+                      && personalitySettings.length === "short" && personalitySettings.name === "Ana")
+                settingsDialog.open()
+                break
+            case 107:
+                settingsTabs.itemAt(6).click()
+                check(named(personalityForm, "userName").text === "Ana" && personalityForm.values.tone === "formal")
+                findButton(personalityForm, "Restablecer").click()
+                check(!named(personalityForm, "userName").text && named(personalityForm, "tone").currentIndex === 0)
                 settingsDialog.close()
                 memoryButton.click()
                 break
-            case 106:
+            case 108:
                 check(memoryDialog.loaded && !memoryDialog.items.length && memoryDialog.share)
                 named(memoryDialog.contentItem, "memoryText").text = "Ana es mi hermana"
                 named(memoryDialog.contentItem, "memoryProject").text = "Faro"
                 findButton(memoryDialog.contentItem, "Recordar").click()
                 break
-            case 107:
+            case 109:
                 check(memoryDialog.items.length === 1 && memoryDialog.items[0].project === "Faro")
                 check(!named(memoryDialog.contentItem, "memoryText").text)
                 findButton(named(memoryDialog.contentItem, "memoryList").itemAtIndex(0), "Corregir").click()
@@ -654,26 +677,26 @@
                 named(memoryDialog.contentItem, "memoryText").text = "mi contraseña es perro"
                 memoryDialog.save()
                 break
-            case 108:  // A refused correction keeps the draft.
+            case 110:  // A refused correction keeps the draft.
                 check(memoryDialog.failure.includes("contraseña") && memoryDialog.editing)
                 named(memoryDialog.contentItem, "memoryText").text = "Ana es mi prima"
                 named(memoryDialog.contentItem, "memoryProject").text = ""
                 memoryDialog.save()
                 break
-            case 109:
+            case 111:
                 check(!memoryDialog.failure && !memoryDialog.editing)
                 check(memoryDialog.items[0].text === "Ana es mi prima" && !memoryDialog.items[0].project)
                 named(memoryDialog.contentItem, "memoryShare").click()
                 break
-            case 110:
+            case 112:
                 check(!memoryDialog.share && !named(memoryDialog.contentItem, "memoryShare").checked)
                 findButton(named(memoryDialog.contentItem, "memoryList").itemAtIndex(0), "Olvidar").click()
                 break
-            case 111:
+            case 113:
                 check(memoryDialog.items.length === 1 && memoryDialog.asking.visible)
                 memoryDialog.asking.accept()
                 break
-            case 112:
+            case 114:
                 check(!memoryDialog.items.length)
                 memoryDialog.close()
                 console.log("PANEL_OK")
