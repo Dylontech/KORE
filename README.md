@@ -1,4 +1,6 @@
-# Kore 0.1.0
+# KORE 0.1.0
+
+***K**eyword, **O**S & **R**outine **E**xecutor*
 
 Asistente personal para Linux y Hyprland, con un servicio local y un panel Quickshell. Por texto o
 con «Oye Kore» puede:
@@ -11,6 +13,36 @@ con «Oye Kore» puede:
 El servicio, tus datos y la voz de Kore están en tu equipo. El chat y el dictado usan API externas: consulta
 [Proveedores y privacidad](#proveedores-y-privacidad). El contrato v1 admite fake, DeepSeek, Gemini, GPT y Grok.
 No modifica end-4 ni escribe en la configuración activa de Hyprland.
+
+## Novedades
+
+El proyecto sigue en la versión 0.1.0 y aún no publica versiones: estos son los cambios del repositorio por fecha.
+
+**26 de diciembre de 2026**
+
+- **[Memoria](#memoria):** guarda lo que le pides, también por proyecto. Puedes verlo, corregirlo y borrarlo por chat, por voz o en
+  la ventana **Memoria**. Tu API de chat recibe solo los recuerdos relacionados con cada mensaje, y puedes desactivarlo.
+- **[WhatsApp](#whatsapp) por voz:** lee los mensajes, reproduce audios y toma una respuesta dictada. «Manda mensaje a Ana»
+  confirma el destinatario y solo envía con «envíalo». Con la memoria también entiende «manda mensaje a mi hermana».
+- **Ventana de respuesta de WhatsApp:** muestra fotos, stickers, audios y videos.
+- **Avisos agrupados:** uno con el primer mensaje y otro con el total cuando la persona termina de escribir.
+
+**25 de diciembre de 2026**
+
+- **WhatsApp:** vinculación como dispositivo, lectura, resúmenes, borradores y envío con permiso.
+- **[Iniciativa](#iniciativa):** sugerencias al abrir Steam o VS Code, trabajo sin guardar en git, vencimientos del correo, pausas y
+  resumen del día. Viene desactivada.
+- **[Recordatorios y alarmas](#recordatorios-y-alarmas)** locales y **[Gmail](#gmail-en-solo-lectura)** en solo lectura.
+- **[Respuestas en voz alta](#kore-responde-en-voz-alta)** con Piper, sin enviar el texto a internet para hablar.
+- **[Comandos del sistema](#comandos-del-sistema)**, cerrar y mover ventanas, y el modo que pide autorización solo para sudo.
+- **Panel:** avatar animado de texto y nuevo estilo. Reconoce más variantes de los nombres de programas.
+- **Cambio incompatible:** Kore usa solo API para el chat y el dictado. Se retiraron Ollama y el dictado local e híbrido; Vosk queda para
+  «Oye Kore» y las respuestas cortas.
+
+**Del 22 al 24 de diciembre de 2026**
+
+- Servicio `kored`, puente `korectl` y panel Quickshell, con varios proveedores de API y chats guardados.
+- «Oye Kore», dictado, apertura de programas, búsqueda web, cambios de archivos con autorización y rutinas de escritorio.
 
 ## Desarrollo
 
