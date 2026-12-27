@@ -13,10 +13,12 @@ from kore.scheduler import Scheduler
 from tests.backend.test_reminders import FakeDesktop
 from tests.backend.test_whatsapp import ANA, LUIS, ME, contact, message, until
 
+SILENCE = 0.9  # Longer than SETTLE below: nothing else can come.
+
 
 @pytest.fixture
 async def notices(monkeypatch):
-    for name, value in (("READ_WAIT", 0.05), ("SETTLE", 0.2), ("LONGEST", 0.6), ("ACTIVE", 5)):
+    for name, value in (("READ_WAIT", 0.2), ("SETTLE", 0.6), ("LONGEST", 1.2), ("ACTIVE", 15)):
         monkeypatch.setattr(whatsapp_notices, name, value)
     whatsapp.Bridge._connected({"id": ME, "name": "Dueño"})
     whatsapp.set_notify(True, True)
@@ -48,12 +50,13 @@ def titles(notices):
     return [shown[0] for shown in notices.desktop.shown]
 
 
-async def test_many_messages_give_one_notice_and_one_question(notices):
+async def test_many_messages_give_one_notice_and_one_question(notices, monkeypatch):
+    monkeypatch.setattr(whatsapp_notices, "LONGEST", 60)  # Only the silence ends this group, however slow the machine.
     notices.arrive(message("0"))
     await until(lambda: notices.shown)
     for number in range(1, 8):
         notices.arrive(message(str(number)))
-        await asyncio.sleep(0.05)  # Longer in all than the silence that ends a group.
+        await asyncio.sleep(0.12)  # Longer in all than the silence that ends a group.
     assert titles(notices) == ["Ana te mandó un mensaje"] and not notices.told
     await until(lambda: notices.told)
     assert notices.told == [[str(n) for n in range(8)]]
@@ -83,15 +86,15 @@ async def test_a_chat_being_read_on_the_phone_gives_no_notice(notices):
     item = message("hola")
     notices.arrive(item)
     await notices.read(item)
-    await asyncio.sleep(0.3)
+    await asyncio.sleep(SILENCE)
     assert not notices.desktop.shown and not notices.told
     # The user is still there: the next one waits for the whole silence.
     item = message("otra", at=1)
     notices.arrive(item)
-    await asyncio.sleep(0.12)
+    await asyncio.sleep(0.3)  # After READ_WAIT, before SETTLE.
     assert not notices.desktop.shown
     await notices.read(item)
-    await asyncio.sleep(0.3)
+    await asyncio.sleep(SILENCE)
     assert not notices.desktop.shown and not notices.told
     notices.arrive(message("ya no estaba", at=2))
     await until(lambda: notices.told)
@@ -104,7 +107,7 @@ async def test_reading_it_later_takes_the_notice_away(notices):
     await until(lambda: notices.shown)
     await notices.read(item)
     await until(lambda: notices.desktop.notices[0].closed)
-    await asyncio.sleep(0.3)
+    await asyncio.sleep(SILENCE)
     assert not notices.told and notices.hushed == [(ANA, True)] and not notices.groups
 
 
@@ -114,7 +117,7 @@ async def test_buttons(notices):
     for (title, *_), notice in zip(notices.desktop.shown, notices.desktop.notices, strict=True):
         notice.reply.set_result("open" if title.startswith("Ana") else "later")
     await until(lambda: notices.opened)
-    await asyncio.sleep(0.3)
+    await asyncio.sleep(SILENCE)
     assert notices.opened == [ANA] and not notices.told and {c for c, _ in notices.hushed} == {ANA, LUIS}
 
 
@@ -125,7 +128,7 @@ async def test_a_chat_in_view_and_switched_off_notices(notices):
     notices.arrive(message("b", LUIS))
     await until(lambda: notices.shown)
     whatsapp.set_notify(True, False)
-    await asyncio.sleep(0.3)
+    await asyncio.sleep(SILENCE)
     assert not notices.told and len(notices.desktop.shown) == 1
 
 
