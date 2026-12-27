@@ -1,7 +1,15 @@
 # Kore 0.1.0
 
-Asistente local para Linux con panel Quickshell, dictado, chat, aplicaciones y rutinas
-de escritorio. El contrato v1 admite fake, DeepSeek, Gemini, GPT y Grok.
+Asistente personal para Linux y Hyprland, con un servicio local y un panel Quickshell. Por texto o
+con «Oye Kore» puede:
+
+- conversar mediante la API que elijas y [recordar lo que le pidas](#memoria);
+- [abrir programas](#abrir-programas-localmente), [mover ventanas y ejecutar rutinas](#hyprland-y-rutinas-con-permiso-persistente);
+- [cambiar archivos](#cambios-de-archivos-con-autorización) y [ejecutar comandos](#comandos-del-sistema), con tu autorización;
+- crear [recordatorios y alarmas](#recordatorios-y-alarmas), consultar [Gmail](#gmail-en-solo-lectura) y usar [WhatsApp](#whatsapp).
+
+El servicio, tus datos y la voz de Kore están en tu equipo. El chat y el dictado usan API externas: consulta
+[Proveedores y privacidad](#proveedores-y-privacidad). El contrato v1 admite fake, DeepSeek, Gemini, GPT y Grok.
 No modifica end-4 ni escribe en la configuración activa de Hyprland.
 
 ## Desarrollo
@@ -9,8 +17,10 @@ No modifica end-4 ni escribe en la configuración activa de Hyprland.
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -c requirements-dev.lock -e '.[dev]'
-.venv/bin/ruff check src/kore tests
-PYTHONPATH=src .venv/bin/python -m pytest -q
+.venv/bin/ruff check src tests
+.venv/bin/python -m pytest -q tests/backend
+.venv/bin/python -m pytest -q tests/frontend  # Requiere Quickshell.
+(cd integrations/whatsapp && node --test)
 ```
 
 ## Ejecutar con fake
@@ -375,7 +385,7 @@ Kore se vincula a tu cuenta como un dispositivo más, igual que WhatsApp Web.
 
 - Sin IA: `mis whatsapps`, `¿tengo whatsapps nuevos?`, `lee el whatsapp de Ana`, `lee el whatsapp 2`.
 - Enviar tu texto exacto: `responde a Ana: voy en camino`, `dile a Ana por whatsapp que ya llegué`,
-  `responde al whatsapp 2: gracias`.
+  `responde al whatsapp 2: gracias`. Si Kore [recuerda](#memoria) quién es, también `manda mensaje a mi hermana que ya llegué`.
 - Con la API para tareas avanzadas o, si no hay, la del chat: `resume el whatsapp de Ana` envía hasta 50 mensajes de
   ese chat; `redacta una respuesta para Ana diciendo que no puedo`, hasta 20.
 
@@ -527,11 +537,11 @@ Estas operaciones no incluyen borrado recursivo ni elevación de privilegios.
 
 El puente sigue usando `chat`. Si responde `requires_approval: true`, reenvía el mismo
 `session_id`, `request_id` y `message` con el `approval_id` devuelto y `decision` igual
-a `approval_kind` (`apply`, `launch`, `desktop`, `command` o `routine`) o `cancel`.
+a `approval_kind` (`apply`, `launch`, `desktop`, `command`, `routine` o `message`) o `cancel`.
 No se admite `external_approved: true`. El origen `source` es `text` por defecto y
 `voice` para un dictado; no concede permisos. Las operaciones de archivos usan `apply`,
-la apertura de aplicaciones `launch`, los comandos `command`, y los cambios de escritorio y las rutinas dictadas
-`desktop`.
+la apertura de aplicaciones `launch`, los comandos `command`, los envíos de WhatsApp `message`, y los cambios de escritorio y las rutinas dictadas
+`desktop`. En una respuesta normal, `memories` contiene los números de los recuerdos enviados a la API con ese mensaje.
 
 El servicio mantiene en RAM hasta 32 sesiones con 10 pares de mensajes cada una.
 Al cambiar de configuración se vacía esa caché. En un chat guardado, el historial
@@ -559,10 +569,11 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 
 - La suite de pytest incluye pruebas del socket Unix y, si hay Quickshell, del panel
   sin pantalla con el puente real y configuración temporal. Requiere poder crear sockets Unix.
-- El flujo de CI ejecuta Ruff y pytest en Python 3.11 y 3.14; el panel requiere Quickshell para no omitirse.
+- El flujo de CI ejecuta Ruff y pytest en Python 3.11 y 3.14, y las pruebas del puente de WhatsApp. No tiene Quickshell: las del panel
+  se omiten allí y hay que ejecutarlas en local.
 - Panel Quickshell aislado: cargado correctamente con el smoke test frontend.
 - El panel incluye copiar respuestas, confirmación de limpieza, scroll, nombres accesibles y reintento de mensajes/servicio.
 - La fase de integración end-4 tiene un staging opcional, informe de compatibilidad y reversión protegida; no modifica la configuración activa.
-- Siguen pendientes la integración activa con end-4, síntesis de voz, aprendizaje automático de hábitos y calendario.
-- Las pruebas de acciones usan carpetas temporales, API simulada y dobles de Hyprland, del llavero y de Gmail. No prueban el micrófono ni reorganizan el escritorio real.
+- Siguen pendientes la integración activa con end-4, la personalidad, el aprendizaje automático de hábitos y el calendario.
+- Las pruebas de acciones usan carpetas temporales, API simulada y dobles de Hyprland, del llavero, de Gmail y de WhatsApp. No prueban el micrófono ni reorganizan el escritorio real.
 
