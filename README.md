@@ -12,7 +12,8 @@ con «Oye Kore» puede:
 
 El servicio, tus datos y la voz de Kore están en tu equipo. El chat y el dictado usan API externas: consulta
 [Proveedores y privacidad](#proveedores-y-privacidad). El contrato v1 admite fake, DeepSeek, Gemini, GPT y Grok.
-No modifica end-4 ni escribe en la configuración activa de Hyprland.
+No escribe en la configuración activa de Hyprland y solo modifica end-4 si instalas el
+[dock de notificaciones](integrations/end4/README.md#dock-de-notificaciones), que se puede revertir.
 
 ## Novedades
 
@@ -624,6 +625,7 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 - Panel Quickshell aislado: cargado correctamente con el smoke test frontend.
 - El panel incluye copiar respuestas, confirmación de limpieza, scroll, nombres accesibles y reintento de mensajes/servicio.
 - La fase de integración end-4 tiene un staging opcional, informe de compatibilidad y reversión protegida; no modifica la configuración activa.
-- Siguen pendientes la integración activa con end-4, el aprendizaje automático de hábitos y el calendario.
+- El dock de notificaciones es opcional y sí cambia la configuración activa de end-4: sustituye su popup y guarda el original.
+- Siguen pendientes el resto de la integración activa con end-4, el aprendizaje automático de hábitos y el calendario.
 - Las pruebas de acciones usan carpetas temporales, API simulada y dobles de Hyprland, del llavero, de Gmail y de WhatsApp. No prueban el micrófono ni reorganizan el escritorio real.
 

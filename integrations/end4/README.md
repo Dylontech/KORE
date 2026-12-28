@@ -1,6 +1,6 @@
 # Integración opcional con end-4
 
-Esta carpeta prepara la fase 0.3 sin modificar la configuración activa de
+Salvo el [dock de notificaciones](#dock-de-notificaciones), esta carpeta prepara la fase 0.3 sin modificar la configuración activa de
 Hyprland, Quickshell ni end-4. El repositorio no incluye una copia real de
 end-4, por lo que la instalación requiere una copia de prueba indicada
 explícitamente.
@@ -46,3 +46,28 @@ bash integrations/end4/uninstall.sh --staging-root /tmp/kore-end4-staging
 
 El script solo acepta un staging que contenga el marcador generado por Kore.
 No recibe ni elimina la copia de prueba de end-4.
+
+## Dock de notificaciones
+
+Dibuja todas las notificaciones del escritorio, no solo las de Kore, como una píldora bajo los números de
+escritorio. Con el ratón encima se despliega con el texto completo, los botones y un emoji, y el tiempo se
+detiene. **Modifica la configuración activa de end-4**: sustituye `NotificationPopup.qml` y guarda el original
+como `NotificationPopup.qml.kore-backup`. El historial de la barra lateral no cambia.
+
+```bash
+bash integrations/end4/install-dock.sh    # Se puede repetir.
+bash integrations/end4/uninstall-dock.sh  # Restaura el popup original.
+```
+
+Ambos usan `~/.config/quickshell/ii`; indica otra ruta con `--end4-root DIR`. Al terminar, Quickshell recarga
+la barra y los botones de las notificaciones ya abiertas dejan de funcionar. Si una actualización de end-4
+recupera su popup, vuelve a ejecutar `install-dock.sh`.
+
+**Historial:** al recargar, end-4 a veces no lee el historial de notificaciones y lo sobrescribe con el siguiente
+aviso. Ambos scripts guardan antes la copia más completa en
+`~/.cache/quickshell/notifications/notifications.json.kore-backup`. Contiene el texto de tus notificaciones; bórrala
+cuando no la necesites.
+
+**Emojis:** se leen de `2D/Emojis`, que no se incluye en el repositorio. Las reglas de
+[emojis.js](notification-dock/emojis.js) eligen la imagen según la aplicación y el título; gana la primera que
+coincide. Tras editarlas, repite la instalación. Si falta una imagen, aparece el icono de la aplicación.
