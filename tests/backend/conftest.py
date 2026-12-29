@@ -1,5 +1,7 @@
 import pytest
 
+from kore import notify
+
 
 @pytest.fixture(autouse=True)
 def isolated_user_files(tmp_path_factory, monkeypatch):
@@ -7,3 +9,11 @@ def isolated_user_files(tmp_path_factory, monkeypatch):
     home = tmp_path_factory.mktemp("user")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / "config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(home / "data"))
+
+
+@pytest.fixture(autouse=True)
+def silent_desktop(monkeypatch):
+    # No test may show a notice or play a sound on the developer's desktop.
+    async def nothing(*_argv, **_kwargs):
+        return None
+    monkeypatch.setattr(notify, "_spawn", nothing)
