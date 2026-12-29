@@ -668,3 +668,8 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 - El dock de notificaciones es opcional y sí cambia la configuración activa de end-4: sustituye su popup y guarda el original.
 - Siguen pendientes el resto de la integración activa con end-4, el aprendizaje automático de hábitos y el calendario.
 - Las pruebas de acciones usan carpetas temporales, API simulada y dobles de Hyprland, del llavero, de Gmail y de WhatsApp. No prueban el micrófono ni reorganizan el escritorio real.
+
+## Licencia
+
+Kore se distribuye bajo la [GNU GPL versión 3](LICENSE) (`GPL-3.0-only`), sin garantía. Las dependencias y los modelos de voz
+conservan sus propias licencias.
