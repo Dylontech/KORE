@@ -60,8 +60,10 @@ def create_app(provider) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app):
+        # Without return_exceptions, the first task to stop would cut short the cleanup of the others.
         background = asyncio.gather(store.assistant.scheduler.run(), store.assistant.watcher.run(),
-                                    store.assistant.initiative.run(), store.assistant.whatsapp.run())
+                                    store.assistant.initiative.run(), store.assistant.whatsapp.run(),
+                                    return_exceptions=True)
         try:
             yield
         finally:

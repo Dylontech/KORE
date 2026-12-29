@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import subprocess
@@ -5,6 +6,10 @@ import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from kore.api import create_app
+from kore.providers import FakeProvider
+from kore.scheduler import Scheduler
 
 
 def test_private_socket_survives_second_instance():
@@ -40,3 +45,19 @@ def check_daemon(tmp_path):
             server.wait(timeout=5)
         assert "mensaje privado" not in server.stderr.read()
     assert not path.exists()
+
+
+async def test_shutdown_waits_for_every_cleanup(monkeypatch):
+    cleaned = []
+
+    async def slow(_self):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0.1)
+            cleaned.append(True)
+    monkeypatch.setattr(Scheduler, "run", slow)
+    app = create_app(FakeProvider())
+    async with app.router.lifespan_context(app):
+        await asyncio.sleep(0.01)
+    assert cleaned
