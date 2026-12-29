@@ -44,7 +44,7 @@ lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muest
 
 ## Novedades
 
-El proyecto sigue en la versión 0.1.0 y aún no publica versiones: estos son los cambios del repositorio por fecha.
+La primera versión es la 0.1.0. Estos son sus cambios por fecha.
 
 **29 de diciembre de 2026**
 
