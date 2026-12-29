@@ -1,0 +1,108 @@
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def script(path, body):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def kore(tmp_path):
+    """A copy with a pretend environment, home and systemctl. Nothing real is touched."""
+    class Kore:
+        root, home, log = tmp_path / "copia de kore", tmp_path / "home", tmp_path / "log"
+        unit = home / ".config/systemd/user/kored.service"
+        panel = home / ".config/quickshell/kore"
+        launcher = home / ".local/bin/kore-panel"
+
+        def run(self, name, *options):
+            env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "HOME": str(self.home),
+                   "XDG_RUNTIME_DIR": str(tmp_path)}
+            return subprocess.run(["bash", str(self.root / name), *options], env=env, capture_output=True,
+                                  text=True, check=False)
+
+        def files(self):
+            return sorted(p for p in self.home.rglob("*") if p.is_symlink() or p.is_file())
+
+    (Kore.root / "ui/quickshell").mkdir(parents=True)
+    Kore.home.mkdir()
+    Kore.log.touch()
+    for name in ("install.sh", "uninstall.sh"):
+        shutil.copy(ROOT / name, Kore.root)
+    for name in ("systemctl", "qs"):
+        script(tmp_path / "bin" / name, f'echo "{name} $*" >> "{Kore.log}"')
+    script(Kore.root / ".venv/bin/python", f'echo "python $*" >> "{Kore.log}"')
+    script(Kore.root / ".venv/bin/korectl", "exit 0")
+    return Kore()
+
+
+def test_install_twice_and_uninstall(kore):
+    for _ in range(2):
+        result = kore.run("install.sh")
+        assert result.returncode == 0, result.stderr
+    assert kore.files() == sorted([kore.unit, kore.panel, kore.launcher])
+    assert f'ExecStart="{kore.root}/.venv/bin/kored"' in kore.unit.read_text()
+    assert kore.panel.resolve() == kore.root / "ui/quickshell"
+    assert "systemctl --user enable kored.service" in kore.log.read_text()
+
+    data = kore.home / ".local/share/kore/chats.sqlite3"
+    data.parent.mkdir(parents=True)
+    data.touch()
+    assert kore.run("uninstall.sh").returncode == 0
+    assert kore.files() == [data]
+    assert "systemctl --user disable --now kored.service" in kore.log.read_text()
+    assert (kore.root / ".venv").is_dir()
+
+
+def test_the_launcher_starts_the_real_panel(kore, tmp_path):
+    kore.run("install.sh")
+    script(tmp_path / "bin/qs", f'echo "$KORE_UI_MOCK $(command -v korectl) $*" >> "{kore.log}"; [ "$1" != ipc ]')
+    subprocess.run([str(kore.launcher)], env={"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin"}, check=True)
+    assert kore.log.read_text().splitlines()[-1] == f"0 {kore.root}/.venv/bin/korectl --no-duplicate --config kore"
+
+
+def test_files_of_the_user_come_back(kore):
+    for path in (kore.unit, kore.launcher):
+        path.parent.mkdir(parents=True)
+        path.write_text("mine\n")
+    for _ in range(2):
+        assert kore.run("install.sh").returncode == 0
+    assert "mine" not in kore.unit.read_text()
+    assert kore.run("uninstall.sh").returncode == 0
+    assert kore.files() == sorted([kore.unit, kore.launcher])
+    assert kore.unit.read_text() == kore.launcher.read_text() == "mine\n"
+
+
+def test_uninstall_keeps_what_it_did_not_install(kore, tmp_path):
+    kore.unit.parent.mkdir(parents=True)
+    kore.unit.write_text("mine\n")
+    kore.panel.parent.mkdir(parents=True)
+    kore.panel.symlink_to(tmp_path)
+    assert kore.run("uninstall.sh").returncode == 0
+    assert kore.files() == sorted([kore.unit, kore.panel])
+    assert kore.log.read_text() == ""
+
+
+def test_another_panel_stops_the_install_before_any_change(kore):
+    kore.panel.mkdir(parents=True)
+    assert kore.run("install.sh").returncode == 1
+    assert kore.files() == []
+    assert kore.log.read_text() == ""
+
+
+def test_a_failed_environment_leaves_the_session_alone(kore):
+    script(kore.root / ".venv/bin/python", "exit 1")
+    assert kore.run("install.sh").returncode != 0
+    assert kore.files() == []
+
+
+def test_unknown_option(kore):
+    assert kore.run("install.sh", "--nope").returncode == 2

@@ -15,9 +15,40 @@ El servicio, tus datos y la voz de Kore están en tu equipo. El chat y el dictad
 No escribe en la configuración activa de Hyprland y solo modifica end-4 si instalas el
 [dock de notificaciones](integrations/end4/README.md#dock-de-notificaciones), que se puede revertir.
 
+## Instalar
+
+Necesitas Linux con systemd de usuario, Python 3.11 o posterior y [Quickshell](https://quickshell.org/) para el panel.
+
+```bash
+git clone https://github.com/Dylontech/KORE.git
+cd KORE
+./install.sh
+```
+
+Después abre el panel con `~/.local/bin/kore-panel` y configura tu API en **⚙ → Chat**.
+
+| Opción | Añade | Requiere |
+|---|---|---|
+| `--voice` | «Oye Kore» y permisos por voz | PipeWire, `curl` y `unzip` |
+| `--tts` | [Respuestas en voz alta](#kore-responde-en-voz-alta) | PipeWire y `curl` |
+| `--whatsapp` | Puente de [WhatsApp](#whatsapp); lee antes su riesgo | Node 22.13 o posterior, `npm` y `qrencode` |
+| `--all` | Todo lo anterior | |
+
+Puedes repetir el instalador para añadir opciones. Fuera de la carpeta del proyecto solo crea el servicio
+`kored`, el lanzador `kore-panel` y un enlace al panel en `~/.config/quickshell/kore`; si ya tenías un servicio o
+lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muestra la línea para el atajo.
+
+- **Actualizar:** `git pull` y `./install.sh` con las mismas opciones. Reinicia el servicio; si el panel está abierto, ciérralo y ábrelo.
+- **Desinstalar:** `./uninstall.sh`. Conserva tus ajustes, claves, chats y modelos, y muestra dónde están.
+- Kore se ejecuta desde la carpeta clonada: desinstala antes de moverla o borrarla.
+
 ## Novedades
 
 El proyecto sigue en la versión 0.1.0 y aún no publica versiones: estos son los cambios del repositorio por fecha.
+
+**29 de diciembre de 2026**
+
+- **[Instalador y desinstalador](#instalar)**, con la voz y WhatsApp como opciones.
 
 **26 de diciembre de 2026**
 
@@ -167,6 +198,8 @@ genera la voz en tu equipo: ni el texto ni el audio salen a internet para hablar
 
 ### Preparar la voz en una instalación nueva
 
+`./install.sh --voice` hace estos pasos por ti. Para hacerlos a mano:
+
 Para dictar con **🎙** necesitas PipeWire con `pw-record`, una sesión
 activa verificable con `loginctl` y el servicio `kored`, pero puedes omitir los pasos
 de Vosk. Para «Oye Kore» y los permisos por voz instala también Vosk
@@ -212,7 +245,7 @@ ni lo activa automáticamente.
 
 ### Instalar la voz de Kore
 
-Requiere `pw-play`, de PipeWire. Piper tiene licencia GPL-3.0 y es una dependencia opcional.
+`./install.sh --tts` hace estos pasos por ti. Requiere `pw-play`, de PipeWire. Piper tiene licencia GPL-3.0 y es una dependencia opcional.
 
 ```bash
 .venv/bin/python -m pip install -c requirements-dev.lock -e '.[tts]'
@@ -436,11 +469,7 @@ Kore se vincula a tu cuenta como un dispositivo más, igual que WhatsApp Web.
 > [Baileys](https://github.com/WhiskeySockets/Baileys), una biblioteca no oficial contraria a sus términos.
 > WhatsApp podría bloquear tu número y no hay forma de garantizar lo contrario.
 
-1. Instala el puente. Necesitas Node 22.13 o posterior y `qrencode`:
-
-   ```bash
-   cd integrations/whatsapp && npm ci --ignore-scripts
-   ```
+1. Instala el puente con `./install.sh --whatsapp`. Necesitas Node 22.13 o posterior y `qrencode`.
 
 2. En **⚙ → WhatsApp** pulsa **Vincular** y escanea el código desde **WhatsApp → Dispositivos vinculados**.
    El historial reciente llega una sola vez, durante los primeros minutos.
@@ -639,4 +668,3 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 - El dock de notificaciones es opcional y sí cambia la configuración activa de end-4: sustituye su popup y guarda el original.
 - Siguen pendientes el resto de la integración activa con end-4, el aprendizaje automático de hábitos y el calendario.
 - Las pruebas de acciones usan carpetas temporales, API simulada y dobles de Hyprland, del llavero, de Gmail y de WhatsApp. No prueban el micrófono ni reorganizan el escritorio real.
-
