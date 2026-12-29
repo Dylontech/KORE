@@ -1,4 +1,4 @@
-# KORE 0.1.0
+# KORE 0.1.1
 
 ***K**eyword, **O**S & **R**outine **E**xecutor*
 
@@ -44,7 +44,14 @@ lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muest
 
 ## Novedades
 
-La primera versión es la 0.1.0. Estos son sus cambios por fecha.
+### 0.1.1
+
+- **Corrección:** al detener o reiniciar el servicio, Kore espera a que se cierren los avisos y el puente de WhatsApp.
+  Antes podía interrumpir ese cierre.
+
+### 0.1.0
+
+Es la primera versión. Estos son sus cambios por fecha.
 
 **29 de diciembre de 2026**
 
