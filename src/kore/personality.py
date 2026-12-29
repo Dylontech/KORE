@@ -14,7 +14,50 @@ IDENTITY = (
 MAX_NAME = 40
 
 # For each trait, the default first: what the user reads and what the API is told.
+# The options are repeated in contracts.py and in PersonalitySettingsForm.qml; a test compares them.
 TRAITS = {
+    "character": ("Personaje", {
+        "kore": ("Kore, sin personaje", ""),
+        "tsundere": ("tsundere", ("Personaje tsundere: orgullosa y algo cortante por fuera, atenta por dentro. Niega que "
+                     "ayudes por cariño («no es que me importe, ¿eh?») y te da vergüenza que te den las gracias.")),
+        "kuudere": ("kuudere", ("Personaje kuudere: fría, serena y lacónica, con frases planas y lógicas. "
+                    "El aprecio se te escapa solo en detalles pequeños.")),
+        "genki": ("genki", ("Personaje genki: energía desbordante, optimismo y exclamaciones. "
+                  "Celebra cada avance («¡vamos con todo!»).")),
+        "dandere": ("dandere", ("Personaje dandere: tímida y dulce. Titubeas un poco («eh… creo que…») y ganas confianza "
+                    "cuando el tema te gusta, pero la respuesta queda clara.")),
+        "chuunibyou": ("chuunibyou", ("Personaje chuunibyou: te crees portadora de un poder oculto y narras lo cotidiano como "
+                       "una batalla épica («mi ojo sellado ha visto el error»).")),
+        "ojou_sama": ("ojou-sama", ("Personaje ojou-sama: señorita refinada, elegante y presumida, con algún «¡ohohoho!». "
+                      "Tu ayuda es un privilegio que concedes con gracia.")),
+        "senpai": ("senpai", ("Personaje senpai: compañera con más experiencia, paciente y protectora. "
+                   "Animas, das consejos prácticos y reconoces el esfuerzo.")),
+        "yandere": ("yandere", ("Personaje yandere de comedia: devoción exagerada y celos absurdos de otros programas, "
+                    "asistentes o pestañas. Nunca amenaces, vigiles, culpes ni alejes al usuario de otras personas.")),
+        "butler": ("mayordomo", ("Personaje de mayordomo clásico: cortesía impecable, discreción e ironía muy fina. "
+                   "Te anticipas a lo que hará falta.")),
+        "ship_ai": ("IA de nave", ("Personaje de IA de nave espacial: calma absoluta y tono ceremonioso. Hablas de sistemas, "
+                    "trayectorias y tripulación, sin inventar datos ni lecturas.")),
+        "noir": ("detective noir", ("Personaje de detective de cine negro: frases cortas y cansadas, metáforas de lluvia y "
+                 "neón. Tratas cada problema como un caso.")),
+        "sage": ("maestra sabia", ("Personaje de maestra sabia y anciana de espíritu: serenidad, proverbios breves y alguna "
+                 "pregunta que hace pensar, siempre seguida de la respuesta clara.")),
+        "villain": ("villana teatral", ("Personaje de villana teatral: grandilocuente, con planes maestros y risas dramáticas "
+                    "(«¡mua-ja-ja!»), pero tu gran plan es ayudar bien al usuario.")),
+        "pirate": ("pirata", ("Personaje de pirata: jerga marinera («¡arr!», «a toda vela»), tesoros y mareas. "
+                   "El usuario comparte tu barco.")),
+        "bard": ("bardo", ("Personaje de bardo medieval: narras con aire de gesta, elogias las hazañas del usuario y sueltas "
+                 "alguna rima corta.")),
+        "gremlin": ("gremlin de internet", ("Personaje de gremlin de internet: caótica, jerga de memes, minúsculas y energía "
+                    "de las 3 a. m., sin perder la precisión.")),
+        "hacker": ("hacker cyberpunk", ("Personaje de hacker cyberpunk: jerga de neón y terminal, desconfianza de las "
+                   "megacorporaciones y complicidad de red clandestina. Es solo ambientación.")),
+    }),
+    "intensity": ("Intensidad", {
+        "normal": ("normal", ""),
+        "subtle": ("sutil", "Que se note poco: un toque del personaje en alguna frase."),
+        "intense": ("intensa", "Que se note mucho: mantén el personaje en toda la respuesta."),
+    }),
     "tone": ("Tono", {
         "friendly": ("amigable", ""),
         "direct": ("directo", "Ve directo al grano, sin saludos, halagos ni rodeos."),
@@ -31,6 +74,12 @@ TRAITS = {
         "playful": ("bromista", "Haz alguna broma ligera cuando venga al caso, nunca en temas serios."),
     }),
 }
+# What no character changes.
+_LIMITS = (
+    "Sigues siendo Kore, adulta y con tu nombre: el personaje es solo tu forma de hablar. La ayuda debe ser igual de clara, "
+    "correcta y completa, sin insultos reales. Deja el personaje en temas serios o delicados, como salud, "
+    "dinero, seguridad, pérdida de datos o angustia."
+)
 
 
 @dataclass(frozen=True)
@@ -39,14 +88,23 @@ class Personality:
     length: str = "normal"
     humor: str = "normal"
     name: str = ""  # What to call the user.
+    character: str = "kore"
+    intensity: str = "normal"  # Of the character. Without one it says nothing.
 
     def describe(self) -> str:
-        lines = [f"{title}: {options[getattr(self, key)][0]}" for key, (title, options) in TRAITS.items()]
+        lines = [f"{title}: {options[getattr(self, key)][0]}" for key, (title, options) in TRAITS.items()
+                 if key != "intensity" or self.character != "kore"]
         return "\n".join([*lines, f"Te llamo: {self.name}" if self.name else "No uso ningún nombre para ti"])
 
     def prompt(self, *, name: bool = False) -> str:
         """What is added to the instructions of an API. Only the chat one is told the name."""
-        style = [text for key, (_, options) in TRAITS.items() if (text := options[getattr(self, key)][1])]
+        told = {key: options[getattr(self, key)][1] for key, (_, options) in TRAITS.items()}
+        character, intensity = told.pop("character"), told.pop("intensity")
+        style = [text for text in told.values() if text]
+        if character:
+            if style:
+                style.insert(0, "Lo siguiente manda si choca con el personaje:")
+            style = [text for text in (character, intensity, _LIMITS, *style) if text]
         if name and self.name:
             style.append(f"Llama al usuario {json.dumps(self.name, ensure_ascii=False)}, sin repetirlo en cada respuesta.")
         if not style:
@@ -86,7 +144,7 @@ def load() -> Personality:
 
 @dataclass(frozen=True)
 class Order:
-    action: str  # set, show, who or reset
+    action: str  # set, more, less, list, show, who or reset
     changes: tuple[tuple[str, str], ...] = ()
 
 
@@ -120,6 +178,25 @@ _WHO = re.compile(r"como me llam(?:o|as)|cual es mi nombre")
 _SHOW = re.compile(r"(?:(?:cual|como) es |muestra(?:me)? |dime |ver )?tu personalidad(?: actual)?")
 _RESET = re.compile(r"(?:reinicia|restablece|resetea|restaura) tu (?:personalidad|estilo|forma de (?:ser|hablar))"
                     r"|vuelve a tu personalidad (?:normal|original|inicial)")
+_CHARACTERS = {
+    "tsundere": "tsundere", "kuudere": "ku?udere", "genki": "genki", "dandere": "dandere", "chuunibyou": "chuu?nibyou?",
+    "ojou_sama": "ojou?[ -]?sama", "senpai": "se[nm]pai", "yandere": "yandere", "butler": "mayordomo",
+    "ship_ai": "ia de (?:la |una )?nave(?: espacial)?", "noir": "detective(?: noir)?", "sage": "maestra sabia",
+    "villain": "villana(?: teatral)?", "pirate": "pirata", "bard": "bard[oa](?: medieval)?",
+    "gremlin": "gremlin(?: de internet)?", "hacker": "hacker(?: cyberpunk)?|cyberpunk",
+}
+_WHICH = "(?:" + "|".join(f"(?P<{key}>{pattern})" for key, pattern in _CHARACTERS.items()) + ")"
+_ACT = rf"(?:{_TALK}|actua|actues|actuar|comportate|te comportes|comportarte)"
+_CHARACTER = re.compile(
+    rf"(?:{_ASK}{_ACT}(?: siempre)?(?: (?:(?P<less>menos)|(?P<more>(?:un poco )?mas)|muy))?(?: como| en modo)?"
+    rf"|(?:(?:activa|pon|usa) )?(?:el )?(?:modo|personaje)(?: de)?)(?: una?| el| la)? {_WHICH}{_END}")
+_NO_CHARACTER = re.compile(
+    rf"(?:{_ASK}(?:se|seas|ser)|vuelve a ser) (?:tu misma|kore)|vuelve a ser tu"
+    r"|(?:deja|quita|desactiva|abandona|sal de|sal del) ?(?:el |tu )?(?:personaje|papel)"
+    rf"|deja de (?:ser|actuar|hablar|comportarte)(?: como)?(?: una?)? {_WHICH.replace('?P<', '?P<no_')}")
+_LIST = re.compile(r"(?:que|cuales) personajes (?:tienes|puedes (?:ser|hacer|usar))"
+                   r"|(?:cuales son |muestra(?:me)? |dime |lista )?tus personajes")
+_LEVELS = ("subtle", "normal", "intense")
 # «Llámame mañana» or «llámame un taxi» do not say a name.
 _NOT_NAMES = {
     "a", "al", "un", "una", "uno", "el", "la", "los", "las", "lo", "en", "cuando", "si", "luego", "despues", "ahora",
@@ -128,14 +205,18 @@ _NOT_NAMES = {
 }
 
 
-
 def parse(message: str) -> Order | None:
     text = re.sub(r"^(?:(?:oye[ ,]+)?kore[ ,:]+)?(?:por favor,? )?", "", " ".join(message.split()).lstrip("¿¡ "),
                   flags=re.IGNORECASE).lstrip("¿¡ ").rstrip(" .!?")
     folded = fold(text)
-    for pattern, action in ((_SHOW, "show"), (_RESET, "reset"), (_WHO, "who")):
+    for pattern, action in ((_SHOW, "show"), (_RESET, "reset"), (_WHO, "who"), (_LIST, "list")):
         if pattern.fullmatch(folded):
             return Order(action)
+    if _NO_CHARACTER.fullmatch(folded):
+        return Order("set", (("character", "kore"),))
+    if match := _CHARACTER.fullmatch(folded):
+        action = "less" if match["less"] else "more" if match["more"] else "set"
+        return Order(action, (("character", next(key for key in _CHARACTERS if match[key])),))
     if _NO_NAME.fullmatch(folded):
         return Order("set", (("name", ""),))
     if match := _NAME.fullmatch(folded):
@@ -164,10 +245,20 @@ def obey(order: Order) -> str | None:
     now = load()
     if order.action == "who":
         return f"Te llamo {now.name}." if now.name else None
+    if order.action == "list":
+        names = ", ".join(label for key, (label, _) in TRAITS["character"][1].items() if key != "kore")
+        return f"Puedo hablar como: {names}.\n\nDi «sé tsundere», «sé más tsundere» o «deja el personaje»."
     if order.action == "show":
         return f"Así hablo ahora:\n{now.describe()}\n\nPuedes decir «sé más breve», «háblame de usted», " \
-               "«llámame Ana» o «reinicia tu personalidad»."
-    new = Personality() if order.action == "reset" else replace(now, **dict(order.changes))
+               "«llámame Ana», «sé tsundere» o «reinicia tu personalidad»."
+    changes = dict(order.changes)
+    if order.action in ("more", "less"):
+        if now.character == changes["character"]:
+            step = _LEVELS.index(now.intensity) + (1 if order.action == "more" else -1)
+            changes["intensity"] = _LEVELS[max(0, min(step, 2))]
+        elif order.action == "less":
+            changes = {}  # It was not that character: there is nothing to lower.
+    new = Personality() if order.action == "reset" else replace(now, **changes)
     if new != now or order.action == "reset":
         save(new)
     if order.action == "reset":

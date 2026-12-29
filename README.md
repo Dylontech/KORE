@@ -21,7 +21,7 @@ El proyecto sigue en la versión 0.1.0 y aún no publica versiones: estos son lo
 
 **26 de diciembre de 2026**
 
-- **[Personalidad](#personalidad):** elige su tono, la extensión de sus respuestas, su humor y cómo te llama, en ⚙ → Estilo o
+- **[Personalidad](#personalidad):** elige un personaje (tsundere, pirata, mayordomo…), su tono, la extensión de sus respuestas, su humor y cómo te llama, en ⚙ → Estilo o
   diciendo «sé más breve». Es la misma con cualquier API y puedes verla y reiniciarla.
 - **[Memoria](#memoria):** guarda lo que le pides, también por proyecto. Puedes verlo, corregirlo y borrarlo por chat, por voz o en
   la ventana **Memoria**. Tu API de chat recibe solo los recuerdos relacionados con cada mensaje, y puedes desactivarlo.
@@ -358,7 +358,18 @@ Kore usa la misma identidad con cualquier API. Puedes ajustar cómo habla en **�
 
 - `sé más breve`, `responde con más detalle`, `háblame de usted`, `sé más directa` o `no hagas bromas`.
 - `llámame Ana`, `¿cómo me llamo?` u `olvida mi nombre`.
+- `sé tsundere`, `actúa como pirata`, `sé menos tsundere` o `deja el personaje`. Con `¿qué personajes tienes?` los lista.
 - `¿cuál es tu personalidad?` para verla y `reinicia tu personalidad` para volver al inicio, también sin nombre.
+
+**Personajes:**
+
+- Anime: tsundere, kuudere, genki, dandere, chuunibyou, ojou-sama, senpai y yandere (en comedia).
+- Cine y series: mayordomo, IA de nave, detective noir, maestra sabia y villana teatral.
+- Fantasía e internet: pirata, bardo, gremlin de internet y hacker cyberpunk.
+
+Cada uno puede ser sutil, normal o intenso. Kore sigue siendo Kore: solo cambia su forma de hablar, y se le pide dejar el
+personaje en temas serios. El tono, la extensión y el humor que elijas mandan sobre él: con «formal» y «sin bromas» se
+notará menos. El resultado depende del modelo que uses.
 
 El cambio se mantiene hasta que lo modifiques. Kore no aprende rasgos por su cuenta.
 

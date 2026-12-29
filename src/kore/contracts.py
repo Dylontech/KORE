@@ -161,6 +161,11 @@ class PersonalitySettings(StrictModel):
     length: Literal["normal", "short", "long"] = "normal"
     humor: Literal["normal", "none", "playful"] = "normal"
     name: str = Field("", max_length=200)
+    character: Literal[
+        "kore", "tsundere", "kuudere", "genki", "dandere", "chuunibyou", "ojou_sama", "senpai", "yandere", "butler",
+        "ship_ai", "noir", "sage", "villain", "pirate", "bard", "gremlin", "hacker",
+    ] = "kore"
+    intensity: Literal["normal", "subtle", "intense"] = "normal"
 
 
 class SettingsResponse(StrictModel):

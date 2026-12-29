@@ -642,6 +642,10 @@
                 check(settingsTabs.contentWidth <= 368)  // Every tab is in sight in a panel of the default width.
                 named(personalityForm, "userName").text = "Ana 2"
                 check(!settingsDialog.standardButton(Dialog.Ok).enabled)
+                check(!named(personalityForm, "intensity").visible)
+                personalityForm.change("character", "tsundere")
+                check(named(personalityForm, "intensity").visible && named(personalityForm, "characterHint").text.includes("importes"))
+                personalityForm.change("intensity", "intense")
                 personalityForm.change("tone", "formal")
                 personalityForm.change("length", "short")
                 named(personalityForm, "userName").text = "José Ñu"
@@ -652,14 +656,16 @@
                 break
             case 106:
                 check(!savingSettings && !errorMessage && personalitySettings.tone === "formal"
-                      && personalitySettings.length === "short" && personalitySettings.name === "Ana")
+                      && personalitySettings.length === "short" && personalitySettings.name === "Ana"
+                      && personalitySettings.character === "tsundere" && personalitySettings.intensity === "intense")
                 settingsDialog.open()
                 break
             case 107:
                 settingsTabs.itemAt(6).click()
                 check(named(personalityForm, "userName").text === "Ana" && personalityForm.values.tone === "formal")
                 findButton(personalityForm, "Restablecer").click()
-                check(!named(personalityForm, "userName").text && named(personalityForm, "tone").currentIndex === 0)
+                check(!named(personalityForm, "userName").text && named(personalityForm, "tone").currentIndex === 0
+                      && named(personalityForm, "character").currentIndex === 0 && !named(personalityForm, "intensity").visible)
                 settingsDialog.close()
                 memoryButton.click()
                 break

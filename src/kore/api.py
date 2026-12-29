@@ -214,7 +214,7 @@ def create_app(provider) -> FastAPI:
         if name is None:
             raise ProviderError("invalid_request", f"El nombre admite hasta {personality.MAX_NAME} letras, sin números.")
         try:
-            personality.save(personality.Personality(request.tone, request.length, request.humor, name))
+            personality.save(personality.Personality(**request.model_dump() | {"name": name}))
         except OSError as exc:
             raise HTTPException(500, {"code": "save_failed", "message": "No pude guardar la personalidad.", "retryable": True}) from exc
         return await get_settings()
