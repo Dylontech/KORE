@@ -50,6 +50,10 @@ la mano al auricular al escuchar y al mentón al pensar, levanta el índice al p
 las manos al hablar. Se ajustan en `gestures`; `Arms.js` calcula hombro, codo y muñeca. El
 pelo se mueve con la física del modelo (`HairPhysics.js`). La falda no, porque queda fuera del encuadre.
 
+`ToonMaterial.qml` y `OutlineMaterial.qml` pintan el brillo del pelo, las sombras y el contorno con
+los valores MToon del modelo, que `balsam` descarta y el conversor guarda en `avatar3d/Toon.js`. Si
+lo convertiste con una versión anterior, repite la conversión: sin ese archivo se usa el avatar de texto.
+
 El dibujo de caracteres está en `KoreArt.js`; para regenerarlo con otra imagen frontal
 (necesita ImageMagick):
 

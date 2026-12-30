@@ -30,10 +30,34 @@ def read_model(path):
     return data
 
 
-def hair_springs(data):
-    """Return the hair physics; the skirt is outside the panel's view."""
+def read_gltf(data):
     size = struct.unpack("<I", data[12:16])[0]
-    gltf = json.loads(data[20:20 + size])
+    return json.loads(data[20:20 + size])
+
+
+def toon_materials(gltf):
+    """Return the anime shading that balsam drops. The eyes and mouth stay without shadows."""
+    materials = {}
+    for material in gltf["materials"]:
+        toon = material.get("extensions", {}).get("VRMC_materials_mtoon")
+        if not toon or "_FACE" in material["name"] or "_EYE" in material["name"]:
+            continue
+        outlined = toon.get("outlineWidthMode", "none") != "none"
+        materials[material["name"]] = {
+            "base": material["pbrMetallicRoughness"].get("baseColorFactor", [1, 1, 1, 1])[:3],
+            "shade": toon.get("shadeColorFactor", [0, 0, 0]),
+            "shine": material.get("emissiveFactor", [0, 0, 0]),
+            "shift": toon.get("shadingShiftFactor", 0),
+            "toony": toon.get("shadingToonyFactor", 0.9),
+            "cutoff": material.get("alphaCutoff", 0.5) if material.get("alphaMode") == "MASK" else 0,
+            "outline": toon.get("outlineWidthFactor", 0) if outlined else 0,
+            "line": toon.get("outlineColorFactor", [0, 0, 0]),
+        }
+    return materials
+
+
+def hair_springs(gltf):
+    """Return the hair physics; the skirt is outside the panel's view."""
     nodes = gltf["nodes"]
     physics = gltf.get("extensions", {}).get("VRMC_springBone", {})
     chains, used = [], set()
@@ -74,8 +98,9 @@ def main():
         run = subprocess.run([balsam, "-o", result, source], capture_output=True, text=True, check=False)
         if not (result / "Kore.qml").is_file():
             sys.exit(f"balsam no pudo convertir el modelo (¿falta assimp?):\n{run.stdout}{run.stderr}")
-        (result / "Hair.js").write_text(
-            f".pragma library\nvar springs = {json.dumps(hair_springs(model))};\n")
+        gltf = read_gltf(model)
+        (result / "Hair.js").write_text(f".pragma library\nvar springs = {json.dumps(hair_springs(gltf))};\n")
+        (result / "Toon.js").write_text(f".pragma library\nvar materials = {json.dumps(toon_materials(gltf))};\n")
         shutil.rmtree(OUTPUT, ignore_errors=True)
         shutil.copytree(result, OUTPUT)
     print(f"Modelo listo en {OUTPUT}")

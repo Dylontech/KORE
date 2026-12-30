@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,21 @@ def test_avatar_layers_share_one_grid():
     for layer in layers:
         rows = [json.loads(row.strip().rstrip(",")) for row in layer.splitlines()]
         assert len(rows) == lines and {len(row) for row in rows} == {columns}
+
+
+def test_the_converter_keeps_the_shading_of_the_model():
+    convert = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tools/avatar3d.py"))["toon_materials"]
+
+    def material(name, **toon):
+        return {"name": name, "pbrMetallicRoughness": {}, "alphaMode": "MASK", "emissiveFactor": [1, 1, 1],
+                "extensions": {"VRMC_materials_mtoon": {"outlineWidthFactor": 0.001, **toon}}}
+
+    result = convert({"materials": [
+        material("Hair_HAIR", outlineWidthMode="none"), material("Coat", outlineWidthMode="worldCoordinates"),
+        material("Iris_00_EYE"), {"name": "Plain", "pbrMetallicRoughness": {}}]})
+    assert set(result) == {"Hair_HAIR", "Coat"}  # The eyes stay without shadows.
+    assert result["Hair_HAIR"]["outline"] == 0 and result["Coat"]["outline"] == 0.001
+    assert result["Hair_HAIR"]["shine"] == [1, 1, 1] and result["Coat"]["cutoff"] == 0.5
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node no instalado")

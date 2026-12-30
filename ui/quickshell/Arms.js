@@ -39,8 +39,8 @@ function reach(sign, shoulder, upper, fore, pose) {
     const flat = Vector.unit(Vector.add(palm, Vector.scaled(second, -Vector.dot(palm, second))))
     return {
         upper: frame(rest, [0, -sign, 0], first, hinge),
-        // The forearm takes half of the twist of the hand, as a real one does.
-        fore: frame(rest, [0, -sign, 0], second, Vector.add(hinge, Vector.scaled(flat, sign))),
+        // The forearm takes most of the twist of the hand, so the cuff follows it.
+        fore: frame(rest, [0, -sign, 0], second, Vector.add(hinge, Vector.scaled(flat, 3 * sign))),
         hand: frame(rest, [0, -1, 0], limited(pose.fingers, second), palm)
     }
 }
