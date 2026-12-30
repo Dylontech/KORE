@@ -1,6 +1,6 @@
 import pytest
 
-from kore import notify
+from kore import games, notify
 
 
 @pytest.fixture(autouse=True)
@@ -9,6 +9,8 @@ def isolated_user_files(tmp_path_factory, monkeypatch):
     home = tmp_path_factory.mktemp("user")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / "config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(home / "data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(home / "cache"))
+    monkeypatch.setattr(games, "_DIRECTORIES", ())  # Nor their installed games.
 
 
 @pytest.fixture(autouse=True)

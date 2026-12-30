@@ -80,10 +80,13 @@ QtObject {
     }
 
     property bool resting: false
+    property var games: ["Faro del Norte", "Carrera Lunar", "Reino de Papel"].map((name, i) => ({
+        id: "app:" + i, name, store: ["Steam", "Epic Games", "Linux"][i], cover: "", icon: ""
+    }))
     function room(payload) {
         if (payload.resting !== undefined) resting = payload.resting
         const day = 86400, now = Date.now() / 1000
-        return {ok: true, resting, routines: ["trabajo", "estudio"],
+        return {ok: true, resting, games, routines: ["trabajo", "estudio"],
                 reminders: [{id: 1, kind: "reminder", text: "Llamar a Ana", due: now + 3600, repeat: ""},
                             {id: 2, kind: "alarm", text: "", due: now + day, repeat: ""}],
                 projects: [...new Set(remembered.map(item => item.project).filter(Boolean))],

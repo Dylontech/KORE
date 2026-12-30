@@ -145,7 +145,9 @@ class WhatsAppMedia(StrictModel):
 
 
 class RoomRequest(StrictModel):
-    resting: StrictBool | None = None  # Without it, only read.
+    # Without these, only read.
+    resting: StrictBool | None = None
+    play: StrictStr | None = Field(default=None, max_length=300)  # The id of an installed game.
 
 
 class InitiativeSettings(StrictModel):

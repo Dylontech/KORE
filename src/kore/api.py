@@ -7,7 +7,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import deadlines, mail, memory, personality, room, whatsapp
+from . import deadlines, games, mail, memory, personality, room, whatsapp
+from .catalog import AppError
 from .config import (
     SpeechOutput,
     SpeechSettings,
@@ -375,6 +376,11 @@ def create_app(provider) -> FastAPI:
         initiative = store.assistant.initiative
         if request.resting is not None:
             initiative.set_resting(request.resting)
+        if request.play is not None:
+            try:
+                await asyncio.to_thread(games.play, request.play)
+            except AppError as exc:
+                raise ProviderError("app_error", str(exc)) from exc
         return {"ok": True, "resting": initiative.resting(), **await asyncio.to_thread(room.state)}
 
     @app.post("/v1/chat", response_model=ChatResponse)

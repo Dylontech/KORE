@@ -211,6 +211,13 @@
                 mock.memories({action: "add", text: "Usa SQLite", project: "Faro"})
                 buttons(roomPanel, "Librero")[0].click()
                 check(window.roomInfo.achievements.includes("memory"), "figura desbloqueada")
+                useSpot("game:app:1")
+                check(window.game === "app:1" && window.environment && buttons(roomPanel, "▶ Jugar").length === 1,
+                      "el primer clic saca el juego del estante")
+                buttons(roomPanel, "Reino de Papel")[0].click()
+                check(window.game === "app:2" && roomPanel.chosen.name === "Reino de Papel", "elegir de la lista")
+                showRoom({play: "app:2"}, {ok: false, error: {message: "No se pudo abrir"}})
+                check(window.environment && !window.startingGame && window.roomFailure === "No se pudo abrir", "un fallo no cierra la habitación")
                 buttons(roomPanel, "Faro")[0].click()
                 break
             case 30:
@@ -240,6 +247,13 @@
                 break
             case 37:
                 check(!window.visible && !window.environment && window.width === 420, "ocultar sale de pantalla completa")
+                window.visible = true
+                window.environment = true
+                useSpot("game:app:0")
+                check(window.spot === "shelf" && !window.game, "desde lejos solo se acerca al librero")
+                useSpot("game:app:0")
+                useSpot("game:app:0")
+                check(!window.environment && window.copyNotice === "Abriendo Faro del Norte.", "el segundo clic juega y vuelve al panel")
                 console.log("PANEL_OK")
                 Qt.quit()
             }

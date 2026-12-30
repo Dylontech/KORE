@@ -154,30 +154,51 @@ Window {
     property bool closetOpen: false
     property var roomInfo: ({reminders: [], routines: [], projects: [], achievements: [], resting: false})
     property string roomFailure: ""
+    property string game: ""  // The one taken from the shelf.
+    property bool startingGame: false
     readonly property bool typing: composer.activeFocus && composer.text !== ""
     function goTo(name) {
         spot = name
         spotOpen = name !== "room"
+        game = ""
         askRoom({})
+    }
+    function playGame(id) {
+        if (startingGame) return
+        startingGame = true
+        askRoom({play: id})
     }
     function useSpot(name) {  // A click on the room.
         if (name === "door") environment = false
         else if (name === "lamp" && spot === "bed") askRoom({resting: !roomInfo.resting})
+        else if (name.startsWith("game:") && spot === "shelf") {  // The first click takes it and the second one plays.
+            const id = name.slice(5)
+            spotOpen = true
+            if (game === id) playGame(id)
+            else game = id
+        }
         else if (name === "closet" && spot === "closet") closetOpen = !closetOpen
-        else goTo(name === "lamp" || name === "clock" ? "bed" : name)
+        else goTo(name === "lamp" || name === "clock" ? "bed" : name.startsWith("game:") ? "shelf" : name)
     }
     function askRoom(payload) {
-        if (useMock) showRoom(mock.room(payload))
+        if (useMock) showRoom(payload, mock.room(payload))
         else roomService.call("room", payload)
     }
-    function showRoom(data) {
+    function showRoom(request, data) {
+        if (request.play) startingGame = false
         const valid = data.ok && Array.isArray(data.achievements)  // A kored without the room answers something else.
         roomFailure = valid ? "" : data.error?.message || "No se pudo leer la habitación. Reinicia kored si acabas de actualizar Kore."
         if (!valid) return
         if (data.resting && !roomInfo.resting) voice.listening = false
         roomInfo = data
+        if (request.play && environment) {
+            const name = data.games?.find(item => item.id === request.play)?.name ?? "el juego"
+            environment = false  // A full screen window would cover the game. The chat stays.
+            copyNotice = "Abriendo " + name + "."
+            copyNoticeTimer.restart()
+        }
     }
-    Korectl { id: roomService; onFinished: (_request, data) => window.showRoom(data) }
+    Korectl { id: roomService; onFinished: (request, data) => window.showRoom(request.payload, data) }
     SystemClock { id: wallClock; precision: SystemClock.Minutes }
     Timer {  // The rest can end by itself.
         running: window.visible && window.roomInfo.resting
@@ -189,6 +210,7 @@ Window {
         spot = "room"
         spotOpen = false
         closetOpen = false
+        game = ""
         if (environment) askRoom({})
         visibility = environment ? Window.FullScreen : Window.Windowed
         placement.restart()
@@ -775,6 +797,8 @@ Window {
             resting: window.roomInfo.resting,
             closetOpen: window.closetOpen,
             unlocked: window.roomInfo.achievements,
+            games: window.roomInfo.games ?? [],
+            game: window.game,
             lines: window.roomInfo.reminders.map(item => roomPanel.describe(item)),
             clock: Qt.formatDateTime(wallClock.date, "HH:mm")
         })
@@ -809,6 +833,8 @@ Window {
         simulated: window.useMock
         info: window.roomInfo
         failure: window.roomFailure
+        game: window.game
+        starting: window.startingGame
         onWent: name => window.goTo(name)
         onClosed: window.spotOpen = false
         onClosetToggled: window.closetOpen = !window.closetOpen
@@ -820,6 +846,8 @@ Window {
         onAsked: text => window.runAction(text, true)
         onActionsRequested: actionsMenu.open()
         onRestRequested: resting => window.askRoom({resting})
+        onGameChosen: id => window.game = id
+        onGameStarted: id => window.playGame(id)
     }
 
     ColumnLayout {

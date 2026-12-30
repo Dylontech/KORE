@@ -52,6 +52,8 @@ class AppEntry:
     desktop: Path
     identity: tuple[int, int, int]
     wm_class: str = ""
+    categories: frozenset[str] = frozenset()
+    icon: str = ""
 
 
 class AppCatalog:
@@ -74,6 +76,8 @@ class AppCatalog:
                         self.entries[path.stem] = AppEntry(
                             name, entry.get("Name[es]", name), path, stamp,
                             entry.get("StartupWMClass", "").strip(),
+                            frozenset(filter(None, entry.get("Categories", "").split(";"))),
+                            entry.get("Icon", "").strip(),
                         )
                 except (OSError, configparser.Error, KeyError, ValueError, AppError):
                     continue

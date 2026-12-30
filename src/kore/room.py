@@ -1,8 +1,8 @@
-"""What Kore's room shows: pending things, routines, projects and the figures of the shelf."""
+"""What Kore's room shows: pending things, routines, projects, and the games and figures of the shelf."""
 import sqlite3
 import time
 
-from . import history, mail, memory, reminders, whatsapp, workflows
+from . import games, history, mail, memory, reminders, whatsapp, workflows
 from .catalog import AppError
 from .providers import ProviderError
 from .storage import data_path, private_database
@@ -39,6 +39,7 @@ def state() -> dict:
         "reminders": [{key: row[key] for key in ("id", "kind", "text", "due", "repeat")} for row in pending],
         "routines": routines,
         "projects": sorted({item.project for item in memories if item.project}, key=str.casefold),
+        "games": [title.public() for title in _read(games.installed, [])],
         "achievements": _achievements({
             "memory": memories, "reminder": _read(reminders.any_created, False), "routine": routines,
             "chat": _read(history.list_chats, []), "mail": _read(mail.account, None),

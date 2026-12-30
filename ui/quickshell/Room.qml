@@ -12,6 +12,8 @@ Node {
     property real daylight: 1
     property bool closetOpen: false
     property var unlocked: []  // Figures of the shelf.
+    property var games: []  // {id, name, store, cover, icon} of each installed game.
+    property string game: ""  // The chosen one.
     property var lines: []  // What the monitor shows.
     property string clock: ""
 
@@ -20,6 +22,28 @@ Node {
     readonly property color wood: "#d9b48a"
     readonly property color darkWood: "#a97f58"
     readonly property color led: colors.accent
+
+    // Two boards of the shelf: as many covers as fit and the others by their spine.
+    readonly property string gameList: JSON.stringify(games)  // Equal lists must not build the cases again.
+    readonly property var cases: arrange(JSON.parse(gameList))
+    function arrange(list) {
+        const cover = 20.6, spine = 3.4, board = 125, boards = [170, 129]
+        const place = covers => {
+            const placed = []
+            let row = 0, x = 0
+            for (let i = 0; i < list.length; i++) {
+                const width = i < covers ? cover : spine
+                if (x + width > board) { row++; x = 0 }
+                if (row === boards.length) break
+                placed.push({game: list[i], front: i < covers, x: x + width / 2 - board / 2, y: boards[row]})
+                x += width
+            }
+            return placed
+        }
+        let covers = list.length
+        while (covers && place(covers).length < list.length) covers--
+        return place(covers)  // The card has the ones that do not fit even like this.
+    }
 
     // The parent looks for "spot" from the object that was clicked.
     component Spot: Node { property string spot: "" }
@@ -161,7 +185,7 @@ Node {
         Ball { position: Qt.vector3d(10, 100, -36); size: Qt.vector3d(7, 7, 7); tint: "#5d6b66" }
     }
 
-    // Shelf with the memories and the figures
+    // Shelf with the games, the figures and the memories
     Spot {
         spot: "shelf"
         position: Qt.vector3d(-125, 0, -203)
@@ -169,16 +193,26 @@ Node {
         Repeater3D { model: [-65, 65]; Box { position: Qt.vector3d(modelData, 105, 0); size: Qt.vector3d(4, 210, 32); tint: room.wood; finish: wooden } }
         Repeater3D { model: 6; Box { position: Qt.vector3d(0, 4 + index * 41, 0); size: Qt.vector3d(130, 4, 32); tint: room.wood; finish: wooden } }
         Repeater3D {  // Books
-            model: 54
+            model: 36
             Box {
                 readonly property int row: Math.floor(index / 18)
                 readonly property real tall: 24 + (index * 7) % 9
                 visible: index % 18 < 15 || row === 0
-                position: Qt.vector3d(-57 + (index % 18) * 6.6, [6, 47, 170][row] + tall / 2, 2)
+                position: Qt.vector3d(-57 + (index % 18) * 6.6, [6, 47][row] + tall / 2, 2)
                 eulerRotation.z: index % 18 === 14 && row ? -9 : 0
                 size: Qt.vector3d(5.6, tall, 21)
                 finish: woven
                 tint: ["#2e8b62", "#e8d9b5", "#7d6bbd", "#31453f", "#d98c7a", "#9fc7b0", "#c7a15a"][(index * 5 + row) % 7]
+            }
+        }
+        Repeater3D {
+            model: room.cases
+            GameCase {
+                colors: room.colors
+                game: modelData.game
+                front: modelData.front
+                chosen: room.game === modelData.game.id
+                position: Qt.vector3d(modelData.x, modelData.y, 3)
             }
         }
         Repeater3D {  // Figures, as grey shapes until they are unlocked
@@ -186,7 +220,8 @@ Node {
             Node {
                 id: figure
                 readonly property bool own: room.unlocked.includes(modelData)
-                position: Qt.vector3d(-41 + index % 3 * 41, index < 3 ? 129 : 88, 3)
+                position: Qt.vector3d(-52 + index * 20.8, 88, 3)
+                scale: Qt.vector3d(0.9, 0.9, 0.9)
                 function paint(color) { return own ? color : "#6f665c" }
                 Round { y: 2; size: Qt.vector3d(20, 4, 20); tint: figure.paint("#f7f4ea") }
                 Loader3D { y: 5; sourceComponent: [book, bell, gear, bubble, letter, phone][index]; onLoaded: item.owner = figure }

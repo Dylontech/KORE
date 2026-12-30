@@ -84,7 +84,7 @@ mensaje, o haciendo clic en los muebles. **Esc** cierra primero la tarjeta de la
 | Zona | Qué hace |
 |---|---|
 | Clóset | Se abre y se cierra. La ropa llegará con la tienda. La puerta vuelve al panel. |
-| Librero | Abre los recuerdos, todos o por proyecto. Tiene seis figuras que se consiguen al usar Kore. |
+| Librero | Tiene tus juegos instalados, en cajas con su carátula. Abre los recuerdos, todos o por proyecto, y guarda seis figuras que se consiguen al usar Kore. |
 | Escritorio | Muestra tus pendientes, ejecuta rutinas y abre el menú de acciones. La ventana cambia de día a noche a las 7:00 y a las 19:00. |
 | Cama | Activa el descanso, muestra tus alarmas y crea otras. |
 
@@ -94,7 +94,21 @@ vuelve a encender solo.
 
 Las **figuras** se guardan en `assistant.sqlite3` solo con su nombre y fecha. No se pierden al borrar lo que las desbloqueó.
 
-Las paredes se eligen en **⚙ → Estilo**: verde pastel o blanco. Los muebles están en `Room.qml`, hechos con las formas básicas de
+**Juegos:** haz clic en una caja para sacarla y otra vez, o en **▶ Jugar**, para abrir el juego. Kore vuelve al panel para no taparlo
+y conserva el chat. Los últimos que jugaste en Steam van primero. Si no caben todas las carátulas, las demás cajas se ven de lomo,
+y la tarjeta tiene siempre la lista completa.
+
+| Origen | Qué aparece |
+|---|---|
+| Steam | Los juegos instalados en cualquiera de sus bibliotecas, sin Proton ni otros componentes. |
+| Epic Games | Los instalados con su launcher para Linux (`epic-games-launcher`). |
+| Sistema | Los programas de `/usr/share/applications` con la categoría de juego, sin tiendas ni emuladores. |
+
+No aparecen los juegos de Heroic, Lutris o Flatpak, ni los que se abren dentro de un emulador. Las carátulas son las que Steam y Epic ya guardaron en tu equipo:
+Kore no descarga nada. Sin carátula se ven el icono y el nombre. La lista está en `src/kore/games.py`; si aparece un programa de Steam que
+no es un juego, añade su número a `_NOT_GAMES`, en `src/kore/activity.py`.
+
+Las paredes se eligen en **⚙ → Estilo**: verde pastel o blanco. Los muebles están en `Room.qml` y las cajas en `GameCase.qml`, hechos con las formas básicas de
 Qt Quick 3D, y las tarjetas en `RoomPanel.qml`.
 
 La madera, el piso, las paredes y las telas usan materiales PBR (`SurfaceMaterial.qml`): color, mapa de normales, rugosidad y

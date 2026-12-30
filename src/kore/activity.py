@@ -12,7 +12,9 @@ from .apps import run_detached
 from .catalog import AppError, normalize
 from .desktop import SESSION_OVERRIDE_KEYS, launch_environment
 
-_NOT_GAMES = {"431960"}  # Wallpaper Engine is played every day, but nobody plays it.
+# Programs sold as games: Wallpaper Engine, VRoid Studio, SteamVR, Blender, Krita, Aseprite and OBS Studio.
+_NOT_GAMES = {"431960", "1486350", "250820", "365670", "1372280", "431730", "1905180"}
+_TOOLS = re.compile(r"Proton (?:\d|-|Experimental|Hotfix|Next|EasyAntiCheat|BattlEye)|Steam Linux Runtime|Steamworks Common")
 _INSTALLED = 4  # Bit of StateFlags.
 _PAIR = re.compile(r'^\s*"([^"]+)"\s+"((?:[^"\\]|\\.)*)"\s*$', re.MULTILINE)
 _LAUNCHING = (b"SteamLaunch", b"steam://rungameid/", b"steam://run/", b"-applaunch")
@@ -72,8 +74,12 @@ def session() -> dict[str, str]:
             if key in SESSION_OVERRIDE_KEYS and value and not value.startswith("$'") and len(value) <= 2048}
 
 
-def _steam() -> Path:
-    return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "Steam"
+def data_folder() -> Path:
+    return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share")
+
+
+def steam_folder() -> Path:
+    return data_folder() / "Steam"
 
 
 def _text(path: Path) -> str:
@@ -84,10 +90,10 @@ def _text(path: Path) -> str:
         return ""
 
 
-def recent_games(limit: int = 3) -> list[Game]:
-    """Installed games by last use. Proton and the runtimes never have one."""
-    folders = {_steam() / "steamapps"}
-    for key, value in _PAIR.findall(_text(_steam() / "steamapps/libraryfolders.vdf")):
+def installed_games() -> list[Game]:
+    """From every Steam library, by last use. "played" is 0 for a game that was never opened."""
+    folders = {steam_folder() / "steamapps"}
+    for key, value in _PAIR.findall(_text(steam_folder() / "steamapps/libraryfolders.vdf")):
         if key == "path":
             folders.add(Path(value.replace("\\\\", "\\")) / "steamapps")
     games = {}
@@ -96,10 +102,14 @@ def recent_games(limit: int = 3) -> list[Game]:
             data = dict(reversed(_PAIR.findall(_text(path))))  # The first of repeated keys wins.
             number, name = data.get("appid", ""), " ".join(data.get("name", "").split())
             played, state = data.get("LastPlayed", ""), data.get("StateFlags", "")
-            if (number.isdecimal() and name and number not in _NOT_GAMES and played.isdecimal() and int(played)
+            if (number.isdecimal() and name and number not in _NOT_GAMES and not _TOOLS.match(name)
                     and state.isdecimal() and int(state) & _INSTALLED):
-                games[number] = Game(number, name, int(played))
-    return sorted(games.values(), key=lambda game: -game.played)[:limit]
+                games[number] = Game(number, name, int(played) if played.isdecimal() else 0)
+    return sorted(games.values(), key=lambda game: -game.played)
+
+
+def recent_games(limit: int = 3) -> list[Game]:
+    return [game for game in installed_games() if game.played][:limit]
 
 
 def game_starting() -> bool:

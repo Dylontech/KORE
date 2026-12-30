@@ -14,6 +14,8 @@ Item {
     property bool simulated: false
     property var info: ({reminders: [], routines: [], projects: [], achievements: [], resting: false})
     property string failure: ""
+    property string game: ""  // Id of the chosen game.
+    property bool starting: false
 
     signal went(string spot)
     signal closed()
@@ -23,6 +25,8 @@ Item {
     signal asked(string text)
     signal actionsRequested()
     signal restRequested(bool resting)
+    signal gameChosen(string id)
+    signal gameStarted(string id)
 
     readonly property var spots: [["room", "Habitación"], ["closet", "Clóset"], ["shelf", "Librero"],
                                   ["desk", "Escritorio"], ["bed", "Cama"]]
@@ -31,6 +35,8 @@ Item {
         ["routine", "Engrane", "Guarda una rutina"], ["chat", "Burbuja", "Guarda un chat"],
         ["mail", "Sobre", "Conecta tu correo"], ["whatsapp", "Teléfono", "Vincula WhatsApp"]
     ]
+    readonly property var games: info.games ?? []  // An older kored does not send them.
+    readonly property var chosen: games.find(item => item.id === game) ?? null
     readonly property var alarms: info.reminders.filter(item => item.kind === "alarm")
 
     function when(due) {
@@ -92,7 +98,40 @@ Item {
                 }
                 ColumnLayout {
                     visible: panel.spot === "shelf"
-                    Heading { text: "Recuerdos" }
+                    Heading { text: "Juegos" }
+                    Note { visible: !panel.chosen && panel.games.length > 0; text: "Elige uno del estante o de esta lista." }
+                    Note { visible: !panel.games.length; text: "No encontré juegos instalados de Steam, de Epic Games ni del sistema." }
+                    Note {
+                        visible: !!panel.chosen
+                        text: panel.chosen ? panel.chosen.name + " · " + panel.chosen.store : ""
+                        color: panel.colors.text
+                        font.bold: true
+                    }
+                    NeonButton {
+                        objectName: "playButton"
+                        visible: !!panel.chosen
+                        enabled: !panel.starting
+                        highlighted: true
+                        text: panel.starting ? "Abriendo…" : "▶ Jugar"
+                        Accessible.name: "Jugar " + (panel.chosen?.name ?? "")
+                        onClicked: panel.gameStarted(panel.game)
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: panel.games
+                            NeonButton {
+                                required property var modelData
+                                width: Math.min(implicitWidth, content.width)
+                                highlighted: modelData.id === panel.game
+                                enabled: !panel.starting
+                                text: modelData.name
+                                onClicked: panel.gameChosen(modelData.id)
+                            }
+                        }
+                    }
+                    Heading { Layout.topMargin: 6; text: "Recuerdos" }
                     Flow {
                         Layout.fillWidth: true
                         spacing: 6

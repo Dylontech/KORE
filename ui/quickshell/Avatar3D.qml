@@ -12,7 +12,7 @@ Item {
     property string mood: "idle"
     property bool running: true
     property bool clear: false  // Nothing covers the top of the avatar.
-    property var room: null  // {white, night, resting, closetOpen, unlocked, lines, clock} for Room.qml, or null.
+    property var room: null  // {white, night, resting, closetOpen, unlocked, games, game, lines, clock} for Room.qml, or null.
     property string spot: "room"
     signal used(string spot)  // A click on something of the room.
     // Kore has no way of walking: she changes place while the picture fades out.
@@ -306,6 +306,8 @@ Item {
                 daylight: avatar.daylight
                 closetOpen: !!avatar.room?.closetOpen
                 unlocked: avatar.room?.unlocked ?? []
+                games: avatar.room?.games ?? []
+                game: avatar.room?.game ?? ""
                 lines: avatar.room?.lines ?? []
                 clock: avatar.room?.clock ?? ""
             }
