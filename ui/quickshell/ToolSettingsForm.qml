@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// What the chat API may look up by itself. Shown in the permissions tab.
+// What the chat API may look up by itself, and whether it may chain actions. Shown in the permissions tab.
 ColumnLayout {
     id: toolForm
     spacing: 6
@@ -14,7 +14,7 @@ ColumnLayout {
     ]
 
     function fill(saved) {
-        const next = {}
+        const next = {actions: saved?.actions === true}
         for (const [key] of sources) next[key] = saved?.[key] === true
         values = next
     }
@@ -38,6 +38,23 @@ ColumnLayout {
         text: "Lo que marques puede enviarse a tu API de chat cuando lo necesite para responder. Los títulos de las ventanas "
             + "pueden incluir datos privados. Solo consulta: no cambia nada. Los recuerdos requieren además "
             + "«Enviar a la API los relacionados», en Memoria."
+        textFormat: Text.PlainText
+        color: toolForm.colors.muted
+        wrapMode: Text.Wrap
+    }
+    CheckBox {
+        objectName: "tool-actions"
+        text: "Hacer tareas de varios pasos"
+        checked: toolForm.values.actions === true
+        onToggled: {
+            toolForm.values = Object.assign({}, toolForm.values, {actions: checked})
+            checked = Qt.binding(() => toolForm.values.actions === true)
+        }
+    }
+    Label {
+        Layout.fillWidth: true
+        text: "Kore podrá encadenar programas, ventanas, rutinas, archivos y comandos en una petición. Cada paso sigue el permiso "
+            + "de arriba. El resultado de cada paso y la salida de los comandos se envían a la API que hace la tarea."
         textFormat: Text.PlainText
         color: toolForm.colors.muted
         wrapMode: Text.Wrap

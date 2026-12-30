@@ -57,6 +57,8 @@ lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muest
   [un modelo con atuendos](ui/quickshell/README.md#habitación).
 - **[Consultas al responder](#consultas-al-responder):** Kore puede mirar tus recordatorios, recuerdos, rutinas y ventanas para contestar, y combinar
   varias consultas. Viene desactivado y eliges cada fuente en **⚙ → Permisos**.
+- **[Tareas de varios pasos](#tareas-de-varios-pasos):** Kore encadena programas, ventanas, rutinas, archivos y comandos en una sola petición, y usa
+  el resultado de cada paso para el siguiente. Viene desactivado y mantiene los permisos.
 - **Detener:** mientras Kore piensa, el botón **Detener** corta la espera. No interrumpe una acción que ya autorizaste.
 - **Menú de acciones:** el botón **+** sustituye a **Web**. Reúne búsquedas, programas, comandos, recordatorios, recuerdos,
   WhatsApp, correo y archivos. Los permisos no cambian.
@@ -312,7 +314,7 @@ no cambia el proveedor ni las políticas de retención de una API externa.
 Selecciona el proveedor en el panel. **Todas las conversaciones** se envían a esa API sin
 pedir permiso cada vez, y las solicitudes de archivos, código, cambios del sistema o tareas complejas van a la
 API avanzada si configuraste una. Con el mensaje van los recuerdos relacionados, si no lo
-desactivas en [Memoria](#memoria), y lo que Kore consulte si activas las [consultas al responder](#consultas-al-responder). No incluyas secretos. Kore sí pide autorización antes
+desactivas en [Memoria](#memoria), y lo que Kore consulte si activas las [consultas al responder](#consultas-al-responder) o las [tareas de varios pasos](#tareas-de-varios-pasos). No incluyas secretos. Kore sí pide autorización antes
 de cambiar archivos, abrir aplicaciones, cerrar o mover ventanas, ejecutar comandos o guardar
 rutinas, salvo que actives el modo siguiente.
 
@@ -327,15 +329,32 @@ En **⚙ → Permisos** eliges qué puede consultar Kore por su cuenta para cont
 | Rutinas | Sus nombres y pasos. |
 | Ventanas abiertas | Programa, título y escritorio. **Los títulos pueden incluir datos privados**, como el asunto de un correo o el nombre de un archivo. |
 
-- **Solo lee.** No abre, cambia ni envía nada. Las acciones siguen los permisos de siempre.
-- **Tiene límites:** cuatro peticiones a la API y ocho consultas por mensaje, con 6000 caracteres por consulta.
+- **Solo lee.** No abre, cambia ni envía nada. Para actuar están las [tareas de varios pasos](#tareas-de-varios-pasos).
+- **Tiene límites:** cuatro peticiones a la API (diez en una tarea) y ocho consultas por mensaje, con 6000 caracteres por consulta.
 - **Lo ves:** debajo de la respuesta aparece qué consultó. Esas respuestas solo se leen en voz alta si permites leer datos privados.
 - **Al desactivar una fuente**, las respuestas que la usaron dejan de enviarse como contexto, también en los chats guardados. Lo que la API
   ya recibió no se puede retirar.
 
 El modelo debe admitir herramientas (*function calling*). Si la API rechaza la petición, Kore repite el mensaje sin ellas. No se
-usan en las órdenes que Kore reconoce por sí misma, en las búsquedas web ni en las tareas que van a la API avanzada. El correo y
+usan en las órdenes que Kore reconoce por sí misma, en las búsquedas web ni en lo que va a una API avanzada distinta de la del chat. El correo y
 WhatsApp no se pueden consultar así. Los ajustes se guardan en `$XDG_CONFIG_HOME/kore/tools.toml`; si no se puede leer, no se consulta nada.
+
+### Tareas de varios pasos
+
+Marca **Hacer tareas de varios pasos** en **⚙ → Permisos** para pedir cosas como «abre kitty, pásala al escritorio 2 y baja el volumen».
+Kore puede abrir programas, cerrar y mover ventanas, ejecutar tus rutinas, cambiar archivos y ejecutar comandos, hasta seis acciones por
+petición. No puede enviar mensajes, leer correo, crear recordatorios ni guardar rutinas de esta forma.
+
+- **Permisos:** cada paso pide autorización por separado e indica qué se hizo antes. Si cancelas uno, la tarea termina ahí.
+- **Con «solo para sudo»**, los pasos se ejecutan sin preguntar. Pero si el modelo ya leyó títulos de ventanas o la salida de un comando, Kore
+  vuelve a pedir permiso para comandos y archivos: ese texto puede ser de otra persona y contener órdenes.
+- **Qué sale de tu equipo:** el resultado de cada paso y **la salida de los comandos**, hasta 4000 caracteres, van a la API que hace la tarea.
+  Es la avanzada para archivos, código y sistema, si configuraste una, y la del chat para lo demás.
+- **Al terminar**, la respuesta incluye la lista de pasos realizados, tomada de su resultado y no de lo que diga el modelo.
+- **Si algo falla o pulsas Detener**, los pasos hechos no se deshacen ni se repiten al reintentar.
+
+Las órdenes sencillas, como «abre Steam», se siguen resolviendo en tu equipo sin usar la API. Por voz, una frase que empiece por «abre» y
+combine otra cosa todavía puede hacer que Kore pregunte a qué aplicación te refieres.
 
 ### Pedir autorización solo para sudo
 
@@ -359,7 +378,7 @@ comando df -h» o «actualiza el sistema». La API avanzada propone un comando d
 - Con sudo, tras aprobar el comando, `pkexec` pide la contraseña en el diálogo del escritorio.
   Kore no la recibe. Necesitas un agente polkit activo (end-4 incluye uno).
 - No hay terminal interactiva. La respuesta muestra el código de salida y el final de la salida,
-  que no se envía a la API. Si tarda más de 45 s, sigue en segundo plano y Kore indica dónde queda su registro.
+  que no se envía a la API salvo en una [tarea de varios pasos](#tareas-de-varios-pasos). Si tarda más de 45 s, sigue en segundo plano y Kore indica dónde queda su registro.
 
 ### Buscar en internet
 

@@ -224,6 +224,16 @@ def launch_for(app: AppEntry, new_window: bool = False) -> Launch:
     return Launch(app.name, app.desktop, app.identity, new_window, command)
 
 
+def launch_named(names: list[str]) -> Launch | LaunchGroup:
+    """Applications by the names of the menu. An unknown or ambiguous one opens nothing."""
+    if not 1 <= len(names) <= MAX_LAUNCHES:
+        raise AppError(f"Puedes abrir de 1 a {MAX_LAUNCHES} aplicaciones por solicitud.")
+    catalog = system_catalog()
+    found = {app.desktop: app for app in (_resolve(catalog, normalize(name), voice=False) for name in names)}
+    launches = tuple(launch_for(app) for app in found.values())
+    return launches[0] if len(launches) == 1 else LaunchGroup(launches)
+
+
 def resolve_app_answer(catalog: AppCatalog, answer: str) -> AppEntry | None:
     """Resolve the answer to a clarification, or None if it is not an application."""
     target = normalize(answer).strip("¿?¡!., ")

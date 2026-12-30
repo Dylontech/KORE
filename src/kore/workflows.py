@@ -38,7 +38,7 @@ class Workflow(BaseModel):
         return "\n".join(f"{i}. {step.summary()}" for i, step in enumerate(self.steps, 1))
 
     def describe(self) -> tuple[str, str]:
-        return f"¿Ejecutar ahora la rutina dictada «{self.name}»?", self.preview()
+        return f"¿Ejecutar ahora la rutina «{self.name}»?", self.preview()
 
     def fingerprint(self) -> str:
         # Detect accidental changes to the reviewed plan, not attacks by the account owner.
@@ -111,6 +111,13 @@ def _load() -> dict[str, Workflow]:
 def previews() -> dict[str, str]:
     """The steps of each authorized routine, by name."""
     return {name: routine.preview() for name, routine in _load().items()}
+
+
+def authorized(name: str) -> Workflow:
+    routine = _load().get(normalize(name))
+    if not routine:
+        raise AppError("Esa rutina no está autorizada. Consulta «mis rutinas».")
+    return routine
 
 
 @dataclass(frozen=True)
@@ -192,8 +199,6 @@ async def parse_workflow(message: str, *, voice: bool) -> RoutineChange | Workfl
         return RoutineChange(await _prepare(name.strip(), actions, voice), revoke=False)
     if match := re.fullmatch(rf"(ejecuta|olvida) (?:la )?rutina ({_NAME})", text):
         operation, name = match.groups()
-        workflow = (await asyncio.to_thread(_load)).get(name)
-        if not workflow:
-            raise AppError("Esa rutina no está autorizada. Consulta «mis rutinas».")
+        workflow = await asyncio.to_thread(authorized, name)
         return RoutineChange(workflow, revoke=True) if operation == "olvida" else workflow
     raise AppError("Ejemplo: guarda rutina trabajo: ve al escritorio 2; abre la terminal")

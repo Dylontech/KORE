@@ -1,9 +1,7 @@
 import asyncio
-import errno
 import secrets
 import time
 from collections import OrderedDict
-from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -21,9 +19,9 @@ from .apps import (
 from .assistant import Assistant
 from .catalog import normalize
 from .commands import CommandAction, parse_command
-from .config import API_TIMEOUT, load_memory_sharing
+from .config import API_TIMEOUT, TASK_TIMEOUT, load_memory_sharing
 from .contracts import ChatsRequest
-from .files import FileError, Proposal, parse_action
+from .files import Proposal, file_errors, parse_action
 from .hyprland import DesktopStep, WindowStep, parse_desktop
 from .observability import execution_event
 from .policy import Capability
@@ -32,12 +30,30 @@ from .providers import (
     SYSTEM_PROMPT,
     ExternalProvider,
     ProviderError,
+    RejectedError,
     RoutedProvider,
 )
 from .web import search_query, web_search
 from .whatsapp import SendMessage
 from .whatsapp_commands import Compose
 from .workflows import RoutineChange, Workflow, parse_workflow
+
+_ACTION_TIME = 100  # Seconds a step may need: a command waits 45 and several launches a bit more.
+
+
+@dataclass
+class Job:
+    """A message the API is answering with tools, and what later turns must know about it."""
+    task: tools.Task
+    shared: bool  # The API is the one of the chat.
+    used: frozenset = frozenset()
+    sources: frozenset = frozenset()
+    found: list = field(default_factory=list)
+
+    @property
+    def untrusted(self) -> bool:
+        """The API has read text that others may have written: it must not run a command alone."""
+        return self.task.untrusted or bool(self.sources & {"windows", "actions"})
 
 
 @dataclass(frozen=True)
@@ -52,6 +68,7 @@ class Approval:
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
     desktop_session: dict[str, str] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)  # Learned only after approval.
+    job: Job | None = field(default=None, repr=False, compare=False)  # Continues after the decision.
 
     def __post_init__(self):
         if (self.local_action is None) == (self.proposal is None):
@@ -88,31 +105,17 @@ class Approval:
 
     def describe(self) -> tuple[str, str]:
         if self.local_action:
-            return self.local_action.describe()
-        assert self.proposal is not None
-        return f"Propuesta de {self.model}. ¿Autorizas este cambio local?", self.proposal.preview()
-
-
-@contextmanager
-def _file_errors():
-    try:
-        yield
-    except FileError as exc:
-        raise ProviderError("file_error", str(exc)) from exc
-    except UnicodeError as exc:
-        raise ProviderError("file_error", "El texto no tiene una codificación UTF-8 válida.") from exc
-    except OSError as exc:
-        message = {
-            errno.ENOENT: "No se encontró la carpeta de trabajo o la ruta cambió.",
-            errno.EACCES: "No tengo permisos de acceso en esa ubicación.",
-            errno.EPERM: "El sistema no permite esta operación.",
-            errno.EROFS: "La ubicación es de solo lectura.",
-            errno.ENOSPC: "No hay suficiente espacio disponible.",
-            errno.ENAMETOOLONG: "El nombre o la ruta son demasiado largos.",
-            errno.EXDEV: "No se puede mover entre sistemas de archivos distintos.",
-            errno.EEXIST: "El destino ya existe. Elige otro nombre.",
-        }.get(exc.errno, f"No se pudo completar la operación (error del sistema: {exc.errno}).")
-        raise ProviderError("file_error", message) from exc
+            reason, scope = self.local_action.describe()
+        else:
+            assert self.proposal is not None
+            reason, scope = f"Propuesta de {self.model}. ¿Autorizas este cambio local?", self.proposal.preview()
+        if self.job:
+            scope += f"\n\nPaso {len(self.job.task.done) + 1} de una tarea que propone {self.model}."
+            if self.kind == "command":
+                scope += " La salida del comando se enviará a esa API para continuar."
+            if self.job.task.done:
+                scope += "\n\nAntes:\n" + "\n".join(f"- {line}" for line in self.job.task.done)
+        return reason, scope
 
 
 @dataclass(frozen=True)
@@ -190,7 +193,7 @@ class ConversationStore:
             if request.source_id:
                 self.sessions.pop(request.source_id, None)
             if request.chat_id in self.sessions:
-                self.sessions[request.chat_id].pending = None
+                self._drop(request.chat_id, self.sessions[request.chat_id])
                 self.sessions[request.chat_id].pending_alias = None
             return {}
         chat_id = request.source_id if request.action == "create" else request.chat_id
@@ -219,7 +222,7 @@ class ConversationStore:
             return {"chat_id": chat_id}
         elif session:
             # Opening a transcript never revives a pending permission.
-            session.pending = None
+            self._drop(chat_id, session)
             session.pending_alias = None
         return history.open_chat(chat_id)
 
@@ -302,10 +305,15 @@ class ConversationStore:
             return turn.result
         if session.lock.locked():
             raise ProviderError("busy", "La sesión ya está procesando una solicitud.")
+        deadline = asyncio.get_running_loop().time() + TASK_TIMEOUT
         async with session.lock:
             pending = session.pending
-            if pending and pending.expires <= time.monotonic():
-                session.pending = pending = None
+            if pending and (pending.expires <= time.monotonic()
+                            or (pending.request_id != request_id and not (decision or approval_id))):
+                self._drop(session_id, session)
+                pending = None
+                if request_id in session.results and session.results[request_id].message == message:
+                    return session.results[request_id].result  # Its first steps already ran.
             if pending and pending.request_id == request_id and pending.message != message:
                 raise ProviderError("request_conflict", "El mensaje de la solicitud cambió.")
 
@@ -315,14 +323,28 @@ class ConversationStore:
                         or answer not in {key for key, _ in asked.options}):
                     raise ProviderError("approval_invalid", "La pregunta ya no está vigente. Repite tu petición.")
 
-            conversational = not (decision or approval_id)
             private, turn = False, None
-            if not conversational:
+            if decision or approval_id:
                 if not pending or not pending.matches(request_id, message, decision, approval_id):
                     raise ProviderError("approval_invalid", "Autorización inválida o vencida. Vuelve a solicitarla.")
                 session.pending = None
                 private = pending.kind in {"command", "message"} and decision != "cancel"
-                if decision == "cancel":
+                if decision == "cancel" and pending.job and pending.job.task.done:
+                    turn = self._partial(message, pending.job, "Cancelaste el siguiente paso.")
+                    result = turn.result
+                elif decision != "cancel" and pending.job:
+                    await self._perform(pending)
+                    if self.sessions.get(session_id) is not session:
+                        raise ProviderError("approval_invalid", "La sesión cambió.")
+                    turn = await self._continue(session, request_id, message, pending.job,
+                                                pending.desktop_session, deadline)
+                    if self.sessions.get(session_id) is not session:
+                        raise ProviderError("approval_invalid", "La sesión cambió.")
+                    if isinstance(turn, Approval):
+                        session.pending = turn
+                        return turn
+                    result = turn.result
+                elif decision == "cancel":
                     result = ("Solicitud cancelada. No hice cambios.", "neutral", self.provider.name)
                 else:
                     with execution_event(request_id, pending.kind):
@@ -347,34 +369,43 @@ class ConversationStore:
                     result = await self._answer_alias(session, question, request_id, message, answer)
                 if result is None:
                     result = await self._route(
-                        session_id, session, request_id, message, context, voice, desktop_session or {},
+                        session_id, session, request_id, message, context, voice, desktop_session or {}, deadline,
                     )
                 if isinstance(result, Approval):
                     if self.sessions.get(session_id) is not session:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
-                    if not self.sudo_only or result.needs_consent:
+                    if not self.sudo_only or result.needs_consent or result.job:  # A task already decided to ask.
                         session.pending = result
                         return result
                     with execution_event(request_id, result.kind):
                         result = Turn(message, await self._approved(result), False, result.kind == "command")
                 turn, result = result, result.result
-                conversational, private = turn.conversational, turn.private
 
-            turn = turn or Turn(message, result, conversational, private)
-            if session_id.startswith("saved-") and self.sessions.get(session_id) is session:
-                key = history.context_key(self.provider) if conversational else None
-                try:
-                    history.append(session_id, request_id, message, result[0], session.resume_after, key,
-                                   turn.memories, turn.sources)
-                    if session.resume_after is not None:
-                        session.results = self._saved_turns(session_id)
-                except ProviderError as exc:
-                    # An approved action may already have run. Never suggest retrying it.
-                    result = (result[0] + "\n\n" + exc.message, result[1], result[2])
-            session.results[request_id] = replace(turn, result=result)
-            if len(session.results) > 10:
-                session.results.popitem(last=False)
-            return result
+            return self._record(session_id, session, request_id, turn or Turn(message, result, False, private))
+
+    def _record(self, session_id, session, request_id, turn: Turn) -> tuple[str, str, str]:
+        result = turn.result
+        if session_id.startswith("saved-") and self.sessions.get(session_id) is session:
+            key = history.context_key(self.provider) if turn.conversational else None
+            try:
+                history.append(session_id, request_id, turn.message, result[0], session.resume_after, key,
+                               turn.memories, turn.sources)
+                if session.resume_after is not None:
+                    session.results = self._saved_turns(session_id)
+            except ProviderError as exc:
+                # An approved action may already have run. Never suggest retrying it.
+                result = (result[0] + "\n\n" + exc.message, result[1], result[2])
+        session.results[request_id] = replace(turn, result=result)
+        if len(session.results) > 10:
+            session.results.popitem(last=False)
+        return result
+
+    def _drop(self, session_id, session) -> None:
+        """Forget a pending permission. The steps before it are kept, so that a retry cannot repeat them."""
+        pending, session.pending = session.pending, None
+        if pending and pending.job and pending.job.task.done:
+            self._record(session_id, session, pending.request_id,
+                         self._partial(pending.message, pending.job, "El siguiente paso se quedó sin autorizar."))
 
     @staticmethod
     def _ask_app(term, message, desktop_session, request_id, catalog, aliases=None) -> AliasQuestion:
@@ -420,7 +451,7 @@ class ConversationStore:
         )
 
     async def _route(self, session_id, session, request_id, message, context, voice,
-                     desktop_session) -> Turn | Approval:
+                     desktop_session, deadline) -> Turn | Approval:
         # First: «busca correos» is not a web search and «programa una alarma» is not code.
         reply = await self.assistant.handle(session.memo, message, voice=voice)
         if isinstance(reply, SendMessage):
@@ -430,16 +461,22 @@ class ConversationStore:
             return Turn(message, ("Te pregunto en voz alta.", "neutral", self.provider.name), False, True, True)
         if reply is not None:
             return Turn(message, (reply, "neutral", self.provider.name), False, True)
+        api = getattr(self.provider, "chat", None)
+        allowed = await asyncio.to_thread(tools.enabled) if isinstance(api, ExternalProvider) else ()
         if isinstance(self.provider, RoutedProvider):
             query = search_query(message)
             if query:
-                api = self.provider.require_external()
+                searcher = self.provider.require_external()
                 with execution_event(request_id, "search"):
                     # Search output is display-only: never pass it through the file action parser.
-                    answer = await self._wait(session, request_id, web_search(api, query))
-                return Turn(message, (answer, "neutral", api.name), False)
+                    answer = await self._wait(session, request_id, web_search(searcher, query))
+                return Turn(message, (answer, "neutral", searcher.name), False)
             try:
-                action = await parse_workflow(message, voice=voice) or parse_desktop(message)
+                action = await parse_workflow(message, voice=voice)
+            except AppError as exc:
+                raise ProviderError("app_error", str(exc)) from exc
+            try:
+                action = action or parse_desktop(message)
                 if not action:
                     try:
                         action = await parse_launch(message, voice=voice)
@@ -450,7 +487,9 @@ class ConversationStore:
                         )
                         return Turn(message, (str(exc), "neutral", self.provider.name), False)
             except AppError as exc:
-                raise ProviderError("app_error", str(exc)) from exc
+                # «Abre Steam y baja el volumen» is more than one local order.
+                if "actions" not in allowed:
+                    raise ProviderError("app_error", str(exc)) from exc
             if self.sessions.get(session_id) is not session:
                 raise ProviderError("approval_invalid", "La sesión cambió.")
             if isinstance(action, str):  # Local routine listing, never context for the model.
@@ -466,31 +505,103 @@ class ConversationStore:
                     request_id, message, local_action=action, desktop_session=desktop_session,
                 )
             planner = self.provider.planner(message)
+            if planner and "actions" in allowed:
+                try:
+                    return await self._start(session, request_id, message, context, desktop_session, deadline,
+                                             planner, allowed)
+                except RejectedError:
+                    pass  # A model without tools still proposes one operation.
             if planner:
                 with execution_event(request_id, "advanced"):
                     return await self._advanced(session, planner, context, request_id, message, desktop_session)
-        turns, used, sources = await asyncio.to_thread(self._turns, context)
         found = await asyncio.to_thread(self._related, message)
-        extra = {}
-        if (isinstance(getattr(self.provider, "chat", None), ExternalProvider)
-                and (added := personality.load().prompt(name=True) + (memory.prompt(found) if found else ""))):
-            extra = {"prompt": SYSTEM_PROMPT + added}
-        turns = [*turns, {"role": "user", "content": message}]
-        api, consulted = getattr(self.provider, "chat", None), ()
-        allowed = await asyncio.to_thread(tools.enabled) if isinstance(api, ExternalProvider) else ()
+        added = ""
+        if isinstance(api, ExternalProvider):
+            added = personality.load().prompt(name=True) + (memory.prompt(found) if found else "")
         if allowed:
-            result = await self._wait(session, request_id, tools.answer(
-                api, turns, allowed, prompt=extra.get("prompt", SYSTEM_PROMPT), request_id=request_id,
-                session_environment=desktop_session))
-            reply, emotion, consulted = result.text, "neutral", result.consulted
-            found = [*found, *(item for item in result.memories if item not in found)]
-        else:
-            reply, emotion = await self._wait(session, request_id, self.provider.complete(turns, **extra))
-        # The memories are tracked one by one: a source would drop answers that are still valid.
-        sources |= set(consulted) - {"memories"}
+            try:
+                return await self._start(session, request_id, message, context, desktop_session, deadline,
+                                         api, allowed, added, found)
+            except RejectedError:
+                pass  # Not every model accepts tools: the chat must still answer.
+        turns, used, sources = await asyncio.to_thread(self._turns, context)
+        extra = {"prompt": SYSTEM_PROMPT + added} if added else {}
+        reply, emotion = await self._wait(session, request_id, self.provider.complete(
+            [*turns, {"role": "user", "content": message}], **extra))
         return Turn(message, (reply, emotion, self.provider.name), True, bool(found or sources),
                     memories=used | {(item.id, item.updated) for item in found},
-                    shared=tuple(item.id for item in found), sources=sources, consulted=consulted)
+                    shared=tuple(item.id for item in found), sources=sources)
+
+    async def _start(self, session, request_id, message, context, desktop_session, deadline,
+                     api, allowed, added=None, found=()) -> Turn | Approval:
+        """Answer with tools. Raises RejectedError only when the API refused them and nothing was done."""
+        chat = self.provider.chat
+        # A different API only receives this message: no conversation and nothing to look up.
+        shared = (chat.name, getattr(chat, "url", None)) == (api.name, api.url)
+        turns, used, sources = [], frozenset(), frozenset()
+        if shared:
+            turns, used, sources = await asyncio.to_thread(self._turns, context)
+        else:
+            allowed = ("actions",)
+        if added is None:
+            added = personality.load().prompt()
+        task = tools.Task(api, [*turns, {"role": "user", "content": message}], allowed, added,
+                          request_id, desktop_session)
+        return await self._continue(session, request_id, message, Job(task, shared, used, sources, list(found)),
+                                    desktop_session, deadline)
+
+    async def _continue(self, session, request_id, message, job, desktop_session, deadline) -> Turn | Approval:
+        """Work until the API answers or a step needs permission."""
+        task, clock = job.task, asyncio.get_running_loop().time
+        while True:
+            try:
+                step = await self._wait(session, request_id, task.advance(),
+                                        limit=min(API_TIMEOUT, deadline - clock()))
+            except ProviderError as exc:
+                if not task.done:
+                    raise
+                # Steps already ran. An error would offer to retry them.
+                return self._partial(message, job, "Detuviste la tarea." if exc.code == "cancelled" else exc.message)
+            if isinstance(step, str):
+                return self._answered(message, job, step)
+            local = {"proposal": step} if isinstance(step, Proposal) else {"local_action": step}
+            approval = Approval(request_id, message, model=f"{task.api.name} · {task.api.model}",
+                                desktop_session=desktop_session, job=job, **local)
+            if (not self.sudo_only or approval.needs_consent
+                    or (job.untrusted and approval.kind in {"command", "apply"})):
+                return approval
+            if deadline - clock() < _ACTION_TIME:
+                if not task.done:
+                    raise ProviderError("timeout", "Se agotó el tiempo de respuesta. Vuelve a intentarlo.")
+                return self._partial(message, job, "Se agotó el tiempo de esta tarea.")
+            await self._perform(approval)
+
+    async def _perform(self, approval: Approval) -> None:
+        """Run one step. The API learns the result, also when it fails."""
+        task = approval.job.task
+        try:
+            with execution_event(approval.request_id, approval.kind):
+                reply = (await self._approved(approval, wait=task.launched))[0]
+        except ProviderError as exc:
+            task.finish(approval.kind, exc.message, failed=True)
+        else:
+            command = approval.local_action.command if approval.kind == "command" else ""
+            task.finish(approval.kind, reply, command=command)
+
+    def _answered(self, message, job, text, *, conversational=True) -> Turn:
+        task = job.task
+        if task.done:  # From the results, not from what the model says it did.
+            text += "\n\nPasos realizados:\n" + "\n".join(f"- {line}" for line in task.done)
+        found = [*job.found, *(item for item in task.memories.values() if item not in job.found)]
+        # The memories are tracked one by one: a source would drop answers that are still valid.
+        sources = job.sources | (set(task.consulted) - {"memories"}) | ({"actions"} if task.output else set())
+        return Turn(message, (text, "neutral", task.api.name), job.shared and conversational, bool(found or sources),
+                    memories=job.used | {(item.id, item.updated) for item in found},
+                    shared=tuple(item.id for item in found), sources=frozenset(sources),
+                    consulted=tuple(task.consulted))
+
+    def _partial(self, message, job, reason) -> Turn:
+        return self._answered(message, job, f"{reason} La tarea quedó sin terminar.", conversational=False)
 
     def _related(self, message: str) -> list[memory.Memory]:
         """Only the chat API receives memories: never the one that proposes commands nor a search."""
@@ -532,7 +643,7 @@ class ConversationStore:
             raise ProviderError("app_error", str(exc)) from exc
         if command:
             return Approval(request_id, message, local_action=command, desktop_session=desktop_session)
-        with _file_errors():
+        with file_errors():
             action = parse_action(reply)
             if not action:
                 return Turn(message, (reply, emotion, planner.name), shared, bool(sources),
@@ -540,9 +651,11 @@ class ConversationStore:
             proposal = await asyncio.to_thread(Proposal.prepare, action)
         return Approval(request_id, message, proposal, f"{planner.name} · {planner.model}")
 
-    async def _apply_local(self, action, desktop_session=None):
+    async def _apply_local(self, action, desktop_session=None, wait=False):
         try:
-            if isinstance(action, (Launch, LaunchGroup, DesktopStep, WindowStep, Workflow, CommandAction)):
+            if wait and isinstance(action, (DesktopStep, WindowStep)):  # For the window of a program just opened.
+                reply = await asyncio.to_thread(action.apply, wait=True, session_environment=desktop_session or {})
+            elif isinstance(action, (Launch, LaunchGroup, DesktopStep, WindowStep, Workflow, CommandAction)):
                 reply = await asyncio.to_thread(
                     action.apply, session_environment=desktop_session or {},
                 )
@@ -553,11 +666,11 @@ class ConversationStore:
         return reply, "neutral", self.provider.name
 
     @staticmethod
-    async def _wait(session, request_id, work):
+    async def _wait(session, request_id, work, limit=API_TIMEOUT):
         """Wait for the API within the time of one answer, unless the user stops it."""
         session.thinking = thinking = Thinking(request_id, asyncio.ensure_future(work))
         try:
-            async with asyncio.timeout(API_TIMEOUT):
+            async with asyncio.timeout(limit):
                 return await thinking.task
         except TimeoutError as exc:
             raise ProviderError("timeout", "Se agotó el tiempo de respuesta. Vuelve a intentarlo.") from exc
@@ -568,12 +681,13 @@ class ConversationStore:
         finally:
             session.thinking = None
 
-    async def _approved(self, pending: Approval):
+    async def _approved(self, pending: Approval, wait: bool = False):
         if isinstance(pending.local_action, SendMessage):
             reply = await self.assistant.whatsapp.send(pending.local_action)
             return reply, "neutral", self.provider.name
         if pending.local_action:
-            reply, emotion, source = await self._apply_local(pending.local_action, pending.desktop_session)
+            reply, emotion, source = await self._apply_local(
+                pending.local_action, pending.desktop_session, wait)
             try:
                 for alias, desktop_id in pending.aliases.items():
                     await asyncio.to_thread(learn_alias, alias, desktop_id)
@@ -581,7 +695,7 @@ class ConversationStore:
                 # The application was already opened. Never report that as a failure.
                 reply += f"\n\n{exc}"
             return reply, emotion, source
-        with _file_errors():
+        with file_errors():
             reply = await asyncio.to_thread(pending.proposal.apply)
         return reply, "neutral", self.provider.name
 

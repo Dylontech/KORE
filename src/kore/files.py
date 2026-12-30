@@ -1,5 +1,6 @@
 """Local, typed file operations. The planner supplies data, never commands."""
 import ctypes
+import errno
 import json
 import os
 import secrets
@@ -13,10 +14,33 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .policy import file_allowed
+from .providers import ProviderError
 
 
 class FileError(Exception):
     pass
+
+
+@contextmanager
+def file_errors():
+    try:
+        yield
+    except FileError as exc:
+        raise ProviderError("file_error", str(exc)) from exc
+    except UnicodeError as exc:
+        raise ProviderError("file_error", "El texto no tiene una codificación UTF-8 válida.") from exc
+    except OSError as exc:
+        message = {
+            errno.ENOENT: "No se encontró la carpeta de trabajo o la ruta cambió.",
+            errno.EACCES: "No tengo permisos de acceso en esa ubicación.",
+            errno.EPERM: "El sistema no permite esta operación.",
+            errno.EROFS: "La ubicación es de solo lectura.",
+            errno.ENOSPC: "No hay suficiente espacio disponible.",
+            errno.ENAMETOOLONG: "El nombre o la ruta son demasiado largos.",
+            errno.EXDEV: "No se puede mover entre sistemas de archivos distintos.",
+            errno.EEXIST: "El destino ya existe. Elige otro nombre.",
+        }.get(exc.errno, f"No se pudo completar la operación (error del sistema: {exc.errno}).")
+        raise ProviderError("file_error", message) from exc
 
 
 class FileAction(BaseModel):

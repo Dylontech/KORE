@@ -713,7 +713,7 @@ Window {
         }
         function onStopFinished(requestId, stopped) {
             if (stopped || !pending || requestId !== pendingRequestId) return
-            copyNotice = "Esto ya no se puede detener."
+            copyNotice = "Hay una acción en curso y no se puede interrumpir."
             copyNoticeTimer.restart()
         }
         function onChatFailed(requestId, message) { failMessage(requestId, message) }
@@ -1259,8 +1259,8 @@ Window {
                     }
                     NeonButton { text: "Limpiar"; enabled: !busy && messages.count > 0; Accessible.name: "Limpiar conversación"; onClicked: clearConversation() }
                     NeonButton {
-                        // Only while the API thinks: an approved action is never interrupted.
-                        visible: pending && !approvalKind && !window.useMock
+                        // kored only stops the wait for the API: a running action is never interrupted.
+                        visible: pending && !window.useMock
                         text: "Detener"
                         Accessible.name: "Detener la respuesta"
                         onClicked: cli.stop(sessionId, pendingRequestId)
