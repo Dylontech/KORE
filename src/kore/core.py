@@ -595,7 +595,7 @@ class ConversationStore:
         found = [*job.found, *(item for item in task.memories.values() if item not in job.found)]
         # The memories are tracked one by one: a source would drop answers that are still valid.
         sources = job.sources | (set(task.consulted) - {"memories"}) | ({"actions"} if task.output else set())
-        return Turn(message, (text, "neutral", task.api.name), job.shared and conversational, bool(found or sources),
+        return Turn(message, (text, task.emotion, task.api.name), job.shared and conversational, bool(found or sources),
                     memories=job.used | {(item.id, item.updated) for item in found},
                     shared=tuple(item.id for item in found), sources=frozenset(sources),
                     consulted=tuple(task.consulted))

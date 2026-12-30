@@ -3,7 +3,7 @@ import QtQuick
 QtObject {
     signal healthFinished(bool available, string provider)
     signal speechSaved(var speech)
-    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories, var consulted)
+    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories, var consulted, string emotion)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
     signal operationFailed(string operation, string requestId, string message)
@@ -59,7 +59,7 @@ QtObject {
             if (edited) saved.entries.length = saved.entries.findIndex(e => e.turn_id === resumeAfter) + 1
             saved.entries.push({turn_id: requestId, question: message, answer: reply, edited})
         }
-        chatFinished(sessionId, requestId, reply, "fake", null, [], [])
+        chatFinished(sessionId, requestId, reply, "fake", null, [], [], message === "Hola, Kore" ? "happy" : "neutral")
     }
 
     property var remembered: []

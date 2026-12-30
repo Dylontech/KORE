@@ -17,6 +17,7 @@ from .personality import IDENTITY
 from .providers import (
     _SYSTEM,
     COPY_FORMAT,
+    FEELING_PROMPT,
     SYSTEM_PROMPT,
     Call,
     ExternalProvider,
@@ -53,7 +54,7 @@ TASK_PROMPT = (
     "Con yay añade --sudo pkexec. Las rutas pueden ser relativas a la carpeta personal, como Documentos/notas.txt. "
     "Al terminar, resume en pocas palabras qué lograste y qué no. No afirmes haber hecho algo que ninguna herramienta hizo. "
     "No puedes enviar mensajes, leer correo ni crear recordatorios aquí: el usuario lo pide con frases como "
-    "«recuérdame mañana a las 5 pm pagar la luz» o «mis correos». " + _DATA + COPY_FORMAT
+    "«recuérdame mañana a las 5 pm pagar la luz» o «mis correos». " + _DATA + COPY_FORMAT + FEELING_PROMPT
 )
 
 _TEXT = {"type": "string"}
@@ -217,6 +218,7 @@ class Task:
     consulted: dict[str, bool] = field(default_factory=dict)
     memories: dict[int, memory.Memory] = field(default_factory=dict)
     done: list[str] = field(default_factory=list)  # What each action did, for the user.
+    emotion: str = "neutral"  # Of the answer.
     launched: bool = False
     output: bool = False  # The API has received the output of a command.
     _step: int = 0
@@ -262,6 +264,7 @@ class Task:
                     raise  # The core can still ask without tools.
                 raise ProviderError(exc.code, exc.message) from exc
             if not reply.calls:
+                self.emotion = reply.emotion
                 return reply.text
             if self._step == limit:
                 raise ProviderError("invalid_response", "La API llegó al límite de pasos sin responder.")
