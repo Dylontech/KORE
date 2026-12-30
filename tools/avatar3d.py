@@ -5,6 +5,8 @@ Accepts the HTML viewer with the embedded model, or a .vrm or .glb file.
 Needs the packages qt6-quick3d and assimp.
 """
 import base64
+import gzip
+import html
 import json
 import re
 import shutil
@@ -25,6 +27,8 @@ def read_model(path):
         if not embedded:
             sys.exit(f"{path} no contiene un modelo VRM.")
         data = base64.b64decode(embedded[1])
+        if data[:2] == b"\x1f\x8b":
+            data = gzip.decompress(data)
     if data[:4] != b"glTF":
         sys.exit(f"{path} no es un modelo VRM o GLB.")
     return data
@@ -33,6 +37,30 @@ def read_model(path):
 def read_gltf(data):
     size = struct.unpack("<I", data[12:16])[0]
     return json.loads(data[20:20 + size])
+
+
+def with_unique_materials(data):
+    """Different materials can share a name, and Toon.js finds them by it."""
+    size = struct.unpack("<I", data[12:16])[0]
+    gltf, seen = read_gltf(data), set()
+    for index, material in enumerate(gltf["materials"]):
+        if material["name"] in seen:
+            material["name"] += f" {index}"
+        seen.add(material["name"])
+    text = json.dumps(gltf).encode()
+    text += b" " * (-len(text) % 4)
+    rest = data[20 + size:]
+    return data[:8] + struct.pack("<II", 20 + len(text) + len(rest), len(text)) + b"JSON" + text + rest
+
+
+def outfits(gltf, page=b""):
+    """Return the clothes of the model: nodes named Outfit_*. The HTML viewer has their names
+    and which hand carries a bag, so it does not gesture."""
+    names = {key.decode(): name.decode() for key, name in re.findall(rb'<button data-o="(\w+)"[^>]*>([^<]+)<', page)}
+    hands = {key.decode(): hand.decode() for key, hand in re.findall(rb'(\w+):\{hold:"(left|right)"\}', page)}
+    found = [node["name"].removeprefix("Outfit_") for node in gltf["nodes"] if node.get("name", "").startswith("Outfit_")]
+    return [{"id": key, "name": html.unescape(names.get(key, key.capitalize())),
+             "hold": {"left": "L", "right": "R"}.get(hands.get(key), "")} for key in found]
 
 
 def toon_materials(gltf):
@@ -87,7 +115,9 @@ def hair_springs(gltf):
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    model = read_model(Path(sys.argv[1]))
+    path = Path(sys.argv[1])
+    model = with_unique_materials(read_model(path))
+    page = path.read_bytes() if path.suffix == ".html" else b""
     balsam = shutil.which("balsam") or shutil.which("balsam", path="/usr/lib/qt6/bin")
     if not balsam:
         sys.exit("Falta balsam: instala qt6-quick3d y assimp.")
@@ -101,6 +131,7 @@ def main():
         gltf = read_gltf(model)
         (result / "Hair.js").write_text(f".pragma library\nvar springs = {json.dumps(hair_springs(gltf))};\n")
         (result / "Toon.js").write_text(f".pragma library\nvar materials = {json.dumps(toon_materials(gltf))};\n")
+        (result / "Outfits.js").write_text(f".pragma library\nvar list = {json.dumps(outfits(gltf, page))};\n")
         shutil.rmtree(OUTPUT, ignore_errors=True)
         shutil.copytree(result, OUTPUT)
     print(f"Modelo listo en {OUTPUT}")

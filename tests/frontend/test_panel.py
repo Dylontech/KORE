@@ -1,8 +1,11 @@
+import base64
+import gzip
 import json
 import os
 import re
 import runpy
 import shutil
+import struct
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -59,6 +62,26 @@ def test_the_converter_keeps_the_shading_of_the_model():
     assert set(result) == {"Hair_HAIR", "Coat"}  # The eyes stay without shadows.
     assert result["Hair_HAIR"]["outline"] == 0 and result["Coat"]["outline"] == 0.001
     assert result["Hair_HAIR"]["shine"] == [1, 1, 1] and result["Coat"]["cutoff"] == 0.5
+
+
+def test_the_converter_reads_the_clothes_of_the_viewer(tmp_path):
+    convert = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tools/avatar3d.py"))
+    gltf = {"materials": [{"name": "Shoe"}, {"name": "Shoe"}, {"name": "Sole"}],
+            "nodes": [{"name": "Body"}, {"name": "Outfit_school"}, {"name": "Outfit_sun"}, {}]}
+    text, rest = json.dumps(gltf).encode(), b"binary chunk"
+    text += b" " * (-len(text) % 4)
+    model = (b"glTF" + struct.pack("<II", 2, 20 + len(text) + len(rest)) + struct.pack("<I", len(text)) + b"JSON" + text + rest)
+    page = (b'<button data-o="sun">Sun &amp; Sea</button><script id="vrm" type="text/plain">'
+            + base64.b64encode(gzip.compress(model)) + b'</script><script>a={school:{},sun:{hold:"left"}}</script>')
+    viewer = tmp_path / "viewer.html"
+    viewer.write_bytes(page)
+    assert convert["read_model"](viewer) == model  # Compressed or not.
+    unique = convert["with_unique_materials"](model)
+    assert struct.unpack("<I", unique[8:12])[0] == len(unique) and unique.endswith(rest)
+    result = convert["read_gltf"](unique)
+    assert len({material["name"] for material in result["materials"]}) == 3
+    assert convert["outfits"](result, page) == [{"id": "school", "name": "School", "hold": ""},
+                                                {"id": "sun", "name": "Sun & Sea", "hold": "L"}]
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node no instalado")
@@ -181,7 +204,7 @@ for i in range(500):
                         continue
                     pytest.fail("No se pudo iniciar el servicio temporal")
                 run_panel(directory, "panel_checks.qmlpart", env)
-                assert json.loads((directory / "kore/panel.json").read_text()) == {"avatar": "2d", "layout": "wide", "walls": "white"}
+                assert json.loads((directory / "kore/panel.json").read_text()) == {"avatar": "2d", "layout": "wide", "walls": "white", "outfit": "uniforme"}
                 audio = requests.pop()
                 assert audio["key"] == "Bearer dummy-audio" and b"audio-prueba" in audio["body"]
                 assert b"RIFF" in audio["body"] and b"\x00\x10" * 320 in audio["body"]

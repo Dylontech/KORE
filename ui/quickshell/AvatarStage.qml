@@ -19,6 +19,9 @@ Item {
     property var room: null  // Kore's room, only for avatars that can show it.
     property string spot: "room"
     signal used(string spot)
+    property string outfit: ""  // Only for avatars with clothes.
+    readonly property var outfits: loader.item?.outfits ?? []
+    readonly property string worn: loader.item?.worn?.id ?? ""
 
     enabled: !!room  // Otherwise it never takes clicks from the chat.
 
@@ -46,6 +49,7 @@ Item {
     Binding { target: loader.item; when: loader.item?.clear !== undefined; property: "clear"; value: stage.clear }
     Binding { target: loader.item; when: loader.item?.room !== undefined; property: "room"; value: stage.room }
     Binding { target: loader.item; when: loader.item?.spot !== undefined; property: "spot"; value: stage.spot }
+    Binding { target: loader.item; when: loader.item?.outfit !== undefined; property: "outfit"; value: stage.outfit }
     Connections {
         target: loader.item
         ignoreUnknownSignals: true

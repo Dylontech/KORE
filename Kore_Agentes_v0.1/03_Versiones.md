@@ -49,7 +49,8 @@ También incluyen funciones que no estaban en el plan: control de Hyprland y rut
 **0.8.0, habitación.** Funcionan expandir el panel a pantalla completa y volver sin perder el chat, y una habitación con cuatro zonas: clóset, librero, escritorio y cama.
 
 - [x] Crear la habitación.
-- [ ] Crear la tienda, el inventario y la ropa.
+- [x] Cambiar la ropa de Kore desde el clóset.
+- [ ] Crear la tienda y el inventario.
 
 **1.0.0, distribución.** Existen el instalador, el desinstalador y la licencia GPL-3.0.
 

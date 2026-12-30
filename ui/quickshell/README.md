@@ -42,7 +42,7 @@ instala los paquetes, conviértelo desde la raíz y vuelve a abrir el panel:
 
 ```bash
 sudo pacman -S --needed qt6-quick3d assimp
-python tools/avatar3d.py 3D/kore_avatar.html  # También acepta .vrm y .glb.
+python tools/avatar3d.py 3D/kore_avatar.html  # También acepta .vrm, .glb y el visor comprimido.
 ```
 
 El resultado queda en `ui/quickshell/avatar3d/`, fuera de git. `Avatar3D.qml` espera los nombres
@@ -53,7 +53,7 @@ pelo se mueve con la física del modelo (`HairPhysics.js`). La falda no, porque 
 
 `ToonMaterial.qml` y `OutlineMaterial.qml` pintan el brillo del pelo, las sombras y el contorno con
 los valores MToon del modelo, que `balsam` descarta y el conversor guarda en `avatar3d/Toon.js`. Si
-lo convertiste con una versión anterior, repite la conversión: sin ese archivo se usa el avatar de texto.
+lo convertiste con una versión anterior, repite la conversión: sin ese archivo, o sin `avatar3d/Outfits.js`, se usa el avatar de texto.
 
 El dibujo de caracteres está en `KoreArt.js`; para regenerarlo con otra imagen frontal
 (necesita ImageMagick):
@@ -83,7 +83,7 @@ mensaje, o haciendo clic en los muebles. **Esc** cierra primero la tarjeta de la
 
 | Zona | Qué hace |
 |---|---|
-| Clóset | Se abre y se cierra. La ropa llegará con la tienda. La puerta vuelve al panel. |
+| Clóset | Guarda la ropa de Kore: ábrelo y haz clic en una prenda, o elígela en la tarjeta. La puerta vuelve al panel. |
 | Librero | Tiene tus juegos instalados, en cajas con su carátula. Abre los recuerdos, todos o por proyecto, y guarda seis figuras que se consiguen al usar Kore. |
 | Escritorio | Muestra tus pendientes, ejecuta rutinas y abre el menú de acciones. La ventana cambia de día a noche a las 7:00 y a las 19:00. |
 | Cama | Activa el descanso, muestra tus alarmas y crea otras. |
@@ -107,6 +107,10 @@ y la tarjeta tiene siempre la lista completa.
 No aparecen los juegos de Heroic, Lutris o Flatpak, ni los que se abren dentro de un emulador. Las carátulas son las que Steam y Epic ya guardaron en tu equipo:
 Kore no descarga nada. Sin carátula se ven el icono y el nombre. La lista está en `src/kore/games.py`; si aparece un programa de Steam que
 no es un juego, añade su número a `_NOT_GAMES`, en `src/kore/activity.py`.
+
+**Ropa:** los atuendos salen del modelo, de sus nodos `Outfit_*`, y el elegido se guarda en `~/.config/kore/panel.json`. Se ve también
+en el panel. El gancho de la ropa puesta queda vacío. Con un bolso, esa mano no gesticula. Los colores de las prendas colgadas están en
+`fabrics`, en `Room.qml`; un atuendo nuevo usa colores genéricos. Con el avatar 2D o un modelo sin atuendos no hay ropa que elegir.
 
 Las paredes se eligen en **⚙ → Estilo**: verde pastel o blanco. Los muebles están en `Room.qml` y las cajas en `GameCase.qml`, hechos con las formas básicas de
 Qt Quick 3D, y las tarjetas en `RoomPanel.qml`.

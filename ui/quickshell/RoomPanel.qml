@@ -16,6 +16,8 @@ Item {
     property string failure: ""
     property string game: ""  // Id of the chosen game.
     property bool starting: false
+    property var outfits: []  // {id, name}; empty without the 3D avatar.
+    property string worn: ""
 
     signal went(string spot)
     signal closed()
@@ -27,6 +29,7 @@ Item {
     signal restRequested(bool resting)
     signal gameChosen(string id)
     signal gameStarted(string id)
+    signal outfitChosen(string id)
 
     readonly property var spots: [["room", "Habitación"], ["closet", "Clóset"], ["shelf", "Librero"],
                                   ["desk", "Escritorio"], ["bed", "Cama"]]
@@ -90,7 +93,26 @@ Item {
 
                 ColumnLayout {
                     visible: panel.spot === "closet"
-                    Note { text: "La ropa llegará con la tienda." }
+                    Heading { text: "Ropa" }
+                    Note {
+                        text: panel.outfits.length ? "Elige un atuendo de esta lista o del clóset abierto."
+                                                   : "La ropa necesita el avatar 3D y un modelo que la incluya."
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: panel.outfits
+                            NeonButton {
+                                required property var modelData
+                                width: Math.min(implicitWidth, content.width)
+                                highlighted: modelData.id === panel.worn
+                                text: (highlighted ? "✓ " : "") + modelData.name
+                                Accessible.name: (highlighted ? "Atuendo puesto: " : "Poner el atuendo ") + modelData.name
+                                onClicked: panel.outfitChosen(modelData.id)
+                            }
+                        }
+                    }
                     RowLayout {
                         NeonButton { text: panel.closetOpen ? "Cerrar clóset" : "Abrir clóset"; onClicked: panel.closetToggled() }
                         NeonButton { text: "Salir al panel"; onClicked: panel.exited() }

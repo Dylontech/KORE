@@ -16,6 +16,13 @@ Node {
     property string game: ""  // The chosen one.
     property var lines: []  // What the monitor shows.
     property string clock: ""
+    property var outfits: []  // {id, name} of the clothes that hang in the closet.
+    property string worn: ""  // Its hanger is empty.
+    // Top and bottom of each outfit on its hanger.
+    readonly property var fabrics: ({
+        uniforme: ["#2f3437", "#1fa565"], chocolate: ["#6b3f2c", "#5f7896"], lolipop: ["#d9566a", "#a9c3dd"],
+        marely: ["#f3f4f1", "#5b7391"], cupcake: ["#f0b3c2", "#6d88a8"], metal: ["#5a4a78", "#24212b"]
+    })
 
     readonly property color wall: white ? "#eceeea" : "#b9dcc4"
     readonly property color trim: "#fbfbf7"
@@ -148,8 +155,24 @@ Node {
                 Round { castsShadows: false; position: Qt.vector3d(2, 200, 0); eulerRotation.x: 90; size: Qt.vector3d(3, 111, 3); tint: "#8b9692" }
                 Box { castsShadows: false; position: Qt.vector3d(0, 215, 0); size: Qt.vector3d(54, 3, 111) }
                 Box { castsShadows: false; position: Qt.vector3d(0, 46, 0); size: Qt.vector3d(54, 3, 111) }
+                Repeater3D {  // The outfits, behind the door that opens
+                    model: index === 1 ? room.outfits : []
+                    Node {
+                        id: garment
+                        readonly property string spot: "outfit:" + modelData.id
+                        readonly property bool own: room.worn !== modelData.id
+                        readonly property var tints: room.fabrics[modelData.id] ?? ["#8f7cc9", "#34495e"]
+                        position: Qt.vector3d(2, 0, (index - (room.outfits.length - 1) / 2) * Math.min(19, 100 / room.outfits.length))
+                        eulerRotation.y: 38
+                        Round { castsShadows: false; y: 194; size: Qt.vector3d(1, 12, 1); tint: "#8b9692" }
+                        Box { castsShadows: false; y: 187; size: Qt.vector3d(36, 1.5, 2); tint: room.wood }
+                        Box { visible: garment.own; castsShadows: false; y: 183; size: Qt.vector3d(40, 9, 6); tint: garment.tints[0]; finish: woven }
+                        Box { visible: garment.own; castsShadows: false; y: 160; size: Qt.vector3d(33, 42, 7); tint: garment.tints[0]; finish: woven }
+                        Box { visible: garment.own; castsShadows: false; y: 122; size: Qt.vector3d(35, 36, 7); tint: garment.tints[1]; finish: woven }
+                    }
+                }
                 Repeater3D {  // Clothes on their hangers
-                    model: index === 0 ? ["#2f3437", "#f3f4f1", "#1fa565", "#2f3437", "#8f7cc9"] : ["#c9d9e8", "#efb7c4", "#34495e", "#f3f4f1"]
+                    model: index === 0 ? ["#2f3437", "#f3f4f1", "#1fa565", "#2f3437", "#8f7cc9"] : room.outfits.length ? [] : ["#c9d9e8", "#efb7c4", "#34495e", "#f3f4f1"]
                     Node {
                         position: Qt.vector3d(2, 0, -40 + index * 19)
                         eulerRotation.y: 38

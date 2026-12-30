@@ -177,8 +177,14 @@ Window {
             if (game === id) playGame(id)
             else game = id
         }
+        else if (name.startsWith("outfit:") && spot === "closet") wear(name.slice(7))
         else if (name === "closet" && spot === "closet") closetOpen = !closetOpen
-        else goTo(name === "lamp" || name === "clock" ? "bed" : name.startsWith("game:") ? "shelf" : name)
+        else goTo(name === "lamp" || name === "clock" ? "bed" : name.startsWith("game:") ? "shelf" : name.startsWith("outfit:") ? "closet" : name)
+    }
+    function wear(id) {
+        if (preferences.outfit === id) return
+        preferences.outfit = id
+        if (!useMock) preferencesFile.writeAdapter()
     }
     function askRoom(payload) {
         if (useMock) showRoom(payload, mock.room(payload))
@@ -780,6 +786,7 @@ Window {
             property string avatar: "3d"
             property string layout: "compact"
             property string walls: "green"
+            property string outfit: "uniforme"
         }
     }
 
@@ -803,6 +810,7 @@ Window {
             clock: Qt.formatDateTime(wallClock.date, "HH:mm")
         })
         onUsed: name => window.useSpot(name)
+        outfit: preferences.outfit
         colors: theme
         mood: window.avatarMood
         running: window.visible
@@ -835,6 +843,8 @@ Window {
         failure: window.roomFailure
         game: window.game
         starting: window.startingGame
+        outfits: avatarStage.outfits
+        worn: avatarStage.worn
         onWent: name => window.goTo(name)
         onClosed: window.spotOpen = false
         onClosetToggled: window.closetOpen = !window.closetOpen
@@ -846,6 +856,7 @@ Window {
         onAsked: text => window.runAction(text, true)
         onActionsRequested: actionsMenu.open()
         onRestRequested: resting => window.askRoom({resting})
+        onOutfitChosen: id => window.wear(id)
         onGameChosen: id => window.game = id
         onGameStarted: id => window.playGame(id)
     }

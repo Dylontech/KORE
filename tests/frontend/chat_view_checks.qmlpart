@@ -230,6 +230,14 @@
                 buttons(roomPanel, "Clóset")[0].click()
                 useSpot("closet")
                 check(window.closetOpen && buttons(roomPanel, "Cerrar clóset").length === 1, "clóset abierto")
+                roomPanel.outfits = [{id: "uniforme", name: "Uniforme"}, {id: "sol", name: "De sol"}]
+                roomPanel.worn = Qt.binding(() => preferences.outfit)
+                check(buttons(roomPanel, "✓ Uniforme").length === 1, "marca la ropa puesta")
+                buttons(roomPanel, "De sol")[0].click()
+                check(preferences.outfit === "sol" && avatarStage.outfit === "sol", "elegir ropa de la lista")
+                useSpot("outfit:uniforme")
+                check(preferences.outfit === "uniforme" && window.closetOpen, "elegir ropa colgada")
+                composer.forceActiveFocus()
                 break
             case 33:
             case 34:
