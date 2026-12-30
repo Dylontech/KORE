@@ -108,6 +108,11 @@ def _load() -> dict[str, Workflow]:
     return entries
 
 
+def previews() -> dict[str, str]:
+    """The steps of each authorized routine, by name."""
+    return {name: routine.preview() for name, routine in _load().items()}
+
+
 @dataclass(frozen=True)
 class RoutineChange:
     workflow: Workflow
@@ -178,8 +183,8 @@ async def _prepare(name: str, actions: str, voice: bool) -> Workflow:
 async def parse_workflow(message: str, *, voice: bool) -> RoutineChange | Workflow | str | None:
     text = re.sub(r"^(?:oye )?kore[, :]+", "", normalize(message).strip("¿?¡!. "))
     if text in {"mis rutinas", "lista mis rutinas"}:
-        entries = await asyncio.to_thread(_load)
-        return "\n\n".join(f"«{name}»\n{w.preview()}" for name, w in entries.items()) or "No hay rutinas autorizadas."
+        entries = await asyncio.to_thread(previews)
+        return "\n\n".join(f"«{name}»\n{steps}" for name, steps in entries.items()) or "No hay rutinas autorizadas."
     if not re.match(r"^(?:guarda|ejecuta|olvida) (?:la )?rutina\b", text):
         return None
     if match := re.fullmatch(rf"guarda (?:la )?rutina ({_NAME}?)(?:: *| para )(.+)", text):

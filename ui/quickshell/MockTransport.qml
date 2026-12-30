@@ -3,7 +3,7 @@ import QtQuick
 QtObject {
     signal healthFinished(bool available, string provider)
     signal speechSaved(var speech)
-    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories)
+    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories, var consulted)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
     signal operationFailed(string operation, string requestId, string message)
@@ -11,7 +11,8 @@ QtObject {
     signal chatsFinished(var data)
     signal memoriesFinished(var data)
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
-    signal permissionsFinished(bool sudoOnly, bool saved)
+    signal stopFinished(string requestId, bool stopped)
+    signal permissionsFinished(bool sudoOnly, var tools, bool saved)
     signal mailFinished(var mail, bool saved)
     signal whatsappFinished(var whatsapp, bool saved, string warning)
     signal initiativeFinished(var initiative, bool saved)
@@ -58,7 +59,7 @@ QtObject {
             if (edited) saved.entries.length = saved.entries.findIndex(e => e.turn_id === resumeAfter) + 1
             saved.entries.push({turn_id: requestId, question: message, answer: reply, edited})
         }
-        chatFinished(sessionId, requestId, reply, "fake", null, [])
+        chatFinished(sessionId, requestId, reply, "fake", null, [], [])
     }
 
     property var remembered: []
@@ -100,6 +101,7 @@ QtObject {
 
     property var speechSettings: ({})
     property bool sudoOnly: false
+    property var tools: ({})
     property var mail: ({})
     function saveMail(address, _password, notify) {
         mail = {address, notify, rejected: false}
@@ -126,12 +128,14 @@ QtObject {
         personality = values
         personalityFinished(values, true)
     }
-    function savePermissions(value) {
+    function stop(_sessionId, requestId) { stopFinished(requestId, false) }
+    function savePermissions(value, sources) {
         sudoOnly = value
-        permissionsFinished(value, true)
+        tools = sources
+        permissionsFinished(value, sources, true)
     }
     function settings() {
-        permissionsFinished(sudoOnly, false)
+        permissionsFinished(sudoOnly, tools, false)
         mailFinished(mail, false)
         initiativeFinished(initiative, false)
         personalityFinished(personality, false)

@@ -216,6 +216,30 @@ def load_permissions() -> bool:
         return False
 
 
+@dataclass(frozen=True)
+class ToolSources:
+    """What the chat API may look up by itself. Nothing until the user turns it on."""
+    reminders: bool = False
+    memories: bool = False
+    routines: bool = False
+    windows: bool = False
+
+
+def save_tool_sources(sources: ToolSources) -> None:
+    write_private(config_path().with_name("tools.toml"),
+                  "".join(f"{key} = {json.dumps(value)}\n" for key, value in asdict(sources).items()))
+
+
+def load_tool_sources() -> ToolSources:
+    try:
+        with config_path().with_name("tools.toml").open("rb") as stream:
+            saved = tomllib.load(stream)
+    except (OSError, ValueError):
+        return ToolSources()
+    # Anything but an explicit true stays off.
+    return ToolSources(**{key: saved.get(key) is True for key in asdict(ToolSources())})
+
+
 def save_memory_sharing(share: bool) -> None:
     write_private(config_path().with_name("memory.toml"), f"share = {json.dumps(share)}\n")
 

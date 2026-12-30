@@ -1,6 +1,8 @@
+import json
 import platform
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -44,6 +46,34 @@ class ProviderError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+class RejectedError(ProviderError):
+    """The API does not accept this kind of request."""
+
+
+@dataclass(frozen=True)
+class Call:
+    id: str | None
+    name: str
+    arguments: dict | None  # None when the model did not write a valid object.
+
+
+@dataclass(frozen=True)
+class Step:
+    text: str
+    calls: tuple[Call, ...] = ()
+    echo: dict | None = None  # The message to send back before the results.
+
+
+def _call(number: str | None, function: dict) -> Call:
+    arguments = function.get("args", function.get("arguments")) or {}  # Gemini sends an object, the others its text.
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            arguments = None
+    return Call(number, function["name"], arguments if isinstance(arguments, dict) else None)
 
 
 def check_endpoint(url: str) -> None:
@@ -116,9 +146,14 @@ class ExternalProvider:
             return {"x-goog-api-key": self.api_key}
         return {"authorization": f"Bearer {self.api_key}"}
 
-    async def complete(
-        self, turns: Sequence[dict[str, str]], *, prompt: str = SYSTEM_PROMPT,
-    ) -> tuple[str, str]:
+    def messages(self, turns: Sequence[dict[str, str]]) -> list[dict]:
+        """The conversation in the format of this API."""
+        if self.name == "gemini":
+            return [{"role": "user", "parts": [{"text": t["content"]}]} for t in turns]
+        return list(turns)
+
+    async def _generate(self, messages: list[dict], prompt: str, **options) -> dict:
+        """One request. Returns the message of the model as the API wrote it."""
         if not self.model:
             raise ProviderError("external_not_configured", "No hay un modelo de API externa configurado.")
         headers = self.headers()
@@ -130,7 +165,8 @@ class ExternalProvider:
                         headers=headers,
                         json={
                             "systemInstruction": {"parts": [{"text": prompt}]},
-                            "contents": [{"role": "user", "parts": [{"text": t["content"]}]} for t in turns],
+                            "contents": messages,
+                            **options,
                         },
                     )
                 else:
@@ -139,8 +175,9 @@ class ExternalProvider:
                         headers=headers,
                         json={
                             "model": self.model,
-                            "messages": [{"role": "system", "content": prompt}, *turns],
+                            "messages": [{"role": "system", "content": prompt}, *messages],
                             "stream": False,
+                            **options,
                         },
                     )
         except httpx.TimeoutException as exc:
@@ -152,21 +189,69 @@ class ExternalProvider:
         if response.status_code == 404:
             raise ProviderError("model_missing", "El modelo de la API externa no está disponible.")
         if response.status_code >= 400:
-            raise ProviderError("provider_unavailable", "La API externa rechazó la solicitud.")
+            error = RejectedError if response.status_code in {400, 422} else ProviderError
+            raise error("provider_unavailable", "La API externa rechazó la solicitud.")
         try:
             payload = response.json()
-            if self.name == "gemini":
-                content = payload["candidates"][0]["content"]["parts"][0]["text"]
-            else:
-                content = payload["choices"][0]["message"]["content"]
+            message = payload["candidates"][0]["content"] if self.name == "gemini" else payload["choices"][0]["message"]
         except (IndexError, KeyError, TypeError, ValueError) as exc:
+            raise ProviderError("invalid_response", "La API externa devolvió una respuesta inválida.") from exc
+        if not isinstance(message, dict):
+            raise ProviderError("invalid_response", "La API externa devolvió una respuesta inválida.")
+        return message
+
+    def _text(self, message: dict) -> str:
+        try:
+            if self.name == "gemini":
+                content = "".join(part["text"] for part in message["parts"] if "text" in part and not part.get("thought"))
+            else:
+                content = message["content"]
+        except (KeyError, TypeError) as exc:
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta inválida.") from exc
         if not isinstance(content, str) or not content.strip():
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta vacía.")
         content = _visible_reply(content)
         if not content:
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta sin texto visible.")
-        return content, "neutral"
+        return content
+
+    async def complete(
+        self, turns: Sequence[dict[str, str]], *, prompt: str = SYSTEM_PROMPT,
+    ) -> tuple[str, str]:
+        return self._text(await self._generate(self.messages(turns), prompt)), "neutral"
+
+    async def step(self, messages: list[dict], *, prompt: str, tools: list[dict], final: bool = False) -> "Step":
+        """One request that may ask for tools instead of answering. A final one must answer."""
+        if self.name == "gemini":
+            options = {"tools": [{"functionDeclarations": tools}],
+                       "toolConfig": {"functionCallingConfig": {"mode": "NONE" if final else "AUTO"}}}
+        else:
+            options = {"tools": [{"type": "function", "function": tool} for tool in tools],
+                       "tool_choice": "none" if final else "auto"}
+        message = await self._generate(messages, prompt, **options)
+        try:
+            if self.name == "gemini":
+                calls = tuple(_call(part["functionCall"].get("id"), part["functionCall"])
+                              for part in message.get("parts") or () if "functionCall" in part)
+            else:
+                calls = tuple(_call(call["id"], call["function"]) for call in message.get("tool_calls") or ())
+        except (AttributeError, KeyError, TypeError) as exc:
+            raise ProviderError("invalid_response", "La API externa devolvió una consulta inválida.") from exc
+        if not calls:
+            return Step(self._text(message))
+        if self.name == "gemini":  # Whole: its parts carry signatures that must come back.
+            return Step("", calls, {**message, "role": "model"})
+        # Some models require their reasoning back while they use tools.
+        echo = {key: message[key] for key in ("content", "tool_calls", "reasoning_content") if key in message}
+        return Step("", calls, {"role": "assistant", "content": None, **echo})
+
+    def results(self, results: Sequence[tuple["Call", str]]) -> list[dict]:
+        """What each tool returned, in the format of this API."""
+        if self.name == "gemini":
+            return [{"role": "user", "parts": [{"functionResponse": {
+                "name": call.name, "response": json.loads(result), **({"id": call.id} if call.id else {}),
+            }} for call, result in results]}]
+        return [{"role": "tool", "tool_call_id": call.id, "content": result} for call, result in results]
 
     async def list_models(self) -> list[str]:
         headers = self.headers()

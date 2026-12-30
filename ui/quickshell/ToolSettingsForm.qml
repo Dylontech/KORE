@@ -1,0 +1,45 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// What the chat API may look up by itself. Shown in the permissions tab.
+ColumnLayout {
+    id: toolForm
+    spacing: 6
+    required property Theme colors
+    property var values: ({})
+    readonly property var sources: [
+        ["reminders", "Recordatorios y alarmas"], ["memories", "Recuerdos"],
+        ["routines", "Rutinas"], ["windows", "Ventanas abiertas y sus títulos"]
+    ]
+
+    function fill(saved) {
+        const next = {}
+        for (const [key] of sources) next[key] = saved?.[key] === true
+        values = next
+    }
+
+    Label { text: "Kore puede consultar al responder"; color: toolForm.colors.text }
+    Repeater {
+        model: toolForm.sources
+        CheckBox {
+            required property var modelData
+            objectName: "tool-" + modelData[0]
+            text: modelData[1]
+            checked: toolForm.values[modelData[0]] === true
+            onToggled: {
+                toolForm.values = Object.assign({}, toolForm.values, {[modelData[0]]: checked})
+                checked = Qt.binding(() => toolForm.values[modelData[0]] === true)
+            }
+        }
+    }
+    Label {
+        Layout.fillWidth: true
+        text: "Lo que marques puede enviarse a tu API de chat cuando lo necesite para responder. Los títulos de las ventanas "
+            + "pueden incluir datos privados. Solo consulta: no cambia nada. Los recuerdos requieren además "
+            + "«Enviar a la API los relacionados», en Memoria."
+        textFormat: Text.PlainText
+        color: toolForm.colors.muted
+        wrapMode: Text.Wrap
+    }
+}

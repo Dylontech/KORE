@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import history, memory, personality
+from . import history, memory, personality, tools
 from .apps import (
     AppError,
     Launch,
@@ -125,6 +125,8 @@ class Turn:
     # Number and version of every memory behind the answer, also through earlier turns.
     memories: frozenset[tuple[int, int]] = frozenset()
     shared: tuple[int, ...] = ()  # Those sent with this very message.
+    sources: frozenset[str] = frozenset()  # What was looked up for the answer, also through earlier turns.
+    consulted: tuple[str, ...] = ()  # Only for this very message.
 
 
 @dataclass(frozen=True)
@@ -141,12 +143,21 @@ class AliasQuestion:
 
 
 @dataclass
+class Thinking:
+    """A wait for the API, the only part of a request that the user can stop."""
+    request_id: str
+    task: asyncio.Future
+    stopped: bool = False
+
+
+@dataclass
 class Session:
     results: OrderedDict[str, Turn] = field(default_factory=OrderedDict)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     pending: Approval | None = None
     pending_alias: AliasQuestion | None = None
     resume_after: str | None = None
+    thinking: Thinking | None = None
     memo: dict = field(default_factory=dict)  # Follow-ups of the assistant's own commands.
 
 
@@ -214,10 +225,12 @@ class ConversationStore:
 
     def _saved_turns(self, chat_id: str, after: str | None = None) -> OrderedDict[str, Turn]:
         key, used = history.context_key(self.provider), history.used(chat_id)
+        sources = history.sources(chat_id)
         return OrderedDict(
             (row["turn_id"], Turn(row["question"], (row["answer"], "neutral", self.provider.name),
                                   row["context_key"] == key, row["context_key"] != key,
-                                  memories=used.get(row["turn_id"], frozenset())))
+                                  memories=used.get(row["turn_id"], frozenset()),
+                                  sources=sources.get(row["turn_id"], frozenset())))
             for row in history.recent(chat_id, after)
         )
 
@@ -253,6 +266,20 @@ class ConversationStore:
         session = self.sessions.get(session_id)
         turn = session.results.get(request_id) if session else None
         return list(turn.shared) if turn else []
+
+    def consulted(self, session_id: str, request_id: str) -> list[str]:
+        session = self.sessions.get(session_id)
+        turn = session.results.get(request_id) if session else None
+        return list(turn.consulted) if turn else []
+
+    def stop(self, session_id: str, request_id: str) -> bool:
+        """Stop waiting for the API. An action that already started is never interrupted."""
+        session = self.sessions.get(session_id)
+        thinking = session.thinking if session else None
+        if not thinking or thinking.request_id != request_id:
+            return False
+        thinking.stopped = thinking.task.cancel()
+        return thinking.stopped
 
     def silent(self, session_id: str, request_id: str) -> bool:
         session = self.sessions.get(session_id)
@@ -338,7 +365,7 @@ class ConversationStore:
                 key = history.context_key(self.provider) if conversational else None
                 try:
                     history.append(session_id, request_id, message, result[0], session.resume_after, key,
-                                   turn.memories)
+                                   turn.memories, turn.sources)
                     if session.resume_after is not None:
                         session.results = self._saved_turns(session_id)
                 except ProviderError as exc:
@@ -409,7 +436,7 @@ class ConversationStore:
                 api = self.provider.require_external()
                 with execution_event(request_id, "search"):
                     # Search output is display-only: never pass it through the file action parser.
-                    answer = await web_search(api, query)
+                    answer = await self._wait(session, request_id, web_search(api, query))
                 return Turn(message, (answer, "neutral", api.name), False)
             try:
                 action = await parse_workflow(message, voice=voice) or parse_desktop(message)
@@ -441,17 +468,29 @@ class ConversationStore:
             planner = self.provider.planner(message)
             if planner:
                 with execution_event(request_id, "advanced"):
-                    return await self._advanced(planner, context, request_id, message, desktop_session)
-        turns, used = await asyncio.to_thread(self._turns, context)
+                    return await self._advanced(session, planner, context, request_id, message, desktop_session)
+        turns, used, sources = await asyncio.to_thread(self._turns, context)
         found = await asyncio.to_thread(self._related, message)
         extra = {}
         if (isinstance(getattr(self.provider, "chat", None), ExternalProvider)
                 and (added := personality.load().prompt(name=True) + (memory.prompt(found) if found else ""))):
             extra = {"prompt": SYSTEM_PROMPT + added}
-        reply, emotion = await self._complete(self.provider, [*turns, {"role": "user", "content": message}], **extra)
-        return Turn(message, (reply, emotion, self.provider.name), True, bool(found),
+        turns = [*turns, {"role": "user", "content": message}]
+        api, consulted = getattr(self.provider, "chat", None), ()
+        allowed = await asyncio.to_thread(tools.enabled) if isinstance(api, ExternalProvider) else ()
+        if allowed:
+            result = await self._wait(session, request_id, tools.answer(
+                api, turns, allowed, prompt=extra.get("prompt", SYSTEM_PROMPT), request_id=request_id,
+                session_environment=desktop_session))
+            reply, emotion, consulted = result.text, "neutral", result.consulted
+            found = [*found, *(item for item in result.memories if item not in found)]
+        else:
+            reply, emotion = await self._wait(session, request_id, self.provider.complete(turns, **extra))
+        # The memories are tracked one by one: a source would drop answers that are still valid.
+        sources |= set(consulted) - {"memories"}
+        return Turn(message, (reply, emotion, self.provider.name), True, bool(found or sources),
                     memories=used | {(item.id, item.updated) for item in found},
-                    shared=tuple(item.id for item in found))
+                    shared=tuple(item.id for item in found), sources=sources, consulted=consulted)
 
     def _related(self, message: str) -> list[memory.Memory]:
         """Only the chat API receives memories: never the one that proposes commands nor a search."""
@@ -463,27 +502,30 @@ class ConversationStore:
             return []  # The chat must still answer.
 
     @staticmethod
-    def _turns(context) -> tuple[list[dict[str, str]], frozenset]:
-        """What the API may see again, and the memories behind it."""
-        turns, used = [], frozenset()
+    def _turns(context) -> tuple[list[dict[str, str]], frozenset, frozenset]:
+        """What the API may see again, and the memories and lookups behind it."""
+        turns, used, sources = [], frozenset(), frozenset()
+        allowed = set(tools.enabled()) if any(turn.sources for turn in context.values()) else set()
         known = frozenset().union(*(turn.memories for turn in context.values()))
         valid = memory.current(known) if known and load_memory_sharing() else set()
         for turn in context.values():
             # Never leak rejected messages or local file paths to a later chat API.
             # An answer that used a memory is gone with it, or with its correction.
-            if turn.conversational and turn.memories <= valid:
+            if turn.conversational and turn.memories <= valid and turn.sources <= allowed:
                 used |= turn.memories
+                sources |= turn.sources
                 turns.append({"role": "user", "content": turn.message})
                 turns.append({"role": "assistant", "content": turn.result[0]})
-        return turns, used
+        return turns, used, sources
 
-    async def _advanced(self, planner, context, request_id, message, desktop_session) -> Turn | Approval:
+    async def _advanced(self, session, planner, context, request_id, message, desktop_session) -> Turn | Approval:
         chat = self.provider.chat
         # A different API only receives this message, never the conversation.
         shared = (chat.name, getattr(chat, "url", None)) == (planner.name, planner.url)
-        turns, used = await asyncio.to_thread(self._turns, context) if shared else ([], frozenset())
-        reply, emotion = await self._complete(planner, [*turns, {"role": "user", "content": message}],
-                                              prompt=ADVANCED_PROMPT + personality.load().prompt())
+        turns, used, sources = (await asyncio.to_thread(self._turns, context) if shared
+                                else ([], frozenset(), frozenset()))
+        reply, emotion = await self._wait(session, request_id, planner.complete(
+            [*turns, {"role": "user", "content": message}], prompt=ADVANCED_PROMPT + personality.load().prompt()))
         try:
             command = parse_command(reply)
         except AppError as exc:
@@ -493,7 +535,8 @@ class ConversationStore:
         with _file_errors():
             action = parse_action(reply)
             if not action:
-                return Turn(message, (reply, emotion, planner.name), shared, memories=used)
+                return Turn(message, (reply, emotion, planner.name), shared, bool(sources),
+                            memories=used, sources=sources)
             proposal = await asyncio.to_thread(Proposal.prepare, action)
         return Approval(request_id, message, proposal, f"{planner.name} · {planner.model}")
 
@@ -509,12 +552,21 @@ class ConversationStore:
             raise ProviderError("app_error", str(exc)) from exc
         return reply, "neutral", self.provider.name
 
-    async def _complete(self, provider, turns, **kwargs):
+    @staticmethod
+    async def _wait(session, request_id, work):
+        """Wait for the API within the time of one answer, unless the user stops it."""
+        session.thinking = thinking = Thinking(request_id, asyncio.ensure_future(work))
         try:
             async with asyncio.timeout(API_TIMEOUT):
-                return await provider.complete(turns, **kwargs)
+                return await thinking.task
         except TimeoutError as exc:
             raise ProviderError("timeout", "Se agotó el tiempo de respuesta. Vuelve a intentarlo.") from exc
+        except asyncio.CancelledError:
+            if not thinking.stopped:
+                raise  # The service is closing.
+            raise ProviderError("cancelled", "Detuviste la respuesta. No hice cambios.") from None
+        finally:
+            session.thinking = None
 
     async def _approved(self, pending: Approval):
         if isinstance(pending.local_action, SendMessage):
