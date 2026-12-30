@@ -49,6 +49,8 @@ lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muest
 - **Avatar 3D:** Kore respira, gesticula con las manos y mueve los labios con su voz, también en el avatar 2D. Elige entre
   3D y 2D en **⚙ → Estilo**. El modelo no se distribuye con el proyecto: sin él verás el 2D.
   [Cómo añadirlo y cuánto consume](ui/quickshell/README.md#avatar).
+- **Respuestas al momento:** el texto aparece mientras la API lo escribe, y si contestas por voz Kore empieza a hablar con la primera frase, sin
+  esperar el resto.
 - **Emociones:** la API elige con qué cara dice Kore cada respuesta: alegría, sorpresa, pena o duda. El avatar 3D la muestra en la cara, la cabeza y
   las manos, también mientras habla.
 - **Vista ancha:** en **⚙ → Estilo → Vista** puedes poner a Kore a la derecha y el chat a la izquierda.
@@ -219,6 +221,8 @@ genera la voz en tu equipo: ni el texto ni el audio salen a internet para hablar
 - Solo contesta en voz alta a lo que dictas. Lo escrito se responde por escrito.
 - Lee el principio de la respuesta, hasta unos 400 caracteres, sin código, tablas ni enlaces.
   El texto completo queda en el chat.
+- Empieza con la primera frase completa, mientras la API escribe las demás. Si la respuesta se interrumpe o pulsas **Detener**, se calla.
+  Antes de consultar tus datos puede decir algo como «déjame ver»; lo que venga después sigue la regla de los datos privados.
 - Mientras habla, el micrófono queda en pausa para que no se active ni apruebe permisos con su
   propia voz. No puedes interrumpirla hablando: pulsa **Callar**, envía otro mensaje u oculta el panel.
 - No lee correos, recordatorios ni resultados de comandos, salvo que marques esa opción.

@@ -4,6 +4,7 @@
         repeat: true
         property int step: 0
         property int ticks: 0
+        property var seen: []
         function find(item, test) {
             if (!item) return null
             if (test(item)) return item
@@ -29,6 +30,7 @@
                 step++
                 return
             }
+            if (liveText && seen[seen.length - 1] !== liveText) seen.push(liveText)
             if (window.busy || (approvalDialog.visible && !approvalDialog.opened)) return
             switch (step++) {
             case 0:
@@ -83,6 +85,11 @@
             case 11:
                 check(!approvalToken && messages.get(messages.count - 1).body.startsWith("Notas listas."))
                 check(messages.get(messages.count - 1).body.includes("Pasos realizados:"))
+                submitMessage("cuenta algo", null, "text")
+                break
+            case 12:
+                check(messages.get(messages.count - 1).body === "Había una vez... fin." && emotion === "happy")
+                check(seen.includes("Había") && seen.includes("Había una vez") && !liveText)
                 console.log("PANEL_OK")
                 Qt.quit()
             }

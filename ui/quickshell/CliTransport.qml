@@ -6,6 +6,7 @@ Item {
     id: bridge
     signal healthFinished(bool available, string provider)
     signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories, var consulted, string emotion)
+    signal chatProgress(string sessionId, string requestId, var data)  // The answer while it is written.
     signal speechSaved(var speech)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
@@ -76,6 +77,10 @@ Item {
                     data = JSON.parse(line)
                 } catch (error) {
                     bridge.fail("El puente devolvió JSON inválido.")
+                    return
+                }
+                if (bridge.operation === "chat" && typeof data?.event === "string") {
+                    bridge.chatProgress(bridge.pendingSessionId, bridge.pendingRequestId, data)
                     return
                 }
                 if (!data || typeof data.ok !== "boolean") {
@@ -189,7 +194,7 @@ Item {
             return
         }
         const payload = {session_id: sessionId, request_id: requestId, message: message,
-                         source: source || "text", decision: decision || null, approval_id: token || null}
+                         source: source || "text", decision: decision || null, approval_id: token || null, stream: true}
         payload.desktop_session = desktopSession()
         if (typeof resumeAfter === "string") payload.resume_after = resumeAfter
         if (answer) {
