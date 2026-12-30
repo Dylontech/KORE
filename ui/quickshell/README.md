@@ -95,7 +95,14 @@ vuelve a encender solo.
 Las **figuras** se guardan en `assistant.sqlite3` solo con su nombre y fecha. No se pierden al borrar lo que las desbloqueó.
 
 Las paredes se eligen en **⚙ → Estilo**: verde pastel o blanco. Los muebles están en `Room.qml`, hechos con las formas básicas de
-Qt Quick 3D, y las tarjetas en `RoomPanel.qml`. Con el avatar 2D no se dibuja la habitación, pero sus tarjetas funcionan igual.
+Qt Quick 3D, y las tarjetas en `RoomPanel.qml`.
+
+La madera, el piso, las paredes y las telas usan materiales PBR (`SurfaceMaterial.qml`): color, mapa de normales, rugosidad y
+oclusión ambiental. Además, la escena calcula la oclusión donde se tocan los muebles. Kore conserva su sombreado de anime. Las
+texturas de `room/` son propias: `python tools/room_textures.py` las vuelve a crear y necesita `numpy` y Pillow. Para usar Kore
+no hacen falta.
+
+Con el avatar 2D no se dibuja la habitación, pero sus tarjetas funcionan igual.
 
 ### Menú de acciones
 
@@ -112,7 +119,7 @@ en reposo, en una pantalla virtual a 60 Hz, con la gráfica integrada AMD Radeon
 |---|---|---|---|---|---|
 | 3D | Compacto | 25,5 % | 11,1 % | 240 MiB | 219 MiB |
 | 3D | Ancho | 25,1 % | 12,0 % | 243 MiB | 227 MiB |
-| 3D | Habitación, pantalla completa (1920×1080) | 43 a 47 % | 19 a 22 % | 304 a 317 MiB | 308 a 312 MiB |
+| 3D | Habitación, pantalla completa (1920×1080) | 51 a 55 % | 29 a 33 % | 336 a 343 MiB | 320 a 333 MiB |
 | 2D | Compacto | 1,8 % | 1,0 % | 147 MiB | 67 MiB |
 | Cualquiera | Oculto | 0 % | 0 % | Igual | Igual |
 

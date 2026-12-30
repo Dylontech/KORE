@@ -38,6 +38,14 @@ def test_avatar_layers_share_one_grid():
         assert len(rows) == lines and {len(row) for row in rows} == {columns}
 
 
+def test_the_finishes_of_the_room_have_their_textures():
+    folder = Path(__file__).resolve().parents[2] / "ui/quickshell"
+    finishes = set(re.findall(r'Finish \{ id: \w+; name: "(\w+)"', (folder / "Room.qml").read_text()))
+    assert finishes == {"wood", "floor", "wall", "cloth"}
+    assert {path.name for path in (folder / "room").iterdir()} == {
+        f"{name}_{image}" for name in finishes for image in ("color.jpg", "normal.png", "detail.jpg")}
+
+
 def test_the_converter_keeps_the_shading_of_the_model():
     convert = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tools/avatar3d.py"))["toon_materials"]
 

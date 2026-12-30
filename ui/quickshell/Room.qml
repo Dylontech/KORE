@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick3D
 
-// Kore's room, in centimeters, made only of Qt's basic shapes. The camera of each spot looks at one wall;
+// Kore's room, in centimeters, made of Qt's basic shapes. tools/room_textures.py draws its textures. The camera of each spot looks at one wall;
 // the wall behind the general view does not exist.
 Node {
     id: room
@@ -23,34 +23,47 @@ Node {
 
     // The parent looks for "spot" from the object that was clicked.
     component Spot: Node { property string spot: "" }
-    component Paint: PrincipledMaterial { roughness: 1; specularAmount: 0 }
+    component Picture: Texture {
+        property string name
+        source: Qt.resolvedUrl("room/" + name)
+        generateMipmaps: true
+        mipFilter: Texture.Linear
+    }
+    component Finish: Node {
+        id: look
+        property string name
+        property real tile
+        property real depth: 1
+        readonly property Texture color: Picture { name: look.name + "_color.jpg" }
+        readonly property Texture normal: Picture { name: look.name + "_normal.png" }
+        readonly property Texture detail: Picture { name: look.name + "_detail.jpg" }
+    }
     component Glow: PrincipledMaterial { lighting: PrincipledMaterial.NoLighting }
     component Box: Model {
+        id: box
         property vector3d size: Qt.vector3d(10, 10, 10)
         property color tint: room.trim
+        property var finish: null
+        property bool curved: false
         source: "#Cube"
         pickable: true
         scale: size.times(0.01)
-        materials: Paint { baseColor: tint }
+        materials: SurfaceMaterial { tint: box.tint; finish: box.finish; extent: box.size; curved: box.curved }
     }
-    component Round: Box { source: "#Cylinder" }
-    component Ball: Box { source: "#Sphere" }
+    component Round: Box { source: "#Cylinder"; curved: true }
+    component Ball: Box { source: "#Sphere"; curved: true }
+
+    Finish { id: wooden; name: "wood"; tile: 90; depth: 2 }
+    Finish { id: boards; name: "floor"; tile: 160 }
+    Finish { id: plaster; name: "wall"; tile: 130 }
+    Finish { id: woven; name: "cloth"; tile: 26 }
+    Finish { id: wool; name: "cloth"; tile: 90; depth: 1.4 }
 
     // Shell
-    Box { castsShadows: false; pickable: false; position: Qt.vector3d(0, -5, 145); size: Qt.vector3d(540, 10, 750); tint: "#d8bd9b" }
-    Repeater3D {  // Floor boards
-        model: 18
-        Box {
-            castsShadows: false
-            pickable: false
-            position: Qt.vector3d(0, 0.1, -210 + index * 40)
-            size: Qt.vector3d(520, 0.3, 0.8)
-            tint: "#bd9d78"
-        }
-    }
-    Box { castsShadows: false; pickable: false; position: Qt.vector3d(0, 130, -225); size: Qt.vector3d(540, 260, 10); tint: room.wall }
-    Box { castsShadows: false; pickable: false; position: Qt.vector3d(-265, 130, 145); size: Qt.vector3d(10, 260, 750); tint: room.wall }
-    Box { castsShadows: false; pickable: false; position: Qt.vector3d(265, 130, 145); size: Qt.vector3d(10, 260, 750); tint: room.wall }
+    Box { castsShadows: false; pickable: false; position: Qt.vector3d(0, -5, 145); size: Qt.vector3d(540, 10, 750); tint: "#e0bd92"; finish: boards }
+    Box { castsShadows: false; pickable: false; position: Qt.vector3d(0, 130, -225); size: Qt.vector3d(540, 260, 10); tint: room.wall; finish: plaster }
+    Box { castsShadows: false; pickable: false; position: Qt.vector3d(-265, 130, 145); size: Qt.vector3d(10, 260, 750); tint: room.wall; finish: plaster }
+    Box { castsShadows: false; pickable: false; position: Qt.vector3d(265, 130, 145); size: Qt.vector3d(10, 260, 750); tint: room.wall; finish: plaster }
     Model {  // No light reaches the ceiling from above.
         source: "#Cube"
         castsShadows: false
@@ -93,8 +106,8 @@ Node {
             materials: Glow { alphaMode: PrincipledMaterial.Blend; baseColorMap: Texture { sourceItem: shine; tilingModeVertical: Texture.ClampToEdge } }
         }
     }
-    Round { castsShadows: false; pickable: false; position: Qt.vector3d(-10, 0.6, 30); size: Qt.vector3d(210, 1, 210); tint: "#f4efe4" }
-    Round { castsShadows: false; pickable: false; position: Qt.vector3d(-10, 0.9, 30); size: Qt.vector3d(180, 1, 180); tint: room.white ? "#b9dcc4" : "#8fc3a2" }
+    Round { castsShadows: false; pickable: false; position: Qt.vector3d(-10, 0.6, 30); size: Qt.vector3d(210, 1, 210); tint: "#f4efe4"; finish: wool }
+    Round { castsShadows: false; pickable: false; position: Qt.vector3d(-10, 0.9, 30); size: Qt.vector3d(180, 1, 180); tint: room.white ? "#b9dcc4" : "#8fc3a2"; finish: wool }
 
     // Closet and door, on the left wall
     Spot {
@@ -117,8 +130,8 @@ Node {
                         position: Qt.vector3d(2, 0, -40 + index * 19)
                         eulerRotation.y: 38
                         Round { castsShadows: false; y: 194; size: Qt.vector3d(1, 12, 1); tint: "#8b9692" }
-                        Box { castsShadows: false; y: 183; size: Qt.vector3d(40, 9, 6); tint: modelData }
-                        Box { castsShadows: false; y: 146 - index % 2 * 8; size: Qt.vector3d(33, 70 + index % 2 * 16, 7); tint: modelData }
+                        Box { castsShadows: false; y: 183; size: Qt.vector3d(40, 9, 6); tint: modelData; finish: woven }
+                        Box { castsShadows: false; y: 146 - index % 2 * 8; size: Qt.vector3d(33, 70 + index % 2 * 16, 7); tint: modelData; finish: woven }
                     }
                 }
                 Repeater3D {  // Shoe boxes
@@ -133,8 +146,8 @@ Node {
             Node {
                 position: Qt.vector3d(33 + index * 4, 122, index * 115 - 57.5 + (room.closetOpen && index === 1 ? -108 : 0))
                 Behavior on z { NumberAnimation { duration: 700; easing.type: Easing.InOutCubic } }
-                Box { castsShadows: false; size: Qt.vector3d(3, 226, 116); tint: room.wood }
-                Box { castsShadows: false; x: 1.8; size: Qt.vector3d(1, 206, 96); tint: "#e6c8a3" }
+                Box { castsShadows: false; size: Qt.vector3d(3, 226, 116); tint: room.wood; finish: wooden }
+                Box { castsShadows: false; x: 1.8; size: Qt.vector3d(1, 206, 96); tint: "#e6c8a3"; finish: wooden }
                 Box { castsShadows: false; position: Qt.vector3d(3, 0, index ? -48 : 48); size: Qt.vector3d(2, 34, 3); tint: "#5d6b66" }
             }
         }
@@ -143,8 +156,8 @@ Node {
         spot: "door"
         position: Qt.vector3d(-258, 0, 105)
         Box { y: 106; size: Qt.vector3d(6, 212, 104) }
-        Box { position: Qt.vector3d(3, 102, 0); size: Qt.vector3d(5, 204, 90); tint: room.wood }
-        Repeater3D { model: [58, 150]; Box { position: Qt.vector3d(6, modelData, 0); size: Qt.vector3d(1, 74, 66); tint: "#e6c8a3" } }
+        Box { position: Qt.vector3d(3, 102, 0); size: Qt.vector3d(5, 204, 90); tint: room.wood; finish: wooden }
+        Repeater3D { model: [58, 150]; Box { position: Qt.vector3d(6, modelData, 0); size: Qt.vector3d(1, 74, 66); tint: "#e6c8a3"; finish: wooden } }
         Ball { position: Qt.vector3d(10, 100, -36); size: Qt.vector3d(7, 7, 7); tint: "#5d6b66" }
     }
 
@@ -152,9 +165,9 @@ Node {
     Spot {
         spot: "shelf"
         position: Qt.vector3d(-125, 0, -203)
-        Box { position: Qt.vector3d(0, 105, -14); size: Qt.vector3d(130, 210, 3); tint: room.darkWood }
-        Repeater3D { model: [-65, 65]; Box { position: Qt.vector3d(modelData, 105, 0); size: Qt.vector3d(4, 210, 32); tint: room.wood } }
-        Repeater3D { model: 6; Box { position: Qt.vector3d(0, 4 + index * 41, 0); size: Qt.vector3d(130, 4, 32); tint: room.wood } }
+        Box { position: Qt.vector3d(0, 105, -14); size: Qt.vector3d(130, 210, 3); tint: room.darkWood; finish: wooden }
+        Repeater3D { model: [-65, 65]; Box { position: Qt.vector3d(modelData, 105, 0); size: Qt.vector3d(4, 210, 32); tint: room.wood; finish: wooden } }
+        Repeater3D { model: 6; Box { position: Qt.vector3d(0, 4 + index * 41, 0); size: Qt.vector3d(130, 4, 32); tint: room.wood; finish: wooden } }
         Repeater3D {  // Books
             model: 54
             Box {
@@ -164,6 +177,7 @@ Node {
                 position: Qt.vector3d(-57 + (index % 18) * 6.6, [6, 47, 170][row] + tall / 2, 2)
                 eulerRotation.z: index % 18 === 14 && row ? -9 : 0
                 size: Qt.vector3d(5.6, tall, 21)
+                finish: woven
                 tint: ["#2e8b62", "#e8d9b5", "#7d6bbd", "#31453f", "#d98c7a", "#9fc7b0", "#c7a15a"][(index * 5 + row) % 7]
             }
         }
@@ -252,16 +266,17 @@ Node {
         Box { castsShadows: false; position: Qt.vector3d(0, 219, -28); size: Qt.vector3d(162, 6, 5) }
         Box { castsShadows: false; position: Qt.vector3d(0, 111, -26); size: Qt.vector3d(166, 5, 11) }
         Repeater3D { model: [-78, 0, 78]; Box { castsShadows: false; position: Qt.vector3d(modelData, 165, -28); size: Qt.vector3d(5, 106, 4) } }
-        Round { position: Qt.vector3d(0, 228, -20); eulerRotation.z: 90; size: Qt.vector3d(3, 230, 3); tint: room.darkWood }
+        Round { position: Qt.vector3d(0, 228, -20); eulerRotation.z: 90; size: Qt.vector3d(3, 230, 3); tint: room.darkWood; finish: wooden }
         Repeater3D {  // Curtains
             model: 10
             Round {
                 position: Qt.vector3d((index < 5 ? -108 : 72) + index % 5 * 9, 160, -20)
                 size: Qt.vector3d(11, 134, 8)
                 tint: room.white ? "#a9d3b8" : "#f6f3ea"
+                finish: woven
             }
         }
-        Box { y: 74; size: Qt.vector3d(170, 5, 62); tint: room.wood }
+        Box { y: 74; size: Qt.vector3d(170, 5, 62); tint: room.wood; finish: wooden }
         Repeater3D { model: [[-80, -26], [-80, 26], [80, -26]]; Box { position: Qt.vector3d(modelData[0], 36, modelData[1]); size: Qt.vector3d(5, 72, 5) } }
         Box { position: Qt.vector3d(62, 38, 0); size: Qt.vector3d(42, 66, 54) }
         Repeater3D { model: 3; Box { position: Qt.vector3d(62, 18 + index * 21, 28); size: Qt.vector3d(38, 18, 2); tint: "#eee6d8" } }
@@ -297,9 +312,9 @@ Node {
             eulerRotation.y: 24
             Round { y: 24; size: Qt.vector3d(5, 40, 5); tint: "#5d6b66" }
             Repeater3D { model: 5; Box { eulerRotation.y: index * 72; y: 5; size: Qt.vector3d(4, 4, 46); tint: "#5d6b66" } }
-            Round { y: 46; size: Qt.vector3d(48, 8, 46); tint: "#f3f4f1" }
+            Round { y: 46; size: Qt.vector3d(48, 8, 46); tint: "#f3f4f1"; finish: woven }
             Box { position: Qt.vector3d(0, 78, 21); size: Qt.vector3d(42, 46, 6); tint: "#f3f4f1" }
-            Box { position: Qt.vector3d(0, 78, 24.5); size: Qt.vector3d(30, 34, 1); tint: "#2bd091" }
+            Box { position: Qt.vector3d(0, 78, 24.5); size: Qt.vector3d(30, 34, 1); tint: "#2bd091"; finish: woven }
         }
     }
 
@@ -307,20 +322,20 @@ Node {
     Spot {
         spot: "bed"
         position: Qt.vector3d(158, 0, 80)
-        Box { position: Qt.vector3d(98, 58, 0); size: Qt.vector3d(7, 100, 134); tint: room.wood }
-        Repeater3D { model: 3; Box { position: Qt.vector3d(93, 76, -41 + index * 41); size: Qt.vector3d(5, 46, 38); tint: "#e9e2f5" } }
-        Box { position: Qt.vector3d(0, 18, 0); size: Qt.vector3d(196, 20, 128); tint: room.wood }
-        Box { position: Qt.vector3d(-2, 37, 0); size: Qt.vector3d(188, 20, 122) }
-        Box { position: Qt.vector3d(-24, 43, 0); size: Qt.vector3d(148, 14, 127); tint: "#8fc3a2" }
-        Box { position: Qt.vector3d(38, 46, 0); size: Qt.vector3d(28, 11, 128); tint: "#f6f3ea" }
-        Repeater3D { model: [-30, 30]; Ball { position: Qt.vector3d(72, 54, modelData); eulerRotation.z: 22; size: Qt.vector3d(36, 19, 54); tint: "#fffdf7" } }
-        Ball { position: Qt.vector3d(50, 57, 4); size: Qt.vector3d(18, 26, 30); tint: "#b8a6df" }
+        Box { position: Qt.vector3d(98, 58, 0); size: Qt.vector3d(7, 100, 134); tint: room.wood; finish: wooden }
+        Repeater3D { model: 3; Box { position: Qt.vector3d(93, 76, -41 + index * 41); size: Qt.vector3d(5, 46, 38); tint: "#e9e2f5"; finish: woven } }
+        Box { position: Qt.vector3d(0, 18, 0); size: Qt.vector3d(196, 20, 128); tint: room.wood; finish: wooden }
+        Box { position: Qt.vector3d(-2, 37, 0); size: Qt.vector3d(188, 20, 122); finish: woven }
+        Box { position: Qt.vector3d(-24, 43, 0); size: Qt.vector3d(148, 14, 127); tint: "#8fc3a2"; finish: woven }
+        Box { position: Qt.vector3d(38, 46, 0); size: Qt.vector3d(28, 11, 128); tint: "#f6f3ea"; finish: woven }
+        Repeater3D { model: [-30, 30]; Ball { position: Qt.vector3d(72, 54, modelData); eulerRotation.z: 22; size: Qt.vector3d(36, 19, 54); tint: "#fffdf7"; finish: woven } }
+        Ball { position: Qt.vector3d(50, 57, 4); size: Qt.vector3d(18, 26, 30); tint: "#b8a6df"; finish: woven }
     }
     Spot {
         spot: "bed"
         position: Qt.vector3d(234, 0, -18)
         Box { y: 27; size: Qt.vector3d(44, 46, 46) }
-        Box { y: 52; size: Qt.vector3d(48, 4, 50); tint: room.wood }
+        Box { y: 52; size: Qt.vector3d(48, 4, 50); tint: room.wood; finish: wooden }
         Repeater3D {
             model: 2
             Node {
@@ -373,7 +388,7 @@ Node {
         model: ["#8fc3a2", "#efb7c4", "#8f7cc9"]
         Node {
             position: Qt.vector3d(258, 165 + index % 2 * 14, 36 + index * 44)
-            Box { castsShadows: false; size: Qt.vector3d(3, 40, 32); tint: room.wood }
+            Box { castsShadows: false; size: Qt.vector3d(3, 40, 32); tint: room.wood; finish: wooden }
             Box { castsShadows: false; x: -1.4; size: Qt.vector3d(1.4, 34, 26); tint: "#fffdf7" }
             Ball { castsShadows: false; position: Qt.vector3d(-2, -2, 0); size: Qt.vector3d(1, 17, 17); tint: modelData }
         }

@@ -260,8 +260,14 @@ Item {
         environment: SceneEnvironment {
             backgroundMode: SceneEnvironment.Transparent
             antialiasingMode: SceneEnvironment.MSAA
-            antialiasingQuality: SceneEnvironment.High
+            antialiasingQuality: avatar.room ? SceneEnvironment.Medium : SceneEnvironment.High
             tonemapMode: SceneEnvironment.TonemapModeLinear
+            // Contact shadows where the furniture meets the floor and the walls.
+            aoEnabled: !!avatar.room
+            aoStrength: 70
+            aoDistance: 28
+            aoSoftness: 40
+            aoSampleRate: 2
         }
         DirectionalLight {
             // It follows the camera, so Kore's face is never in the dark.
