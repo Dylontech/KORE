@@ -149,7 +149,47 @@ Window {
     readonly property real chatWidth: split ? Math.min(560, width / 2) : width
     readonly property bool dialogOpen: settingsDialog.visible || chatsDialog.visible || memoryDialog.visible
         || clearDialog.visible || sourceDialog.visible || editDialog.visible || deleteDialog.visible
+    property string spot: "room"
+    property bool spotOpen: false  // The card of that spot.
+    property bool closetOpen: false
+    property var roomInfo: ({reminders: [], routines: [], projects: [], achievements: [], resting: false})
+    property string roomFailure: ""
+    readonly property bool typing: composer.activeFocus && composer.text !== ""
+    function goTo(name) {
+        spot = name
+        spotOpen = name !== "room"
+        askRoom({})
+    }
+    function useSpot(name) {  // A click on the room.
+        if (name === "door") environment = false
+        else if (name === "lamp" && spot === "bed") askRoom({resting: !roomInfo.resting})
+        else if (name === "closet" && spot === "closet") closetOpen = !closetOpen
+        else goTo(name === "lamp" || name === "clock" ? "bed" : name)
+    }
+    function askRoom(payload) {
+        if (useMock) showRoom(mock.room(payload))
+        else roomService.call("room", payload)
+    }
+    function showRoom(data) {
+        const valid = data.ok && Array.isArray(data.achievements)  // A kored without the room answers something else.
+        roomFailure = valid ? "" : data.error?.message || "No se pudo leer la habitación. Reinicia kored si acabas de actualizar Kore."
+        if (!valid) return
+        if (data.resting && !roomInfo.resting) voice.listening = false
+        roomInfo = data
+    }
+    Korectl { id: roomService; onFinished: (_request, data) => window.showRoom(data) }
+    SystemClock { id: wallClock; precision: SystemClock.Minutes }
+    Timer {  // The rest can end by itself.
+        running: window.visible && window.roomInfo.resting
+        interval: 60000
+        repeat: true
+        onTriggered: window.askRoom({})
+    }
     onEnvironmentChanged: {
+        spot = "room"
+        spotOpen = false
+        closetOpen = false
+        if (environment) askRoom({})
         visibility = environment ? Window.FullScreen : Window.Windowed
         placement.restart()
     }
@@ -186,9 +226,16 @@ Window {
     Shortcut {
         sequence: "Escape"
         enabled: window.environment && !window.dialogOpen && !approvalDialog.visible && !actionsMenu.visible
-        onActivated: window.environment = false
-        onActivatedAmbiguously: window.environment = false  // An open tooltip also takes Escape.
+        onActivated: window.goBack()
+        onActivatedAmbiguously: window.goBack()  // An open tooltip also takes Escape.
     }
+    function goBack() {
+        if (spotOpen) spotOpen = false
+        else environment = false
+    }
+    // In a message with text, the arrows move its cursor.
+    Shortcut { sequence: "Left"; enabled: roomPanel.browsing; onActivated: roomPanel.move(-1) }
+    Shortcut { sequence: "Right"; enabled: roomPanel.browsing; onActivated: roomPanel.move(1) }
 
     property bool useMock: Quickshell.env("KORE_UI_MOCK") !== "0"
     property bool ready: false
@@ -430,6 +477,7 @@ Window {
         pending = false
         retryingService = false
         errorMessage = ""
+        if (environment) askRoom({})
         if (typeof speakVolume === "number" && !useMock) speaker.speak(reply, speakVolume)
         if (follow) Qt.callLater(history.showLatest)
     }
@@ -695,6 +743,7 @@ Window {
     Component.onCompleted: {
         ready = true
         transport().health()
+        if (!useMock) askRoom({})  // Kore may be resting since before.
     }
 
     // What only this window needs. The service does not read it.
@@ -708,15 +757,10 @@ Window {
             id: preferences
             property string avatar: "3d"
             property string layout: "compact"
+            property string walls: "green"
         }
     }
 
-    // Kore's room (goal 0.8.0) loads here, behind the avatar. It has no source yet.
-    Loader {
-        id: roomLoader
-        anchors.fill: avatarStage
-        active: window.environment
-    }
 
     AvatarStage {
         id: avatarStage
@@ -724,6 +768,17 @@ Window {
         anchors.fill: parent
         anchors.leftMargin: window.split ? window.chatWidth : 0
         clear: window.split
+        spot: window.spot
+        room: !window.environment ? null : ({
+            white: preferences.walls === "white",
+            night: wallClock.hours < 7 || wallClock.hours >= 19,
+            resting: window.roomInfo.resting,
+            closetOpen: window.closetOpen,
+            unlocked: window.roomInfo.achievements,
+            lines: window.roomInfo.reminders.map(item => roomPanel.describe(item)),
+            clock: Qt.formatDateTime(wallClock.date, "HH:mm")
+        })
+        onUsed: name => window.useSpot(name)
         colors: theme
         mood: window.avatarMood
         running: window.visible
@@ -738,6 +793,33 @@ Window {
         width: 1
         height: parent.height
         color: theme.border
+    }
+
+    RoomPanel {
+        id: roomPanel
+        readonly property bool browsing: window.environment && !window.typing && !window.dialogOpen
+            && !approvalDialog.visible && !actionsMenu.visible && !(window.activeFocusItem?.parent instanceof SpinBox)
+        visible: window.environment
+        anchors.fill: avatarStage
+        colors: theme
+        spot: window.spot
+        open: window.spotOpen
+        working: window.busy || !!window.approvalToken
+        closetOpen: window.closetOpen
+        simulated: window.useMock
+        info: window.roomInfo
+        failure: window.roomFailure
+        onWent: name => window.goTo(name)
+        onClosed: window.spotOpen = false
+        onClosetToggled: window.closetOpen = !window.closetOpen
+        onExited: window.environment = false
+        onMemoriesRequested: project => {
+            memoryDialog.wanted = project
+            memoryDialog.open()
+        }
+        onAsked: text => window.runAction(text, true)
+        onActionsRequested: actionsMenu.open()
+        onRestRequested: resting => window.askRoom({resting})
     }
 
     ColumnLayout {
@@ -804,6 +886,12 @@ Window {
                 ToolTip.text: "Escucha incluso con el panel oculto. " + window.dictationPrivacy
                 onClicked: voice.listening = !voice.listening
             }
+        }
+
+        RowLayout {
+            visible: window.roomInfo.resting && !window.environment
+            Label { Layout.fillWidth: true; text: "Kore está descansando, sin sugerencias."; color: theme.muted }
+            NeonButton { text: "Despertar"; onClicked: window.askRoom({resting: false}) }
         }
 
         Label {
@@ -1056,6 +1144,9 @@ Window {
                         if (event.key === Qt.Key_Return && !inputMethodComposing && !(event.modifiers & Qt.ShiftModifier)) {
                             event.accepted = true
                             sendMessage()
+                        } else if (roomPanel.browsing && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {
+                            event.accepted = true  // Nothing is written: the arrows go around the room.
+                            roomPanel.move(event.key === Qt.Key_Left ? -1 : 1)
                         }
                     }
                 }
@@ -1122,6 +1213,11 @@ Window {
     MemoryDialog {
         id: memoryDialog
         colors: theme
+        onClosed: {
+            if (!window.environment) return
+            composer.forceActiveFocus()
+            window.askRoom({})
+        }
         working: window.busy
         anchors.centerIn: parent
         width: Math.min(420, window.width - 24)
@@ -1334,6 +1430,7 @@ Window {
             settingsTabs.currentIndex = 0
             avatarBox.currentIndex = preferences.avatar === "2d" ? 1 : 0
             layoutBox.currentIndex = preferences.layout === "wide" ? 1 : 0
+            wallsBox.currentIndex = preferences.walls === "white" ? 1 : 0
             advancedOnly.checked = false
             standardButton(Dialog.Ok).text = Qt.binding(() => editingVoice ? "Guardar voz"
                 : editingPermissions ? "Guardar permisos" : editingMail ? "Guardar correo"
@@ -1369,6 +1466,7 @@ Window {
             } else if (editingPersonality) {
                 preferences.avatar = avatarBox.currentIndex === 1 ? "2d" : "3d"
                 preferences.layout = layoutBox.currentIndex === 1 ? "wide" : "compact"
+                preferences.walls = wallsBox.currentIndex === 1 ? "white" : "green"
                 if (!window.useMock) preferencesFile.writeAdapter()
                 transport().savePersonality(personalityForm.result)
             } else if (editingWhatsapp) {
@@ -1526,6 +1624,14 @@ Window {
                         enabled: avatarBox.currentIndex === 0  // Only for the 3D avatar.
                         Accessible.name: "Vista"
                         model: ["Compacta, Kore detrás del chat", "Ancha, Kore a la derecha"]
+                    }
+                    Label { text: "Paredes de la habitación"; color: theme.text }
+                    ComboBox {
+                        id: wallsBox
+                        Layout.fillWidth: true
+                        enabled: avatarBox.currentIndex === 0
+                        Accessible.name: "Paredes de la habitación"
+                        model: ["Verde pastel", "Blanco"]
                     }
                     PersonalitySettingsForm {
                         id: personalityForm

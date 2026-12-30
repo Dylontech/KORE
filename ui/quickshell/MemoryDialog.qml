@@ -11,6 +11,7 @@ NeonDialog {
     property string failure: ""
     property var editing: null
     property string sent: ""
+    property string wanted: ""  // Project to show first.
     readonly property alias asking: confirm
     signal requested(var payload)
 
@@ -63,7 +64,8 @@ NeonDialog {
     onOpened: {
         items = []
         loaded = false
-        search.clear()
+        search.text = wanted
+        wanted = ""
         edit(null)
         request({action: "list"})
     }
@@ -153,7 +155,7 @@ NeonDialog {
             id: search
             objectName: "memorySearch"
             Layout.fillWidth: true
-            visible: memoryDialog.items.length > 5
+            visible: memoryDialog.items.length > 5 || text !== ""
             placeholderText: "Buscar"
             Accessible.name: "Buscar en los recuerdos"
         }

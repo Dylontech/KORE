@@ -16,7 +16,11 @@ Item {
     readonly property Item avatar: loader.item
     readonly property bool replaced: loader.source.toString() !== source.toString()  // By a fallback.
 
-    enabled: false  // Never take clicks or focus from the chat.
+    property var room: null  // Kore's room, only for avatars that can show it.
+    property string spot: "room"
+    signal used(string spot)
+
+    enabled: !!room  // Otherwise it never takes clicks from the chat.
 
     function load(address) {
         loader.setSource(address, {mood: stage.mood, running: stage.running, mouth: stage.mouth, colors: stage.colors})
@@ -40,4 +44,11 @@ Item {
     Binding { target: loader.item; when: !!loader.item; property: "running"; value: stage.running }
     Binding { target: loader.item; when: !!loader.item; property: "mouth"; value: stage.mouth }
     Binding { target: loader.item; when: loader.item?.clear !== undefined; property: "clear"; value: stage.clear }
+    Binding { target: loader.item; when: loader.item?.room !== undefined; property: "room"; value: stage.room }
+    Binding { target: loader.item; when: loader.item?.spot !== undefined; property: "spot"; value: stage.spot }
+    Connections {
+        target: loader.item
+        ignoreUnknownSignals: true
+        function onUsed(spot) { stage.used(spot) }
+    }
 }

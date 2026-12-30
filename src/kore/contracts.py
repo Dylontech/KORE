@@ -144,6 +144,10 @@ class WhatsAppMedia(StrictModel):
     message: str = Field(min_length=1, max_length=128)
 
 
+class RoomRequest(StrictModel):
+    resting: StrictBool | None = None  # Without it, only read.
+
+
 class InitiativeSettings(StrictModel):
     enabled: StrictBool
     games: StrictBool

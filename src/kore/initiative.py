@@ -20,6 +20,7 @@ from .storage import data_path, private_database
 SETTLE = 5  # Steam and VS Code open and rename windows while they start.
 PULSE = 60
 OFFER_LIMIT = 600
+REST_LIMIT = 8 * 3600  # Forgotten, the rest ends by itself.
 AGAIN = 3 * 3600
 QUIET = 600  # Between suggestions that no action of the user triggered.
 USAGE = 2 * 3600
@@ -96,6 +97,7 @@ class Initiative:
         self.active = False
         self.cursor = ""
         self.pulsed = self.used = self.rest = 0.0
+        self.rests_until = 0.0
 
     def now(self) -> float:
         return self.scheduler.clock()
@@ -109,7 +111,17 @@ class Initiative:
         self.changed.set()
 
     def silenced(self) -> bool:
-        return _muted("all", self.today())
+        return self._quiet("all")
+
+    # Kore rests: no suggestions or conversations of her own. Alarms and reminders still sound.
+    def set_resting(self, resting: bool) -> None:
+        self.rests_until = self.now() + REST_LIMIT if resting else 0.0
+
+    def resting(self) -> bool:
+        return self.now() < self.rests_until
+
+    def _quiet(self, kind: str) -> bool:
+        return self.resting() or _muted(kind, self.today())
 
     def silence(self) -> None:
         _mute("all", self.today())
@@ -195,7 +207,7 @@ class Initiative:
     async def _ask(self, family: str) -> None:
         try:
             await asyncio.sleep(SETTLE)
-            if (not self._titles(family) or _muted(family, self.today())
+            if (not self._titles(family) or self._quiet(family)
                     or self.now() - _last(family) < AGAIN):
                 return
             await (self._ask_game() if family == "games" else self._ask_project())
@@ -236,7 +248,7 @@ class Initiative:
             return
         state = await asyncio.to_thread(activity.git_state, project.path)
         kind = f"git:{project.path}"
-        if (not state or not state.summary() or _muted("git", self.today())
+        if (not state or not state.summary() or self._quiet("git")
                 or self.now() - _last(kind) < AGAIN):
             return
         text = f"{project.name} tiene {state.summary()}"
@@ -309,7 +321,7 @@ class Initiative:
         self.pulsed = now
         if not await self._in_use(now) or await self._busy_screen():
             return
-        if now - _last("any") < QUIET or _muted("any", self.today()):
+        if now - _last("any") < QUIET or self._quiet("any"):
             return
         for suggest in (self._digest, self._deadline, self._pause):
             if work := await suggest(now):

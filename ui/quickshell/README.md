@@ -71,11 +71,31 @@ En **⚙ → Estilo → Vista**, **Ancha** abre un panel de 840 px con el chat a
 Con el avatar 2D se usa siempre la vista compacta. Si la ventana mide menos de 720 px, Kore vuelve detrás del chat.
 
 **⛶** pasa a pantalla completa con cualquier avatar, y **Esc** o el mismo botón vuelven al panel. Se conservan los mensajes
-y el borrador. Ocultar el panel también sale de pantalla completa. `roomLoader`, en `shell.qml`, es el lugar reservado
-para la habitación; todavía está vacío.
+y el borrador. Ocultar el panel también sale de pantalla completa.
 
 Hyprland agranda la ventana desde su centro, así que Kore la recoloca con `hyprctl` si se sale por la izquierda.
 Si usas una regla de tamaño para `^Kore.*$` y quieres evitar ese pequeño salto al abrir, cambia su ancho a `840`.
+
+### Habitación
+
+En pantalla completa Kore está en su habitación. Muévete con los botones de abajo, con **←** y **→** si no hay texto en el
+mensaje, o haciendo clic en los muebles. **Esc** cierra primero la tarjeta de la zona.
+
+| Zona | Qué hace |
+|---|---|
+| Clóset | Se abre y se cierra. La ropa llegará con la tienda. La puerta vuelve al panel. |
+| Librero | Abre los recuerdos, todos o por proyecto. Tiene seis figuras que se consiguen al usar Kore. |
+| Escritorio | Muestra tus pendientes, ejecuta rutinas y abre el menú de acciones. La ventana cambia de día a noche a las 7:00 y a las 19:00. |
+| Cama | Activa el descanso, muestra tus alarmas y crea otras. |
+
+**Descanso:** apaga el micrófono y detiene las sugerencias y las conversaciones por voz de WhatsApp. Termina con **Despertar**,
+a las 8 horas o al reiniciar `kored`. Las alarmas, los recordatorios y los demás avisos siguen funcionando. El micrófono no se
+vuelve a encender solo.
+
+Las **figuras** se guardan en `assistant.sqlite3` solo con su nombre y fecha. No se pierden al borrar lo que las desbloqueó.
+
+Las paredes se eligen en **⚙ → Estilo**: verde pastel o blanco. Los muebles están en `Room.qml`, hechos con las formas básicas de
+Qt Quick 3D, y las tarjetas en `RoomPanel.qml`. Con el avatar 2D no se dibuja la habitación, pero sus tarjetas funcionan igual.
 
 ### Menú de acciones
 
@@ -92,11 +112,11 @@ en reposo, en una pantalla virtual a 60 Hz, con la gráfica integrada AMD Radeon
 |---|---|---|---|---|---|
 | 3D | Compacto | 25,5 % | 11,1 % | 240 MiB | 219 MiB |
 | 3D | Ancho | 25,1 % | 12,0 % | 243 MiB | 227 MiB |
-| 3D | Pantalla completa (1920×1080) | 25,5 % | 14,7 % | 245 MiB | 293 MiB |
+| 3D | Habitación, pantalla completa (1920×1080) | 43 a 47 % | 19 a 22 % | 304 a 317 MiB | 308 a 312 MiB |
 | 2D | Compacto | 1,8 % | 1,0 % | 147 MiB | 67 MiB |
 | Cualquiera | Oculto | 0 % | 0 % | Igual | Igual |
 
-El programa no incluye la pantalla completa: se midió aparte, con el mismo método.
+El programa no incluye la habitación: se midió aparte, 5 s en cada zona, con el mismo método.
 
 Se mantiene el 3D como predeterminado: gesticula, sincroniza las vocales y no gasta CPU ni GPU con el panel
 oculto, aunque conserva su memoria. El 2D conviene con batería, durante un juego o si falta memoria. No se
@@ -112,6 +132,8 @@ Cualquier sustituto debe ser un `Item` con estas propiedades:
 | `running` | `false` con el panel oculto: detén animaciones y dibujo |
 | `mouth` | `{vowel, level}`: la vocal que suena (`""` si calla) y su apertura, de 0 a 1 |
 | `colors` | El `Theme` del panel |
+
+Para mostrar la habitación, declara también `room`, `spot` y la señal `used(string spot)`, como `Avatar3D.qml`.
 
 La boca sigue el audio: `korectl speak` analiza cada frase en tu equipo antes de reproducirla y
 envía al panel la vocal aproximada y la apertura cada 40 ms.

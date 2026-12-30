@@ -662,6 +662,7 @@
                 check(avatarBox.currentIndex === 0 && avatarStage.source.toString().endsWith("Avatar3D.qml"))
                 check(layoutBox.currentIndex === 0 && layoutBox.enabled)
                 layoutBox.currentIndex = 1
+                wallsBox.currentIndex = 1
                 avatarBox.currentIndex = 1
                 check(preferences.avatar === "3d", "el avatar cambia al guardar")
                 settingsDialog.accept()
@@ -697,8 +698,12 @@
                 check(named(memoryDialog.contentItem, "memoryText").text === "Ana es mi hermana")
                 named(memoryDialog.contentItem, "memoryText").text = "mi contraseña es perro"
                 memoryDialog.save()
+                askRoom({resting: true})
                 break
             case 110:  // A refused correction keeps the draft.
+                if (roomService.current) { step--; return }
+                check(!window.roomFailure && window.roomInfo.resting && window.roomInfo.projects[0] === "Faro", window.roomFailure)
+                check(window.roomInfo.achievements.includes("memory") && window.roomInfo.achievements.includes("chat"))
                 check(memoryDialog.failure.includes("contraseña") && memoryDialog.editing)
                 named(memoryDialog.contentItem, "memoryText").text = "Ana es mi prima"
                 named(memoryDialog.contentItem, "memoryProject").text = ""

@@ -46,9 +46,9 @@ También incluyen funciones que no estaban en el plan: control de Hyprland y rut
 - [x] Comparar con un avatar 3D. Se mantienen [los dos](../ui/quickshell/README.md#consumo-3d-o-2d).
 - [x] Publicar mediciones de consumo con el panel visible y oculto.
 
-**0.8.0, habitación.** Funcionan expandir el panel a pantalla completa y volver sin perder el chat. El espacio de la habitación está reservado, pero vacío.
+**0.8.0, habitación.** Funcionan expandir el panel a pantalla completa y volver sin perder el chat, y una habitación con cuatro zonas: clóset, librero, escritorio y cama.
 
-- [ ] Crear la habitación.
+- [x] Crear la habitación.
 - [ ] Crear la tienda, el inventario y la ropa.
 
 **1.0.0, distribución.** Existen el instalador, el desinstalador y la licencia GPL-3.0.

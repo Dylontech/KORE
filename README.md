@@ -50,7 +50,9 @@ lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muest
   3D y 2D en **⚙ → Estilo**. El modelo no se distribuye con el proyecto: sin él verás el 2D.
   [Cómo añadirlo y cuánto consume](ui/quickshell/README.md#avatar).
 - **Vista ancha:** en **⚙ → Estilo → Vista** puedes poner a Kore a la derecha y el chat a la izquierda.
-- **Pantalla completa:** el botón **⛶** abre el espacio donde irá la habitación de Kore. Sal con **Esc**.
+- **Habitación:** el botón **⛶** abre la habitación de Kore en pantalla completa, con clóset, librero, escritorio y cama.
+  Cada zona [hace algo distinto](ui/quickshell/README.md#habitación): recuerdos, figuras por conseguir, pendientes, rutinas, alarmas
+  y un modo de descanso. Sal con **Esc**.
 - **Menú de acciones:** el botón **+** sustituye a **Web**. Reúne búsquedas, programas, comandos, recordatorios, recuerdos,
   WhatsApp, correo y archivos. Los permisos no cambian.
 

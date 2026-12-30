@@ -12,6 +12,43 @@ Item {
     property string mood: "idle"
     property bool running: true
     property bool clear: false  // Nothing covers the top of the avatar.
+    property var room: null  // {white, night, resting, closetOpen, unlocked, lines, clock} for Room.qml, or null.
+    property string spot: "room"
+    signal used(string spot)  // A click on something of the room.
+    // Kore has no way of walking: she changes place while the picture fades out.
+    property string shownSpot: "room"
+    property bool seated: false
+    property real veil: 1
+    readonly property string stance: spot + resting
+    function settle() {
+        shownSpot = spot
+        seated = resting && spot === "bed"
+    }
+    onStanceChanged: if (room) moving.restart(); else settle()
+    SequentialAnimation {
+        id: moving
+        NumberAnimation { target: avatar; property: "veil"; to: 0; duration: 160 }
+        ScriptAction { script: avatar.settle() }
+        PauseAnimation { duration: 180 }  // The pose changes with the seat.
+        NumberAnimation { target: avatar; property: "veil"; to: 1; duration: 220 }
+    }
+    function spotAt(x, y) {
+        let item = scene.pick(x, y).objectHit
+        while (item && !item.spot) item = item.parent
+        return item?.spot || ""
+    }
+    readonly property bool resting: !!room?.resting
+    readonly property real daylight: !room ? 1 : resting ? 0.42 : room.night ? 0.85 : 1
+    // Where the camera is, what it looks at, and where Kore stands and faces.
+    readonly property var views: ({
+        room: {from: [-10, 180, 475], to: [4, 92, -90], stand: [-30, 0, 20], face: 0},
+        closet: {from: [185, 150, 0], to: [-240, 110, -8], stand: [-125, 0, -118], face: 72},
+        shelf: {from: [-85, 150, 95], to: [-75, 112, -220], stand: [-15, 0, -120], face: 0},
+        desk: {from: [38, 152, 125], to: [48, 112, -220], stand: [-40, 0, -110], face: 8},
+        bed: {from: [-150, 160, 40], to: [230, 74, 58], stand: [120, 0, 172], face: -108}
+    })
+    property real sitting: 0
+    readonly property var view: room ? views[shownSpot] || views.room : null
     property Theme colors
     property real phase: 0  // seconds
     property real nextBlink: 2.5
@@ -55,7 +92,7 @@ Item {
     // A plain read keeps following the property.
     function copy(q) { return Qt.quaternion(q.scalar, q.x, q.y, q.z) }
     function collect(node) {
-        if (node.objectName.startsWith("J_Bip_")) bones[node.objectName.slice(6)] = {node, rest: copy(node.rotation), scene: copy(node.sceneRotation), at: place(node)}
+        if (node.objectName.startsWith("J_Bip_")) bones[node.objectName.slice(6)] = {node, rest: copy(node.rotation), scene: modelRotation(node), at: place(node)}
         // Each material of the face has its own copy of every expression.
         if (node.morphTargets) for (const target of node.morphTargets)
             morphs[target.objectName] = (morphs[target.objectName] || []).concat(target)
@@ -68,9 +105,11 @@ Item {
             .times(Quaternion.fromEulerAngles(x, y, z)).times(bone.scene)
     }
     function place(node) {
-        const p = node.scenePosition, q = node.sceneRotation
-        return {position: [p.x / unit, p.y / unit, p.z / unit], rotation: [q.x, q.y, q.z, q.scalar]}
+        const p = body.mapPositionFromScene(node.scenePosition), q = modelRotation(node)
+        return {position: [p.x, p.y, p.z], rotation: [q.x, q.y, q.z, q.scalar]}
     }
+    // From the feet of Kore, so that moving her does not change the pose or shake the hair.
+    function modelRotation(node) { return body.sceneRotation.conjugated().times(node.sceneRotation) }
     // Needs the first pose, so the hair starts at rest.
     function growHair(model) {
         const nodes = {}
@@ -121,6 +160,9 @@ Item {
                         bend: [wanted.index, wanted.bend]}
                 if (now === gestures.wave) goal.fingers[0] += Math.sin(phase * 9) * 0.35
                 if (mood === "speaking") goal.wrist[1] += (mouth.level - 0.4) * 0.03  // Beats with the voice.
+            } else if (seated) {  // On the lap.
+                goal = {wrist: HairPhysics.add(shoulder, out([-0.03, -0.37, 0.24])), elbow: out([0.6, -0.3, -1]),
+                        fingers: out([-0.55, -0.15, 0.8]), palm: out([0, -1, -0.1]), bend: [12, 12]}
             } else {
                 goal = {wrist: HairPhysics.add(shoulder, out([0.145, -0.405, 0.03])), elbow: out([0.3, 0, -1]),
                         fingers: out([0.25, -0.97, 0.05]), palm: out([-0.95, -0.25, 0]), bend: [13, 13]}
@@ -162,13 +204,19 @@ Item {
         for (const target of morphs[name] || []) if (target.weight !== weight) target.weight = weight
     }
     function step(seconds) {
-        const pose = poses[mood] || poses.idle
+        const pose = resting && mood === "idle" ? poses.offline : poses[mood] || poses.idle
         const ease = 1 - Math.exp(-seconds * 6)
         head = head.map((value, axis) => value + (pose.head[axis] - value) * ease)
         const breath = Math.sin(phase * 1.7), sway = Math.sin(phase * 0.55)
         turn("C_Hips", 0, 0, -sway * 0.6)
         turn("C_Spine", breath * 0.5, 0, sway * 0.7)
         turn("C_Chest", breath * 0.8, 0, 0)
+        // On the edge of the bed: the hips come down and the legs bend.
+        sitting += ((seated ? 1 : 0) - sitting) * (1 - Math.exp(-seconds * 20))
+        for (const side of ["L", "R"]) {
+            turn(side + "_UpperLeg", -84 * sitting, 0, 0)
+            turn(side + "_LowerLeg", 78 * sitting, 0, 0)
+        }
         turn("C_Head", head[0], head[1] + Math.sin(phase * 0.37) * 1.7, head[2] + sway * 1.1)
         moveArms(seconds)
         if (hair) HairPhysics.step(hair, seconds, (node, q) => { node.rotation = Qt.quaternion(q[3], q[0], q[1], q[2]) })
@@ -193,13 +241,22 @@ Item {
         }
     }
 
-    Component { id: toonPaint; ToonMaterial {} }
+    Component { id: toonPaint; ToonMaterial { level: avatar.daylight } }
     Component { id: outlinePaint; OutlineMaterial {} }
     Component { id: outlinePart; Model { castsShadows: false; receivesShadows: false } }
 
-    View3D {
+    MouseArea {
         anchors.fill: parent
-        opacity: avatar.mood === "offline" ? 0.4 : 1
+        enabled: !!avatar.room
+        hoverEnabled: enabled
+        onPositionChanged: mouse => cursorShape = avatar.spotAt(mouse.x, mouse.y) ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onClicked: mouse => { const spot = avatar.spotAt(mouse.x, mouse.y); if (spot) avatar.used(spot) }
+    }
+
+    View3D {
+        id: scene
+        anchors.fill: parent
+        opacity: avatar.veil * (avatar.mood === "offline" && !avatar.room ? 0.4 : 1)
         environment: SceneEnvironment {
             backgroundMode: SceneEnvironment.Transparent
             antialiasingMode: SceneEnvironment.MSAA
@@ -207,24 +264,50 @@ Item {
             tonemapMode: SceneEnvironment.TonemapModeLinear
         }
         DirectionalLight {
-            eulerRotation: Qt.vector3d(-38, -22, 0)
+            // It follows the camera, so Kore's face is never in the dark.
+            eulerRotation: Qt.vector3d(-38, camera.eulerRotation.y - 22, 0)
+            brightness: avatar.daylight
+            ambientColor: Qt.rgba(0.5 * avatar.daylight, 0.5 * avatar.daylight, 0.52 * avatar.daylight, 1)
             castsShadow: true
             shadowMapQuality: Light.ShadowMapQualityHigh
-            shadowMapFar: 4 * avatar.unit
+            shadowMapFar: (avatar.room ? 8 : 4) * avatar.unit
             shadowBias: 4
             softShadowQuality: Light.PCF16
             pcfFactor: 0.6
             shadowFactor: 100
         }
         PerspectiveCamera {
+            id: camera
             readonly property real half: Math.max(0.28, (avatar.clear ? 0.23 : 0.2) * avatar.height / Math.max(1, avatar.width))
-            fieldOfView: 24
+            fieldOfView: avatar.view ? 46 : 24
+            eulerRotation: avatar.view ? lookAlong(avatar.view.from, avatar.view.to) : Qt.vector3d(0, 0, 0)
+            function lookAlong(from, to) {
+                const [x, y, z] = to.map((value, axis) => value - from[axis])
+                return Qt.vector3d(Math.atan2(y, Math.hypot(x, z)), Math.atan2(-x, -z), 0).times(180 / Math.PI)
+            }
             clipNear: 0.1 * avatar.unit
             clipFar: 30 * avatar.unit
             // The head (1.68 m) starts below the cards at the top of the panel, if there are any.
-            position: Qt.vector3d(0, 1.68 - half * (avatar.clear ? 0.75 : 0.5), half / Math.tan(12 * Math.PI / 180) + 0.15).times(avatar.unit)
+            position: avatar.view ? Qt.vector3d(...avatar.view.from) : Qt.vector3d(0, 1.68 - half * (avatar.clear ? 0.75 : 0.5), half / Math.tan(12 * Math.PI / 180) + 0.15).times(avatar.unit)
+        }
+        Loader3D {
+            active: !!avatar.room
+            sourceComponent: Room {
+                colors: avatar.colors
+                white: !!avatar.room?.white
+                night: !!avatar.room?.night
+                resting: avatar.resting
+                daylight: avatar.daylight
+                closetOpen: !!avatar.room?.closetOpen
+                unlocked: avatar.room?.unlocked ?? []
+                lines: avatar.room?.lines ?? []
+                clock: avatar.room?.clock ?? ""
+            }
         }
         Kore {
+            id: body
+            position: avatar.seated ? Qt.vector3d(52, 57 - (avatar.bones.C_Hips?.at.position[1] ?? 0) * avatar.unit, 80) : avatar.view ? Qt.vector3d(...avatar.view.stand) : Qt.vector3d(0, 0, 0)
+            eulerRotation.y: avatar.seated ? -90 : avatar.view ? avatar.view.face : 0
             scale: Qt.vector3d(avatar.unit, avatar.unit, avatar.unit)
             Component.onCompleted: { avatar.collect(this); avatar.step(1); avatar.growHair(this); avatar.paint(this) }
         }

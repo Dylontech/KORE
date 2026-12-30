@@ -10,6 +10,7 @@ CustomMaterial {
     property real shift: 0
     property real toony: 0.9
     property real cutoff: 0
+    property real level: 1  // How much light there is.
     property TextureInput baseMap: TextureInput {}
     property TextureInput shineMap: TextureInput {}
     readonly property bool textured: !!baseMap.texture

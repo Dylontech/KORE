@@ -445,6 +445,11 @@ def pending(kind: str | None = None) -> list[dict]:
     return [dict(row) for row in rows if kind in (None, row["kind"])]
 
 
+def any_created() -> bool:
+    with _database() as db:
+        return db.execute("SELECT 1 FROM reminders").fetchone() is not None
+
+
 def remove(number: int) -> None:
     with _database() as db:
         db.execute("DELETE FROM reminders WHERE id=?", (number,))

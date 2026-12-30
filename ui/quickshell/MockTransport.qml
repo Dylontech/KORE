@@ -79,6 +79,17 @@ QtObject {
         memoriesFinished({action, share: shareMemories, memories: remembered})
     }
 
+    property bool resting: false
+    function room(payload) {
+        if (payload.resting !== undefined) resting = payload.resting
+        const day = 86400, now = Date.now() / 1000
+        return {ok: true, resting, routines: ["trabajo", "estudio"],
+                reminders: [{id: 1, kind: "reminder", text: "Llamar a Ana", due: now + 3600, repeat: ""},
+                            {id: 2, kind: "alarm", text: "", due: now + day, repeat: ""}],
+                projects: [...new Set(remembered.map(item => item.project).filter(Boolean))],
+                achievements: ["reminder", "routine", "chat"].concat(remembered.length ? ["memory"] : [])}
+    }
+
     function clear(sessionId) {
         if (library[sessionId]) library[sessionId].entries = []
         clearFinished(sessionId)

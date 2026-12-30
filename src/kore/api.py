@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import deadlines, mail, memory, personality, whatsapp
+from . import deadlines, mail, memory, personality, room, whatsapp
 from .config import (
     SpeechOutput,
     SpeechSettings,
@@ -40,6 +40,7 @@ from .contracts import (
     ModelsResponse,
     PermissionsUpdate,
     PersonalitySettings,
+    RoomRequest,
     SettingsResponse,
     SettingsUpdate,
     SpeechOutputSettings,
@@ -368,6 +369,13 @@ def create_app(provider) -> FastAPI:
                 raise ProviderError("save_failed", "No pude guardar ese ajuste.") from exc
         return {"ok": True, "action": action, "share": load_memory_sharing(),
                 "memories": [item.public() for item in memory.items()]}
+
+    @app.post("/v1/room")
+    async def kore_room(request: RoomRequest):
+        initiative = store.assistant.initiative
+        if request.resting is not None:
+            initiative.set_resting(request.resting)
+        return {"ok": True, "resting": initiative.resting(), **await asyncio.to_thread(room.state)}
 
     @app.post("/v1/chat", response_model=ChatResponse)
     async def chat(request: ChatRequest):
