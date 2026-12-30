@@ -29,7 +29,7 @@
                 step++
                 return
             }
-            if (window.busy) return
+            if (window.busy || (approvalDialog.visible && !approvalDialog.opened)) return
             switch (step++) {
             case 0:
                 check(serviceAvailable && provider === "gpt" && !button("Detener"))
@@ -39,6 +39,7 @@
                 settingsTabs.itemAt(2).click()
                 check(!toolForm.values.reminders && !toolForm.values.windows)
                 find(toolForm, item => item.objectName === "tool-reminders").click()
+                find(toolForm, item => item.objectName === "tool-actions").click()
                 check(toolForm.values.reminders && !toolForm.values.windows)
                 settingsDialog.standardButton(Dialog.Ok).click()
                 break
@@ -46,7 +47,7 @@
                 settingsDialog.open()
                 break
             case 3:
-                check(toolForm.values.reminders && !toolForm.values.memories && !sudoOnlyBox.checked)
+                check(toolForm.values.reminders && toolForm.values.actions && !toolForm.values.memories && !sudoOnlyBox.checked)
                 settingsDialog.close()
                 submitMessage("recuérdame mañana a las 5 pm pagar la luz", null, "text")
                 break
@@ -67,6 +68,20 @@
                 break
             case 8:
                 check(messages.get(messages.count - 1).body === "Hola desde la API")
+                submitMessage("prepara notas", null, "text")
+                break
+            case 9:
+                check(approvalDialog.opened && approvalKind === "apply" && approvalScope.includes("Paso 1 de una tarea"))
+                approvalDialog.standardButton(Dialog.Ok).click()
+                break
+            case 10:  // The next step asks again.
+                check(approvalDialog.opened && approvalScope.includes("a.txt") && approvalScope.includes("Paso 2 de una tarea"))
+                check(approvalScope.includes("Antes:"))
+                approvalDialog.standardButton(Dialog.Ok).click()
+                break
+            case 11:
+                check(!approvalToken && messages.get(messages.count - 1).body.startsWith("Notas listas."))
+                check(messages.get(messages.count - 1).body.includes("Pasos realizados:"))
                 console.log("PANEL_OK")
                 Qt.quit()
             }

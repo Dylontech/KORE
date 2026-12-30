@@ -321,7 +321,13 @@ def test_lookups_and_stop_with_real_bridge():
             if last["content"] == "piensa despacio":
                 release.wait(60)
                 return
-            if last["role"] == "tool":
+            if "prepara notas" in str(request["messages"]):
+                done = sum(m["role"] == "tool" for m in request["messages"])
+                steps = [{"action": "mkdir", "path": "notas"}, {"action": "create", "path": "notas/a.txt", "content": "hola"}]
+                message = {"role": "assistant", "content": "Notas listas."} if done == 2 else {
+                    "role": "assistant", "content": None, "tool_calls": [{"id": f"c{done}", "type": "function", "function": {
+                        "name": "cambiar_archivo", "arguments": json.dumps(steps[done])}}]}
+            elif last["role"] == "tool":
                 message["content"] = "Toca pagar la luz." if "luz" in last["content"] else "Sin datos"
             elif "mañana" in last["content"]:
                 message = {"role": "assistant", "content": None, "tool_calls": [{
@@ -333,7 +339,7 @@ def test_lookups_and_stop_with_real_bridge():
     with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as api:
         Thread(target=api.serve_forever, daemon=True).start()
         directory = Path(temp)
-        env = dict(os.environ, XDG_RUNTIME_DIR=temp, XDG_CONFIG_HOME=temp, XDG_DATA_HOME=temp,
+        env = dict(os.environ, XDG_RUNTIME_DIR=temp, XDG_CONFIG_HOME=temp, XDG_DATA_HOME=temp, KORE_FILES_ROOT=temp,
                    QT_QPA_PLATFORM="offscreen", KORE_UI_MOCK="0", KORE_START_HIDDEN="0", NO_PROXY="*",
                    KORE_PROVIDER="gpt", KORE_EXTERNAL_URL=f"http://127.0.0.1:{api.server_port}/v1",
                    KORE_EXTERNAL_MODEL="modelo", KORE_EXTERNAL_API_KEY="dummy", KORE_VOICE_MODEL=str(directory / "no-vosk"),
@@ -346,6 +352,7 @@ def test_lookups_and_stop_with_real_bridge():
                     assert server.poll() is None and time.monotonic() < deadline, "No se pudo iniciar el servicio temporal"
                     time.sleep(0.05)
                 run_panel(directory, "agent_checks.qmlpart", env)
+                assert (directory / "notas/a.txt").read_text() == "hola"
             finally:
                 release.set()
                 server.terminate()

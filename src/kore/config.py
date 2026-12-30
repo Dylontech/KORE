@@ -8,7 +8,8 @@ from tempfile import NamedTemporaryFile
 from .policy import endpoint_allowed
 
 API_TIMEOUT = 120
-CHAT_BRIDGE_TIMEOUT = API_TIMEOUT + 5
+TASK_TIMEOUT = 300  # A task of several steps, between two approvals.
+CHAT_BRIDGE_TIMEOUT = TASK_TIMEOUT + 5
 PROVIDERS = {"fake", "deepseek", "gemini", "gpt", "grok"}
 
 
@@ -218,11 +219,12 @@ def load_permissions() -> bool:
 
 @dataclass(frozen=True)
 class ToolSources:
-    """What the chat API may look up by itself. Nothing until the user turns it on."""
+    """What the chat API may look up by itself, and whether it may chain actions. Nothing until the user turns it on."""
     reminders: bool = False
     memories: bool = False
     routines: bool = False
     windows: bool = False
+    actions: bool = False
 
 
 def save_tool_sources(sources: ToolSources) -> None:

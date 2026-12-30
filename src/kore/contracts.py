@@ -185,6 +185,7 @@ class ToolSettings(StrictModel):
     memories: StrictBool = False
     routines: StrictBool = False
     windows: StrictBool = False
+    actions: StrictBool = False
 
 
 class SettingsResponse(StrictModel):

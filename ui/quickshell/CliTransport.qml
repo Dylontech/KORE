@@ -62,8 +62,8 @@ Item {
         command: ["korectl", bridge.operation]
         stdinEnabled: true
         onStarted: {
-            // Allow korectl's 125 s chat deadline to report the underlying error first.
-            deadline.interval = bridge.operation === "chat" ? 127000 : 67000
+            // Allow korectl's 305 s chat deadline to report the underlying error first.
+            deadline.interval = bridge.operation === "chat" ? 307000 : 67000
             deadline.restart()
             if (bridge.inputLine) write(bridge.inputLine)
             bridge.inputLine = ""
