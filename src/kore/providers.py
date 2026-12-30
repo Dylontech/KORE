@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from .catalog import fold
 from .config import API_TIMEOUT, api_key_for, credential_key, default_endpoint
 from .personality import IDENTITY
 from .policy import endpoint_allowed
@@ -16,6 +17,15 @@ COPY_FORMAT = (
     "en un bloque Markdown con triple acento grave y su lenguaje (text para texto plano). "
     "Deja las explicaciones fuera del bloque."
 )
+
+# What the model writes, and what the panel shows.
+_FEELINGS = {"neutral": "neutral", "alegria": "happy", "sorpresa": "surprised", "pena": "sad", "duda": "doubtful"}
+FEELING_PROMPT = (
+    " Empieza cada respuesta con [emoción: X], donde X es alegría, sorpresa, pena, duda o neutral: es la cara que pondrá "
+    "Kore al decirla. Elige lo que sentiría por lo que dices, según su forma de ser, y usa neutral si nada destaca. "
+    "El usuario no ve esa marca: no la menciones ni la repitas. "
+)
+_FEELING = re.compile(r"\s*\**\[\s*emoci[oó]n\s*:\s*([^\]\n]{0,40})\]\**[ \t]*\n*", re.IGNORECASE)
 
 SYSTEM_PROMPT = (
     IDENTITY + "Responde a la petición "
@@ -29,7 +39,7 @@ SYSTEM_PROMPT = (
     "Kore ofrece búsquedas en internet con /web. En este turno no tienes "
     "resultados web: no inventes búsquedas ni fuentes. No puedes ver la pantalla "
     "ni leer otras conversaciones. Kore guarda recuerdos en este equipo solo con «recuerda que…» y los muestra con «mis recuerdos». No afirmes haber realizado acciones. "
-    + COPY_FORMAT
+    + COPY_FORMAT + FEELING_PROMPT
 )
 
 
@@ -39,6 +49,14 @@ def _visible_reply(content: str) -> str:
         content = content.rsplit("</think>", 1)[1]
     content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL | re.IGNORECASE)
     return content.strip()
+
+
+def _felt_reply(content: str) -> tuple[str, str]:
+    """The text without its mark, and the emotion of the mark. A mark further on is part of the answer."""
+    match = _FEELING.match(content)
+    if not match:
+        return content, "neutral"
+    return content[match.end():], _FEELINGS.get(fold(match[1].strip(" .*")), "neutral")
 
 
 class ProviderError(Exception):
@@ -64,6 +82,7 @@ class Step:
     text: str
     calls: tuple[Call, ...] = ()
     echo: dict | None = None  # The message to send back before the results.
+    emotion: str = "neutral"
 
 
 def _call(number: str | None, function: dict) -> Call:
@@ -200,7 +219,8 @@ class ExternalProvider:
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta inválida.")
         return message
 
-    def _text(self, message: dict) -> str:
+    def _text(self, message: dict) -> tuple[str, str]:
+        """What the user reads, and its emotion."""
         try:
             if self.name == "gemini":
                 content = "".join(part["text"] for part in message["parts"] if "text" in part and not part.get("thought"))
@@ -210,15 +230,15 @@ class ExternalProvider:
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta inválida.") from exc
         if not isinstance(content, str) or not content.strip():
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta vacía.")
-        content = _visible_reply(content)
+        content, emotion = _felt_reply(_visible_reply(content))
         if not content:
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta sin texto visible.")
-        return content
+        return content, emotion
 
     async def complete(
         self, turns: Sequence[dict[str, str]], *, prompt: str = SYSTEM_PROMPT,
     ) -> tuple[str, str]:
-        return self._text(await self._generate(self.messages(turns), prompt)), "neutral"
+        return self._text(await self._generate(self.messages(turns), prompt))
 
     async def step(self, messages: list[dict], *, prompt: str, tools: list[dict], final: bool = False) -> "Step":
         """One request that may ask for tools instead of answering. A final one must answer."""
@@ -238,7 +258,8 @@ class ExternalProvider:
         except (AttributeError, KeyError, TypeError) as exc:
             raise ProviderError("invalid_response", "La API externa devolvió una consulta inválida.") from exc
         if not calls:
-            return Step(self._text(message))
+            text, emotion = self._text(message)
+            return Step(text, emotion=emotion)
         if self.name == "gemini":  # Whole: its parts carry signatures that must come back.
             return Step("", calls, {**message, "role": "model"})
         # Some models require their reasoning back while they use tools.

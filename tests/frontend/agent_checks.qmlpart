@@ -56,6 +56,7 @@
                 break
             case 5: {
                 check(messages.get(messages.count - 1).body === "Toca pagar la luz.")
+                check(emotion === "doubtful" && avatarStage.emotion === "doubtful")
                 history.positionViewAtEnd()
                 const note = find(history.itemAtIndex(messages.count - 1), item => item.objectName === "consulted")
                 check(note && note.visible && note.text === "Consultó y envió a la API: recordatorios")
@@ -63,7 +64,7 @@
                 break
             }
             case 7:
-                check(!pending && errorMessage.includes("Detuviste") && canRetry && !button("Detener"))
+                check(emotion === "neutral" && !pending && errorMessage.includes("Detuviste") && canRetry && !button("Detener"))
                 submitMessage("Hola", null, "text")
                 break
             case 8:

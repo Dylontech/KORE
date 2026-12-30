@@ -5,7 +5,7 @@ import Quickshell.Io
 Item {
     id: bridge
     signal healthFinished(bool available, string provider)
-    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories, var consulted)
+    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories, var consulted, string emotion)
     signal speechSaved(var speech)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
@@ -123,7 +123,7 @@ Item {
                                                     data.approval_scope, data.approval_kind, data.approval_id)
                         } else {
                             bridge.chatFinished(data.session_id, data.request_id, data.reply, data.provider,
-                                                data.speak_volume ?? null, data.memories || [], data.consulted || [])
+                                                data.speak_volume ?? null, data.memories || [], data.consulted || [], data.emotion || "neutral")
                             if (data.question?.id && Array.isArray(data.question.options))
                                 bridge.questionAsked(data.session_id, data.request_id, data.question)
                         }

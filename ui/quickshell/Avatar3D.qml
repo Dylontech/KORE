@@ -7,10 +7,13 @@ import "avatar3d/Hair.js" as Hair
 import "avatar3d/Toon.js" as Toon
 import "avatar3d/Outfits.js" as Outfits
 
-// Kore's 3D body. Same contract as the other avatars: mood, running and colors.
+// Kore's 3D body. Same contract as the other avatars: mood, running and colors. It also shows an emotion.
 Item {
     id: avatar
     property string mood: "idle"
+    property string emotion: "neutral"
+    property real burst: 0  // Until when an emotion is at its strongest.
+    onEmotionChanged: burst = phase + 2.6
     property bool running: true
     property bool clear: false  // Nothing covers the top of the avatar.
     property var room: null  // {white, night, resting, closetOpen, unlocked, games, game, lines, clock} for Room.qml, or null.
@@ -91,16 +94,32 @@ Item {
         offline: {face: {Fcl_EYE_Close: 1}, head: [14, 3, 6]}
     })
 
+    // Emotions of a reply, over "idle" and "speaking". "first" is the reaction and "face" what stays.
+    // The mouth has its own shapes because the voice needs it.
+    readonly property var feelings: ({
+        happy: {first: {Fcl_BRW_Joy: 0.8, Fcl_EYE_Joy: 1, Fcl_MTH_Joy: 0.55}, face: {Fcl_BRW_Joy: 0.6, Fcl_EYE_Fun: 0.25, Fcl_MTH_Fun: 0.8}, head: [-3, 0, -7]},
+        surprised: {first: {Fcl_BRW_Surprised: 1, Fcl_EYE_Surprised: 0.9, Fcl_MTH_Surprised: 0.7}, face: {Fcl_BRW_Surprised: 0.7, Fcl_EYE_Spread: 0.4, Fcl_MTH_Small: 0.5}, head: [-6, 0, 0]},
+        sad: {first: {Fcl_BRW_Sorrow: 1, Fcl_EYE_Sorrow: 0.8, Fcl_MTH_Sorrow: 0.6}, face: {Fcl_BRW_Sorrow: 0.8, Fcl_EYE_Sorrow: 0.5, Fcl_MTH_Sorrow: 0.35}, head: [10, 0, 6]},
+        doubtful: {first: {Fcl_BRW_Sorrow: 0.5, Fcl_BRW_Angry: 0.35, Fcl_EYE_Natural: 0.4, Fcl_MTH_Small: 0.6}, face: {Fcl_BRW_Sorrow: 0.45, Fcl_MTH_Small: 0.4}, head: [2, 8, 11]}
+    })
+    readonly property var feeling: (mood === "idle" && !resting) || mood === "speaking" ? feelings[emotion] ?? null : null
+
     // Hands: the wrist from the head in meters, seen from the side of each arm (x goes
     // outwards), where the elbow, fingers and palm point, and how much the fingers bend.
     // "worn" hands also follow the turns of the head.
     readonly property var open: ({wrist: [0.145, -0.17, 0.08], elbow: [0.25, -1, -0.2], fingers: [0.6, 0.85, 0.1], palm: [-0.25, 0.2, 1], index: 4, bend: 14})
+    readonly property var cheer: ({wrist: [0.15, -0.13, 0.08], elbow: [0.35, -1, -0.2], fingers: [0.25, 1, 0.05], palm: [-0.35, 0, 1], index: 6, bend: 10})
+    readonly property var clasp: ({wrist: [0.05, -0.33, 0.16], elbow: [0.6, -1, -0.4], fingers: [-0.7, 0.5, 0.1], palm: [-0.3, 0, -1], index: 25, bend: 30})
     readonly property var gestures: ({
         rest: {},
         ear: {R: {worn: true, wrist: [0.15, -0.05, 0.05], elbow: [0.7, -1, 0.1], fingers: [-0.15, 0.95, -0.1], palm: [-1, -0.1, 0.1], index: 8, bend: 14}},
         chin: {R: {wrist: [0.085, -0.15, 0.1], elbow: [0.5, -1, -0.5], fingers: [-0.5, 0.85, -0.1], palm: [-0.5, -0.1, -0.9], index: 20, bend: 78}},
         wait: {R: {wrist: [0.14, -0.15, 0.08], elbow: [0.3, -1, -0.1], fingers: [0.05, 1, 0], palm: [-0.2, 0, 1], index: 2, bend: 85}},
         wave: {R: {wrist: [0.15, -0.09, 0.08], elbow: [0.35, -1, -0.1], fingers: [0.05, 1, 0], palm: [-0.1, 0, 1], index: 5, bend: 7}},
+        happy: {L: cheer, R: cheer},
+        surprised: {R: {wrist: [0.045, -0.13, 0.15], elbow: [0.6, -1, -0.1], fingers: [-0.45, 0.9, -0.1], palm: [-0.3, 0, -1], index: 12, bend: 16}},
+        sad: {L: clasp, R: clasp},
+        doubtful: {R: {wrist: [0.085, -0.15, 0.1], elbow: [0.5, -1, -0.5], fingers: [-0.5, 0.85, -0.1], palm: [-0.5, -0.1, -0.9], index: 20, bend: 78}},
         both: {L: open, R: open},
         right: {R: open},
         left: {L: open}
@@ -150,6 +169,7 @@ Item {
         if (mood === "listening") return gestures.ear
         if (mood === "thinking") return gestures.chin
         if (mood === "approval") return gestures.wait
+        if (feeling && phase < burst) return gestures[emotion]
         if (mood === "speaking") {
             if (phase > nextGesture) {
                 nextGesture = phase + 1.4 + Math.random() * 1.8
@@ -238,7 +258,8 @@ Item {
     function step(seconds) {
         const pose = resting && mood === "idle" ? poses.offline : poses[mood] || poses.idle
         const ease = 1 - Math.exp(-seconds * 6)
-        head = head.map((value, axis) => value + (pose.head[axis] - value) * ease)
+        const reacting = phase < burst, nod = feeling?.head ?? [0, 0, 0]
+        head = head.map((value, axis) => value + (pose.head[axis] + nod[axis] * (reacting ? 1 : 0.5) - value) * ease)
         const breath = Math.sin(phase * 1.7), sway = Math.sin(phase * 0.55)
         turn("C_Hips", 0, 0, -sway * 0.6)
         turn("C_Spine", breath * 0.5, 0, sway * 0.7)
@@ -253,13 +274,16 @@ Item {
         moveArms(seconds)
         if (hair) HairPhysics.step(hair, seconds, (node, q) => { node.rotation = Qt.quaternion(q[3], q[0], q[1], q[2]) })
         const blinking = phase > nextBlink ? Math.sin(Math.min(1, (phase - nextBlink) / 0.16) * Math.PI) : 0
-        const wanted = Object.assign({}, pose.face)
+        const wanted = Object.assign({}, feeling ? (reacting ? feeling.first : feeling.face) : pose.face)
+        if (feeling && mood === "speaking")  // The voice moves the mouth.
+            for (const name in wanted) if (name.startsWith("Fcl_MTH_")) wanted[name] *= 0.35 * (1 - mouth.level)
         if (mouth.level) wanted["Fcl_MTH_" + mouth.vowel.toUpperCase()] = 0.15 + 0.75 * mouth.level
         for (const name of new Set([...Object.keys(weights), ...Object.keys(wanted)]))
             weights[name] = (weights[name] || 0) + ((wanted[name] || 0) - (weights[name] || 0))
                 * (name.startsWith("Fcl_MTH_") ? 1 - Math.exp(-seconds * 25) : ease)
         for (const name in weights) if (name !== "Fcl_EYE_Close") shape(name, weights[name])
-        shape("Fcl_EYE_Close", Math.max(blinking, weights.Fcl_EYE_Close || 0))
+        // Smiling eyes are already closed: a blink on top would push the lids through the cheeks.
+        shape("Fcl_EYE_Close", Math.max(blinking * (1 - (weights.Fcl_EYE_Joy || 0)), weights.Fcl_EYE_Close || 0))
     }
 
     Timer {

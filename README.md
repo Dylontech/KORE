@@ -49,6 +49,8 @@ lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muest
 - **Avatar 3D:** Kore respira, gesticula con las manos y mueve los labios con su voz, también en el avatar 2D. Elige entre
   3D y 2D en **⚙ → Estilo**. El modelo no se distribuye con el proyecto: sin él verás el 2D.
   [Cómo añadirlo y cuánto consume](ui/quickshell/README.md#avatar).
+- **Emociones:** la API elige con qué cara dice Kore cada respuesta: alegría, sorpresa, pena o duda. El avatar 3D la muestra en la cara, la cabeza y
+  las manos, también mientras habla.
 - **Vista ancha:** en **⚙ → Estilo → Vista** puedes poner a Kore a la derecha y el chat a la izquierda.
 - **Habitación:** el botón **⛶** abre la habitación de Kore en pantalla completa, con clóset, librero, escritorio y cama.
   Cada zona [hace algo distinto](ui/quickshell/README.md#habitación): tus juegos instalados en el librero, recuerdos, figuras por conseguir, pendientes, rutinas, alarmas

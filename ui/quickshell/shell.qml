@@ -295,6 +295,12 @@ Window {
     readonly property string avatarMood: approvalToken ? "approval" : pending ? "thinking"
         : speaker.speaking ? "speaking"
         : voice.listening && voice.mode === "dictate" ? "listening" : serviceAvailable ? "idle" : "offline"
+    property string emotion: "neutral"  // Of the last reply, while it is fresh.
+    Timer {  // Starts again when Kore stops speaking.
+        interval: 7000
+        running: window.emotion !== "neutral" && !speaker.speaking
+        onTriggered: window.emotion = "neutral"
+    }
     readonly property bool canRetry: retryingService || (messages.count > 0 && messages.get(messages.count - 1).error)
     property string pendingRequestId: ""
     property var pendingResumeAfter: null
@@ -340,6 +346,7 @@ Window {
     }
     function resetPanel() {
         speaker.stop()
+        emotion = "neutral"
         voice.cancelDictation()
         if (messages.count || views[temporaryId])
             dismissedChats = {action: "dismiss", source_id: temporaryId, chat_id: savedId || null}
@@ -472,6 +479,7 @@ Window {
     }
     function submitMessage(message, resumeAfter, source, answer) {
         speaker.stop()
+        emotion = "neutral"
         question = null
         pendingAnswer = answer || null
         pendingSource = source || "text"
@@ -699,10 +707,11 @@ Window {
                 retryingService = false
             }
         }
-        function onChatFinished(session, requestId, reply, _source, speakVolume, memories, consulted) {
+        function onChatFinished(session, requestId, reply, _source, speakVolume, memories, consulted, felt) {
             if (consulted?.length) consultedSources = Object.assign({}, consultedSources,
                 {[requestId]: consulted.map(source => sourceNames[source] || source).join(", ")})
             if (memories?.length) sharedMemories = Object.assign({}, sharedMemories, {[requestId]: memories.join(", ")})
+            if (session === sessionId && requestId === pendingRequestId) emotion = felt
             addReply(session, requestId, reply, speakVolume)
         }
         function onMemoriesFinished(data) { if (memoryDialog.visible) memoryDialog.finish(data) }
@@ -824,6 +833,7 @@ Window {
         outfit: preferences.outfit
         colors: theme
         mood: window.avatarMood
+        emotion: window.emotion
         running: window.visible
         mouth: speaker.mouth
         // Keep the conversation readable over the avatar.

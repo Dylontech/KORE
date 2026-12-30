@@ -62,7 +62,7 @@ class ChatResponse(StrictModel):
     reply: str
     provider: Literal["fake", "deepseek", "gemini", "gpt", "grok", "external"]
     mode: Literal["natural"] = "natural"
-    emotion: Literal["neutral", "happy"]
+    emotion: Literal["neutral", "happy", "surprised", "sad", "doubtful"]
     requires_approval: bool = False
     approval_reason: str | None = None
     approval_scope: str | None = None

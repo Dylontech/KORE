@@ -328,7 +328,7 @@ def test_lookups_and_stop_with_real_bridge():
                     "role": "assistant", "content": None, "tool_calls": [{"id": f"c{done}", "type": "function", "function": {
                         "name": "cambiar_archivo", "arguments": json.dumps(steps[done])}}]}
             elif last["role"] == "tool":
-                message["content"] = "Toca pagar la luz." if "luz" in last["content"] else "Sin datos"
+                message["content"] = "[emoción: duda] Toca pagar la luz." if "luz" in last["content"] else "Sin datos"
             elif "mañana" in last["content"]:
                 message = {"role": "assistant", "content": None, "tool_calls": [{
                     "id": "c1", "type": "function", "function": {"name": "consultar_recordatorios", "arguments": "{}"}}]}
