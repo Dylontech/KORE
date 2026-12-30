@@ -27,35 +27,50 @@ excepción después de esa regla:
 hl.window_rule({ match = { title = "^Kore.*$" }, no_blur = false })
 ```
 
-## Avatar y futuro modelo 3D
+## Avatar
 
-`AvatarStage.qml` dibuja el avatar detrás del chat y no recibe clics ni teclado.
-Ahora carga `AsciiAvatar.qml`, que dibuja a Kore con caracteres. Parpadea, mueve la boca
-con un ritmo aproximado mientras habla y cambia de color según el estado. El dibujo está en
-`KoreArt.js`; para regenerarlo desde la raíz con otra imagen frontal (necesita ImageMagick):
+`AvatarStage.qml` dibuja el avatar detrás del chat y no recibe clics ni teclado. Prueba estos
+en orden y usa el primero que cargue, así que el chat funciona sin el modelo 3D:
+
+1. `Avatar3D.qml`: el modelo 3D con Qt Quick 3D.
+2. `AsciiAvatar.qml`: Kore dibujada con caracteres.
+3. `HologramCore.qml`: un núcleo 2D.
+
+El modelo no permite su redistribución, por lo que no está en el repositorio. Con tu copia,
+instala los paquetes, conviértelo desde la raíz y vuelve a abrir el panel:
+
+```bash
+sudo pacman -S --needed qt6-quick3d assimp
+python tools/avatar3d.py 3D/kore_avatar.html  # También acepta .vrm y .glb.
+```
+
+El resultado queda en `ui/quickshell/avatar3d/`, fuera de git. `Avatar3D.qml` espera los nombres
+de huesos y expresiones de VRoid Studio. Cada estado tiene su gesto: saluda al abrirse, se lleva
+la mano al auricular al escuchar y al mentón al pensar, levanta el índice al pedir permiso y mueve
+las manos al hablar. Se ajustan en `gestures`; `Arms.js` calcula hombro, codo y muñeca. El
+pelo se mueve con la física del modelo (`HairPhysics.js`). La falda no, porque queda fuera del encuadre.
+
+El dibujo de caracteres está en `KoreArt.js`; para regenerarlo con otra imagen frontal
+(necesita ImageMagick):
 
 ```bash
 python tools/ascii_avatar.py "2D/kore frontal.png" ui/quickshell/KoreArt.js
 ```
 
 El encuadre y los rasgos dibujados a mano, como ojos y boca, son constantes de ese script,
-ajustadas a la imagen actual. Cualquier sustituto debe ser
-un `Item` con estas propiedades:
+ajustadas a la imagen actual.
+
+Cualquier sustituto debe ser un `Item` con estas propiedades:
 
 | Propiedad | Valor |
 |---|---|
 | `mood` | `idle`, `listening`, `thinking`, `speaking`, `approval` u `offline` |
 | `running` | `false` con el panel oculto: detén animaciones y dibujo |
+| `mouth` | `{vowel, level}`: la vocal que suena (`""` si calla) y su apertura, de 0 a 1 |
 | `colors` | El `Theme` del panel |
 
-Para añadir un modelo:
-
-1. Instala `qt6-quick3d` y convierte el GLB con `/usr/lib/qt6/bin/balsam modelo.glb`.
-2. Crea `Avatar3D.qml` con un `View3D` de fondo transparente que cumpla el contrato.
-3. En `shell.qml`, cambia el `source` de `AvatarStage` a `Qt.resolvedUrl("Avatar3D.qml")`.
-
-Si el archivo no carga, por ejemplo porque falta `qt6-quick3d`, se muestra el núcleo
-2D de `HologramCore.qml` y el chat sigue funcionando.
+La boca sigue el audio: `korectl speak` analiza cada frase en tu equipo antes de reproducirla y
+envía al panel la vocal aproximada y la apertura cada 40 ms.
 
 ## Voz opcional
 

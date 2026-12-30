@@ -37,6 +37,36 @@ def test_avatar_layers_share_one_grid():
         assert len(rows) == lines and {len(row) for row in rows} == {columns}
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="Node no instalado")
+def test_hair_swings_and_settles():
+    source = (Path(__file__).resolve().parents[2] / "ui/quickshell/HairPhysics.js").read_text()
+    check = """
+const half = Math.PI / 12, scene = {position: [0, 0, 0], rotation: [0, 0, 0, 1]}
+const joint = node => ({node, position: [0, -0.1, 0], rotation: [0, 0, 0, 1], tail: [0, -0.1, 0],
+                        stiffness: 0.8, drag: 0.4, gravity: [0, 0, 0], radius: 0.01})
+const spheres = [{node: "ball", offset: [0, 0, 0], radius: 0}]
+const hair = create([{parent: "head", joints: [joint("a"), joint("b")]}], spheres, () => scene)
+const run = () => { let bend = 0; step(hair, 1 / 30, (_, q) => { bend = Math.max(bend, 1 - Math.abs(q[3])) }); return bend }
+const still = run()
+scene.rotation = [0, 0, Math.sin(half), Math.cos(half)]
+const swing = run()
+let end
+for (let i = 0; i < 200; i++) end = run()
+spheres[0].offset = add(rotate(inverse(scene.rotation), hair.chains[0].joints[1].now), [0.01, 0, 0])
+spheres[0].radius = 0.03
+run()
+const tail = hair.chains[0].joints[1].now, ball = rotate(scene.rotation, spheres[0].offset)
+const gap = Math.sqrt(dot(add(tail, scaled(ball, -1)), add(tail, scaled(ball, -1))))
+console.log(JSON.stringify({still, swing, end, gap}))
+"""
+    result = subprocess.run(["node", "-e", source.removeprefix(".pragma library") + check],
+                            timeout=20, capture_output=True, text=True, check=True)
+    values = json.loads(result.stdout)
+    assert values["still"] < 1e-9 and values["end"] < 1e-6  # Rest is stable.
+    assert values["swing"] > 1e-4  # The hair arrives after the head.
+    assert values["gap"] > 0.02  # A sphere pushes it away.
+
+
 @pytest.mark.skipif(not shutil.which("qs"), reason="Quickshell no instalado")
 def test_chat_navigation_and_copy():
     with TemporaryDirectory() as temp:
@@ -163,6 +193,7 @@ elif operation == "speak":
     data = json.loads(sys.stdin.readline())
     with Path(__file__).with_name("spoken").open("a") as log:
         print(data["text"], data["volume"], file=log)
+    print(json.dumps(dict(event="mouth", delay=0, step=0.04, vowels="a" * 400, levels="9" * 400)), flush=True)
     time.sleep(20)
 elif operation == "chat":
     data = json.loads(sys.stdin.readline())

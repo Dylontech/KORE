@@ -1,6 +1,8 @@
 import json
+import math
 import os
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -14,7 +16,7 @@ from kore.commands import CommandAction
 from kore.config import SpeechOutput, config_path, load_speech_output
 from kore.core import Approval, ConversationStore
 from kore.providers import FakeProvider
-from kore.tts import MAX_SPOKEN, speakable
+from kore.tts import MAX_SPOKEN, mouth_shapes, speakable
 
 SPEECH = {"model": "", "endpoint": "", "api_key": ""}
 ON = {"enabled": True, "volume": 0.5, "read_private": False}
@@ -51,6 +53,9 @@ class PiperVoice:
     @classmethod
     def load(cls, path): return cls()
     def synthesize(self, text):
+        if os.getenv("TONE"):
+            for _ in range(2): yield SimpleNamespace(audio_int16_bytes=bytes.fromhex("0020" * 100 + "00e0" * 100) * 110)
+            return
         yield SimpleNamespace(audio_int16_bytes=text.encode())
         if os.getenv("SLOW"): time.sleep(20)
 """)
@@ -82,6 +87,32 @@ def test_worker_plays_clean_text_at_the_chosen_volume(worker):
     out, _ = start().communicate(REQUEST, timeout=20)
     assert out == "" and (path / "heard").read_text() == "Hola Ana."
     assert "--rate 22050" in (path / "args").read_text() and "--volume 0.50" in (path / "args").read_text()
+
+
+def tone(*parts, seconds=0.4, rate=22050):
+    samples = (sum(level * math.sin(2 * math.pi * hertz * i / rate) for hertz, level in parts)
+               for i in range(int(seconds * rate)))
+    return b"".join(struct.pack("<h", int(8000 * value)) for value in samples)
+
+
+def test_the_mouth_follows_the_vowels_and_closes_in_silence():
+    pytest.importorskip("numpy")
+    audio = (tone((300, 1), (900, 0.7), (1300, 0.3), (2500, 0.15)) + tone((300, 1), (2700, 0.05))
+             + tone((300, 1), (700, 0.1), (900, 0.1)) + tone())
+    shapes = mouth_shapes(audio, 22050)
+    assert [shapes["vowels"][i] for i in (5, 15, 25)] == ["a", "i", "u"]
+    assert min(shapes["levels"][1:28]) > "3" and set(shapes["levels"][32:]) == {"0"}
+    assert mouth_shapes(b"abc", 22050) is None
+
+
+def test_worker_announces_when_each_sentence_moves_the_mouth(worker):
+    pytest.importorskip("numpy")
+    start, _ = worker
+    out, _ = start(TONE="1").communicate(REQUEST, timeout=20)
+    first, second = map(json.loads, out.splitlines())
+    assert first["event"] == second["event"] == "mouth"
+    assert len(first["vowels"]) == len(first["levels"]) > 20
+    assert first["delay"] < 0.1 and 0.5 < second["delay"] < 1.1  # The second waits for the first.
 
 
 def test_worker_is_silent_when_locked_and_explains_a_missing_voice(worker):

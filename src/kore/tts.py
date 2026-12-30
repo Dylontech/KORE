@@ -6,13 +6,17 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 
 from .voice import _child_environment, _emit, _session_active
 
 _MODEL = "es_AR-daniela-high.onnx"
 MAX_SPOKEN = 400
+_MOUTH_STEP = 0.04
+_PLAYER_DELAY = 0.06  # Measured: pw-play needs this long before the first sample.
 
 
 def speakable(text: str, limit: int = MAX_SPOKEN) -> str:
@@ -56,7 +60,36 @@ def _load_voice():
         raise RuntimeError("No pude cargar la voz de Piper.") from exc
 
 
-def speak(text: str, volume: float, voice=None, limit: int = MAX_SPOKEN) -> None:
+def mouth_shapes(audio: bytes, rate: int) -> dict | None:
+    """The vowel and opening (0 to 9) of each step of 16-bit mono audio."""
+    try:
+        import numpy as np  # Piper brings it.
+    except ImportError:
+        return None
+    samples = np.frombuffer(audio[:len(audio) // 2 * 2], np.int16) / 32768
+    hop, size = int(rate * _MOUTH_STEP), int(rate * 0.046)
+    count = len(samples) // hop
+    if not count:
+        return None
+    padded = np.pad(samples, size)
+    starts = np.arange(count) * hop + size + (hop - size) // 2
+    power = np.abs(np.fft.rfft(padded[starts[:, None] + np.arange(size)] * np.hanning(size))) ** 2
+    pitch = np.fft.rfftfreq(size, 1 / rate)
+
+    def band(low, high):
+        return power[:, (pitch >= low) & (pitch < high)].sum(axis=1) + 1e-12
+
+    # Rough formants: an open jaw raises the first one and a tongue at the front, the second.
+    jaw = 10 * np.log10(band(600, 1100) / band(150, 600))
+    back = 10 * np.log10(band(800, 1500) / band(1900, 3300))
+    vowels = np.select([(back < 10) & (jaw > -16), back < 10, back < 17.5, jaw > -11], list("eiao"), "u")
+    loud = np.sqrt(band(150, 4000))
+    levels = np.clip((loud / loud.max()) ** 0.6 * 11 - 1.5, 0, 9).astype(int) if loud.max() > 1e-3 else [0] * count
+    return {"step": _MOUTH_STEP, "vowels": "".join(vowels), "levels": "".join(map(str, levels))}
+
+
+def speak(text: str, volume: float, voice=None, limit: int = MAX_SPOKEN, on_mouth=None) -> None:
+    """on_mouth receives the mouth shapes of each sentence and the seconds until it sounds."""
     text = speakable(text, limit)
     if not text or not _session_active():
         return
@@ -71,8 +104,14 @@ def speak(text: str, volume: float, voice=None, limit: int = MAX_SPOKEN) -> None
         failures = []
 
         def feed():
+            ends = 0.0
             try:
                 for chunk in voice.synthesize(text):
+                    if on_mouth and (shapes := mouth_shapes(chunk.audio_int16_bytes, voice.config.sample_rate)):
+                        now = time.monotonic()
+                        starts = max(now + _PLAYER_DELAY, ends)
+                        ends = starts + len(chunk.audio_int16_bytes) / 2 / voice.config.sample_rate
+                        on_mouth(delay=round(starts - now, 3), **shapes)
                     player.stdin.write(chunk.audio_int16_bytes)
                     player.stdin.flush()
             except Exception as exc:  # noqa: BLE001 - Inference errors have no common base class.
@@ -103,7 +142,8 @@ def main() -> None:
     signal.signal(signal.SIGTERM, stop)
     try:
         request = json.loads(sys.stdin.readline(1_000_001))
-        speak(str(request["text"]), min(1.0, max(0.0, float(request["volume"]))))
+        speak(str(request["text"]), min(1.0, max(0.0, float(request["volume"]))),
+              on_mouth=partial(_emit, "mouth"))
     except (ValueError, KeyError, TypeError):
         _emit("error", text="Petición de voz no válida.")
     except FileNotFoundError:

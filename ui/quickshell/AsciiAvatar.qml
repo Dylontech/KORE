@@ -10,25 +10,21 @@ Item {
     property Theme colors
     property real phase: 0  // seconds
     property real nextBlink: 2.5
-    property bool mouthOpen: false
+    property var mouth: ({vowel: "", level: 0})
+    readonly property bool mouthOpen: mouth.level > 0.35
     readonly property bool eyesClosed: mood === "offline" || phase > nextBlink
     readonly property color neon: mood === "offline" ? colors.muted
         : mood === "approval" ? colors.danger : mood === "listening" ? colors.secondary : colors.accent
     readonly property real pulse: 0.5 + 0.5 * Math.sin(phase * (mood === "listening" ? 5 : 1.6))
 
-    onMoodChanged: mouthOpen = false
-
     Timer {
         // Slow at rest: breathing does not need more.
-        interval: avatar.mood === "idle" || avatar.mood === "offline" ? 100
-            : avatar.mood === "speaking" ? 90 : 40
+        interval: avatar.mood === "idle" || avatar.mood === "offline" ? 100 : 40
         repeat: true
         running: avatar.running
         onTriggered: {
             avatar.phase += interval / 1000
             if (avatar.phase > avatar.nextBlink + 0.15) avatar.nextBlink = avatar.phase + 2 + Math.random() * 4
-            // An approximate rhythm; it does not follow the audio.
-            if (avatar.mood === "speaking") avatar.mouthOpen = Math.random() < (avatar.mouthOpen ? 0.4 : 0.6)
         }
     }
 

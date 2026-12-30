@@ -8,3 +8,6 @@ __pycache__/
 *.egg-info/
 *.bak
 node_modules/
+# The model does not allow redistribution.
+/3D/
+/ui/quickshell/avatar3d/

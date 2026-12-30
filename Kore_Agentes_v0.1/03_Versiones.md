@@ -42,7 +42,7 @@ También incluyen funciones que no estaban en el plan: control de Hyprland y rut
 
 **0.4.0, avatar.** Funciona un avatar 2D de texto con estados de reposo, escucha, pensamiento, habla, autorización y desconexión.
 
-- [ ] Sincronizar los labios con el audio. Hoy la boca se mueve al azar mientras habla.
+- [x] Sincronizar los labios con el audio.
 - [ ] Comparar con un avatar 3D, o descartarlo y dejar escrito el motivo.
 - [ ] Publicar mediciones de consumo con el panel visible y oculto.
 

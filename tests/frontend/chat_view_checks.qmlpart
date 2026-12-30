@@ -125,7 +125,7 @@
             case 12:
                 break
             case 13:
-                check(avatarStage.avatar && avatarStage.avatar.mood === "idle", "un avatar roto vuelve al núcleo 2D")
+                check(avatarStage.avatar && avatarStage.avatar.mood === "idle", "un avatar roto vuelve al avatar 2D")
                 avatarPhase = avatarStage.avatar.phase
                 break
             case 14:

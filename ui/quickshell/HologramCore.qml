@@ -6,6 +6,7 @@ Item {
     id: core
     property string mood: "idle"
     property bool running: true
+    property var mouth  // It has none.
     property Theme colors
     property real phase: 0  // seconds of animation, scaled by mood
     readonly property color neon: mood === "offline" ? colors.muted

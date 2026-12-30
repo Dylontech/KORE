@@ -636,12 +636,13 @@ Window {
     }
 
     AvatarStage {
-        source: Qt.resolvedUrl("AsciiAvatar.qml")
+        source: Qt.resolvedUrl("Avatar3D.qml")
         id: avatarStage
         anchors.fill: parent
         colors: theme
         mood: window.avatarMood
         running: window.visible
+        mouth: speaker.mouth
         // Keep the conversation readable over the avatar.
         opacity: messages.count ? 0.35 : 1
         Behavior on opacity { NumberAnimation { duration: 300 } }

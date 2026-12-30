@@ -105,13 +105,16 @@
                 if (speaker.speaking) {
                     check(voice.mode === "pause" && silenceButton.visible && !manualMicButton.enabled)
                     check(avatarStage.avatar.mood === "speaking")
-                    if (++spokenTicks === 8) silenceButton.click()
+                    if (++spokenTicks === 8) {
+                        check(speaker.mouth.vowel === "a" && avatarStage.avatar.mouth.level === 1, "la boca sigue la voz")
+                        silenceButton.click()
+                    }
                     check(spokenTicks < 30)
                     --step
                     break
                 }
                 check(spokenTicks >= 8 && !silenceButton.visible)
-                check(avatarStage.avatar.mood === "idle" && !avatarStage.avatar.mouthOpen)
+                check(avatarStage.avatar.mood === "idle" && !avatarStage.avatar.mouth.level)
                 // The drawing itself, not the fallback.
                 check(avatarStage.avatar.nextBlink > 0 && avatarStage.avatar.running)
                 composer.text = "dictado manual"
