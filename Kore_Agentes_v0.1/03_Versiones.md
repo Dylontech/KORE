@@ -1,31 +1,73 @@
 # Kore | Versiones y criterios de aceptación
 
-Plan de desarrollo propuesto. Ninguna versión se marca como publicada. Usar etiquetas vMAJOR.MINOR.PATCH, registrar cambios incompatibles y mantener el número del contrato separado de la versión del producto.
+Estado revisado el 29 de diciembre de 2026, con la 0.1.1 publicada. Una meta se cierra solo cuando cumple toda su condición. El [README](../README.md) describe el uso y las novedades de cada versión.
 
-| Meta | Entrega | Condición para cerrar |
+Los demás documentos de esta carpeta conservan el encargo inicial. Donde mencionan Ollama o modelos locales ya no aplican: el chat y el dictado usan solo API externas desde el 25 de diciembre de 2026.
+
+## Versiones publicadas
+
+| Versión | Fecha | Contenido |
 |---|---|---|
-| 0.1.0 | Chat de texto local y panel QML aislado | Fake y Ollama responden, se limpia la sesión y se recupera ante desconexión sin cambiar end-4. |
-| 0.2.0 | Voz mexicana | Pulsar para hablar, transcripción en español, respuesta interrumpible, alternativa textual y micrófono apagado al soltar. |
-| 0.3.0 | Integración end-4 | Detectar variante, instalar en copia de prueba, conservar Traductor y Anime, verificar atajos y desinstalación. |
-| 0.4.0 | Avatar | Comparar 3D y 2D, expresiones y labios. Ocultar detiene el renderizado. Publicar mediciones. |
-| 0.5.0 | Memoria y personalidad | Recuperar un recuerdo autorizado por relación, corregirlo y borrarlo con sus derivados. Separar proyectos. |
-| 0.6.0 | Desarrollo y herramientas | Primer flujo autorizado con Codex y VS Code, revisión de cambios y pruebas. Documentar funciones reales de Copilot y alternativa manual. |
-| 0.7.0 | Visión y presencia | Captura puntual y permisos por aplicación, revocación efectiva, ventanas emergentes sin foco y libre solo al activarlo. |
-| 0.8.0 | Habitación y tienda | Expandir y volver al panel, comprar un dulce y equipar ropa sin perder el inventario al reiniciar. |
-| 0.9.0 | Android | Emparejar, recibir un aviso y revocar el dispositivo. Sin acceso público por defecto. |
-| 1.0.0 | Distribución | Instalación y desinstalación reproducibles en otro equipo, licencias revisadas, documentación, migración y copia de seguridad. |
-| 1.x | Extensiones | Gato, nuevas habitaciones y paquetes comunitarios con compatibilidad declarada. |
+| [0.1.0](https://github.com/Dylontech/KORE/releases/tag/v0.1.0) | 29 de diciembre de 2026 | Primera versión. Además del chat y el panel, adelanta buena parte de las metas 0.2 a 0.5. |
+| [0.1.1](https://github.com/Dylontech/KORE/releases/tag/v0.1.1) | 29 de diciembre de 2026 | Corrige el apagado del servicio. |
 
-## Orden de integración de 0.1
+También incluyen funciones que no estaban en el plan: control de Hyprland y rutinas, archivos y comandos con autorización, búsqueda web, recordatorios y alarmas, Gmail en solo lectura, WhatsApp, iniciativa y el dock de notificaciones para end-4.
 
-- [ ] M1. Backend y frontend concuerdan con los seis ejemplos de [contrato](02_Estructura.md). Fake funciona sin red ni modelo.
-- [ ] M2. El puente envía JSON sin interpolar texto. El panel muestra estados de espera, error, éxito y sesión vacía.
-- [ ] M3. Ensayar dos turnos, limpiar, reiniciar el servicio y repetir con un modelo disponible. Diferenciar claramente simulación de inferencia real.
-- [ ] M4. Verificar que no hay grabación, capturas, búsquedas, escritura en dotfiles ni persistencia de conversaciones.
-- [ ] M5. Documentar comandos exactos y reproducir desde una copia limpia. Si falta Hyprland u Ollama, marcar la prueba pendiente y conservar evidencia parcial.
+## Metas
+
+| Meta | Entrega | Condición para cerrar | Estado |
+|---|---|---|---|
+| 0.1.0 | Chat de texto y panel QML aislado | Fake y una API responden, se limpia la sesión y se recupera ante desconexión sin cambiar end-4. | Publicada |
+| 0.2.0 | Voz mexicana | Transcripción en español, respuesta interrumpible, alternativa textual y micrófono apagado al terminar el dictado si no estaba activo. | Parcial |
+| 0.3.0 | Integración end-4 | Detectar variante, instalar en copia de prueba, conservar Traductor y Anime, verificar atajos y desinstalación. | Parcial |
+| 0.4.0 | Avatar | Comparar 3D y 2D, expresiones y labios. Ocultar detiene el renderizado. Publicar mediciones. | Parcial |
+| 0.5.0 | Memoria y personalidad | Recuperar un recuerdo autorizado por relación, corregirlo y borrarlo con sus derivados. Separar proyectos. | Implementada |
+| **0.6.0** | **Desarrollo y herramientas** | Primer flujo autorizado con Codex y VS Code, revisión de cambios y pruebas. Documentar funciones reales de Copilot y alternativa manual. | **Siguiente** |
+| 0.7.0 | Visión y presencia | Captura puntual y permisos por aplicación, revocación efectiva, ventanas emergentes sin foco y libre solo al activarlo. | Sin empezar |
+| 0.8.0 | Habitación y tienda | Expandir y volver al panel, comprar un dulce y equipar ropa sin perder el inventario al reiniciar. | Sin empezar |
+| 0.9.0 | Android | Emparejar, recibir un aviso y revocar el dispositivo. Sin acceso público por defecto. | Sin empezar |
+| 1.0.0 | Distribución | Instalación y desinstalación reproducibles en otro equipo, licencias revisadas, documentación, migración y copia de seguridad. | Parcial |
+| 1.x | Extensiones | Gato, nuevas habitaciones y paquetes comunitarios con compatibilidad declarada. | Sin empezar |
+
+## Pendiente en las metas parciales
+
+**0.2.0, voz.** Funcionan «Oye Kore», el dictado por API, las respuestas con Piper y el botón **Callar**. El dictado se activa con un clic y termina con el silencio, en lugar de mantener pulsado.
+
+- [ ] Elegir una voz mexicana. La predeterminada es argentina (`es_AR-daniela-high`).
+
+**0.3.0, end-4.** Funcionan el informe de compatibilidad, la copia de prueba con reversión y el dock de notificaciones, que es opcional.
+
+- [ ] Integrar el panel en la configuración activa de end-4, conservando Traductor y Anime.
+- [ ] Verificar los atajos en esa integración. Hoy el usuario añade el suyo a mano.
+
+**0.4.0, avatar.** Funciona un avatar 2D de texto con estados de reposo, escucha, pensamiento, habla, autorización y desconexión.
+
+- [ ] Sincronizar los labios con el audio. Hoy la boca se mueve al azar mientras habla.
+- [ ] Comparar con un avatar 3D, o descartarlo y dejar escrito el motivo.
+- [ ] Publicar mediciones de consumo con el panel visible y oculto.
+
+**1.0.0, distribución.** Existen el instalador, el desinstalador y la licencia GPL-3.0.
+
+- [ ] Probar la instalación en otro equipo.
+- [ ] Revisar las licencias de dependencias, voces y recursos gráficos.
+- [ ] Ofrecer copia de seguridad, restauración y migración de los datos.
+
+## Siguiente meta: 0.6.0
+
+Kore ya abre proyectos de VS Code y avisa de cambios sin commit, pero no recibe diagnósticos ni delega tareas en un agente. El diseño previsto está en [Futuros](04_Futuros.md#codex-copilot-y-android).
+
+- [ ] Recibir de VS Code los diagnósticos seleccionados y el resultado de las pruebas, con consentimiento.
+- [ ] Crear una tarea para Codex con proyecto, rama, objetivo, límites y criterios, y autorizarla antes de empezar.
+- [ ] Mostrar el estado de la tarea y permitir cancelarla.
+- [ ] Mostrar el diff y las pruebas antes de aceptar los cambios. Si hay un conflicto, detener la escritura y conservar los cambios ajenos.
+- [ ] Documentar qué permite Copilot y la alternativa manual cuando no haya una interfaz compatible.
 
 ## Política de entregas
 
-Cada cambio debe incluir objetivo, componentes, pruebas ejecutadas, resultado, forma de revertir y pendientes. Mantener parches para correcciones compatibles. Una nueva operación puede ampliar v1 si los clientes antiguos siguen funcionando. Para romper campos o semántica, preparar contrato nuevo y migración.
+- Usar etiquetas `vMAJOR.MINOR.PATCH`, registrar los cambios incompatibles y mantener el número del contrato separado de la versión del producto.
+- Los números de las metas no cambian. La próxima versión con funciones nuevas será la 0.6.0, aunque queden pendientes de metas anteriores, que pueden entregarse en cualquier versión. Los parches, como la 0.1.1, solo llevan correcciones compatibles.
+- Cada cambio debe incluir objetivo, componentes, pruebas ejecutadas, resultado, forma de revertir y pendientes.
+- Una nueva operación puede ampliar v1 si los clientes antiguos siguen funcionando. Para romper campos o semántica, preparar contrato nuevo y migración.
+- Antes de publicar: CI en verde, pruebas del panel en local porque la CI no tiene Quickshell, versión y novedades actualizadas en el README, etiqueta y Release.
 
-Los experimentos de Godot pueden empezar en paralelo, sin añadir dependencias gráficas al chat. No condicionar el progreso de otros módulos a la disponibilidad de un modelo 3D definitivo.
+Los experimentos de Godot pueden avanzar en paralelo, sin añadir dependencias gráficas al chat. No condicionar el progreso de otros módulos a la disponibilidad de un modelo 3D definitivo.
