@@ -29,6 +29,7 @@ from .providers import (
     ADVANCED_PROMPT,
     SYSTEM_PROMPT,
     ExternalProvider,
+    OnEvent,
     ProviderError,
     RejectedError,
     RoutedProvider,
@@ -54,6 +55,17 @@ class Job:
     def untrusted(self) -> bool:
         """The API has read text that others may have written: it must not run a command alone."""
         return self.task.untrusted or bool(self.sources & {"windows", "actions"})
+
+    @property
+    def looked_up(self) -> frozenset:
+        """What must stay allowed for the answer to be context again. The memories are tracked one by one instead:
+        a source would drop answers that are still valid."""
+        return frozenset(self.sources | (set(self.task.consulted) - {"memories"})
+                         | ({"actions"} if self.task.output else set()))
+
+    @property
+    def private(self) -> bool:
+        return bool(self.found or self.task.memories or self.looked_up)
 
 
 @dataclass(frozen=True)
@@ -161,6 +173,7 @@ class Session:
     pending_alias: AliasQuestion | None = None
     resume_after: str | None = None
     thinking: Thinking | None = None
+    on_event: OnEvent | None = None  # Follows the answer of the current request, if the client wants it.
     memo: dict = field(default_factory=dict)  # Follow-ups of the assistant's own commands.
 
 
@@ -293,7 +306,7 @@ class ConversationStore:
         self, session_id: str, request_id: str, message: str, *, voice: bool = False,
         approval_id: str | None = None, decision: str | None = None,
         resume_after: str | None = None, desktop_session: dict[str, str] | None = None,
-        question_id: str | None = None, answer: str | None = None,
+        question_id: str | None = None, answer: str | None = None, on_event: OnEvent | None = None,
     ) -> tuple[str, str, str] | Approval:
         if resume_after is not None and (decision or approval_id):
             raise ProviderError("request_conflict", "Una edición requiere una solicitud nueva.")
@@ -307,6 +320,7 @@ class ConversationStore:
             raise ProviderError("busy", "La sesión ya está procesando una solicitud.")
         deadline = asyncio.get_running_loop().time() + TASK_TIMEOUT
         async with session.lock:
+            session.on_event = on_event
             pending = session.pending
             if pending and (pending.expires <= time.monotonic()
                             or (pending.request_id != request_id and not (decision or approval_id))):
@@ -526,6 +540,8 @@ class ConversationStore:
                 pass  # Not every model accepts tools: the chat must still answer.
         turns, used, sources = await asyncio.to_thread(self._turns, context)
         extra = {"prompt": SYSTEM_PROMPT + added} if added else {}
+        if isinstance(api, ExternalProvider):
+            extra |= self._live(session, lambda: bool(found or sources))
         reply, emotion = await self._wait(session, request_id, self.provider.complete(
             [*turns, {"role": "user", "content": message}], **extra))
         return Turn(message, (reply, emotion, self.provider.name), True, bool(found or sources),
@@ -555,7 +571,7 @@ class ConversationStore:
         task, clock = job.task, asyncio.get_running_loop().time
         while True:
             try:
-                step = await self._wait(session, request_id, task.advance(),
+                step = await self._wait(session, request_id, task.advance(**self._live(session, lambda: job.private)),
                                         limit=min(API_TIMEOUT, deadline - clock()))
             except ProviderError as exc:
                 if not task.done:
@@ -576,6 +592,12 @@ class ConversationStore:
                 return self._partial(message, job, "Se agotó el tiempo de esta tarea.")
             await self._perform(approval)
 
+    @staticmethod
+    def _live(session, private) -> dict:
+        """Says with each piece of the answer whether it may carry personal data at that moment."""
+        on_event = session.on_event
+        return {"on_event": lambda event: on_event({**event, "private": private()})} if on_event else {}
+
     async def _perform(self, approval: Approval) -> None:
         """Run one step. The API learns the result, also when it fails."""
         task = approval.job.task
@@ -593,11 +615,9 @@ class ConversationStore:
         if task.done:  # From the results, not from what the model says it did.
             text += "\n\nPasos realizados:\n" + "\n".join(f"- {line}" for line in task.done)
         found = [*job.found, *(item for item in task.memories.values() if item not in job.found)]
-        # The memories are tracked one by one: a source would drop answers that are still valid.
-        sources = job.sources | (set(task.consulted) - {"memories"}) | ({"actions"} if task.output else set())
-        return Turn(message, (text, task.emotion, task.api.name), job.shared and conversational, bool(found or sources),
+        return Turn(message, (text, task.emotion, task.api.name), job.shared and conversational, job.private,
                     memories=job.used | {(item.id, item.updated) for item in found},
-                    shared=tuple(item.id for item in found), sources=frozenset(sources),
+                    shared=tuple(item.id for item in found), sources=job.looked_up,
                     consulted=tuple(task.consulted))
 
     def _partial(self, message, job, reason) -> Turn:

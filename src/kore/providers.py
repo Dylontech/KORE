@@ -1,7 +1,7 @@
 import json
 import platform
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -57,6 +57,43 @@ def _felt_reply(content: str) -> tuple[str, str]:
     if not match:
         return content, "neutral"
     return content[match.end():], _FEELINGS.get(fold(match[1].strip(" .*")), "neutral")
+
+
+OnEvent = Callable[[dict], None]  # {"event": "start"}, {"event": "emotion", …} and {"event": "text", …}.
+_THOUGHT = re.compile(r"\s*<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_MAYBE_FEELING = re.compile(r"\s*\**(?:\[[^\]\n]{0,60}(?:\]\**\s*)?)?")
+
+
+class _Live:
+    """Passes on the text the user will read, as it arrives. The start waits until it is clear what it is."""
+    def __init__(self, on_event: OnEvent):
+        self.on_event, self.held, self.open = on_event, "", False
+
+    def add(self, text: str) -> None:
+        if not self.open:
+            self.held += text
+            text = self._begin()
+            if not text:
+                return
+            self.open = True
+        self.on_event({"event": "text", "text": text})
+
+    def _begin(self) -> str:
+        if thought := _THOUGHT.match(self.held):
+            rest = self.held[thought.end():]
+        elif "<think>".startswith(self.held.lstrip()[:7].lower()):
+            return ""  # Still thinking, or not known yet.
+        else:
+            rest = self.held
+        feeling = _FEELING.match(rest)
+        if not rest.strip() or (feeling is None and _MAYBE_FEELING.fullmatch(rest)):
+            return ""
+        text, emotion = _felt_reply(rest)
+        if not text.strip():
+            return ""
+        if feeling:
+            self.on_event({"event": "emotion", "emotion": emotion})
+        return text.lstrip("\n")
 
 
 class ProviderError(Exception):
@@ -171,53 +208,91 @@ class ExternalProvider:
             return [{"role": "user", "parts": [{"text": t["content"]}]} for t in turns]
         return list(turns)
 
-    async def _generate(self, messages: list[dict], prompt: str, **options) -> dict:
-        """One request. Returns the message of the model as the API wrote it."""
+    def _request(self, messages: list[dict], prompt: str, stream: bool, options: dict) -> tuple[str, dict]:
+        if self.name == "gemini":
+            method = "streamGenerateContent?alt=sse" if stream else "generateContent"
+            return f"{self.url}/models/{self.model}:{method}", {
+                "systemInstruction": {"parts": [{"text": prompt}]}, "contents": messages, **options}
+        return f"{self.url}/chat/completions", {
+            "model": self.model, "messages": [{"role": "system", "content": prompt}, *messages],
+            "stream": stream, **options}
+
+    async def _generate(self, messages: list[dict], prompt: str, on_event: OnEvent | None = None, **options) -> dict:
+        """One request. Returns the message of the model as the API wrote it. on_event follows it while it is written."""
         if not self.model:
             raise ProviderError("external_not_configured", "No hay un modelo de API externa configurado.")
         headers = self.headers()
+        url, body = self._request(messages, prompt, on_event is not None, options)
         try:
             async with httpx.AsyncClient(timeout=API_TIMEOUT) as client:
-                if self.name == "gemini":
-                    response = await client.post(
-                        f"{self.url}/models/{self.model}:generateContent",
-                        headers=headers,
-                        json={
-                            "systemInstruction": {"parts": [{"text": prompt}]},
-                            "contents": messages,
-                            **options,
-                        },
-                    )
+                if on_event is None:
+                    response = await client.post(url, headers=headers, json=body)
+                    self._check(response.status_code)
+                    payload = response.json()
                 else:
-                    response = await client.post(
-                        f"{self.url}/chat/completions",
-                        headers=headers,
-                        json={
-                            "model": self.model,
-                            "messages": [{"role": "system", "content": prompt}, *messages],
-                            "stream": False,
-                            **options,
-                        },
-                    )
+                    async with client.stream("POST", url, headers=headers, json=body) as response:
+                        self._check(response.status_code)
+                        if response.headers.get("content-type", "").startswith("text/event-stream"):
+                            return await self._follow(response, on_event)
+                        payload = json.loads(await response.aread())  # It ignored the request to stream.
+            message = payload["candidates"][0]["content"] if self.name == "gemini" else payload["choices"][0]["message"]
         except httpx.TimeoutException as exc:
             raise ProviderError("timeout", "La API externa tardó demasiado en responder.") from exc
         except httpx.HTTPError as exc:
             raise ProviderError("provider_unavailable", "La API externa no está disponible.") from exc
-        if response.status_code in {401, 403}:
-            raise ProviderError("external_auth", "La API externa rechazó la autenticación.")
-        if response.status_code == 404:
-            raise ProviderError("model_missing", "El modelo de la API externa no está disponible.")
-        if response.status_code >= 400:
-            error = RejectedError if response.status_code in {400, 422} else ProviderError
-            raise error("provider_unavailable", "La API externa rechazó la solicitud.")
-        try:
-            payload = response.json()
-            message = payload["candidates"][0]["content"] if self.name == "gemini" else payload["choices"][0]["message"]
-        except (IndexError, KeyError, TypeError, ValueError) as exc:
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta inválida.") from exc
         if not isinstance(message, dict):
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta inválida.")
         return message
+
+    @staticmethod
+    def _check(status: int) -> None:
+        if status in {401, 403}:
+            raise ProviderError("external_auth", "La API externa rechazó la autenticación.")
+        if status == 404:
+            raise ProviderError("model_missing", "El modelo de la API externa no está disponible.")
+        if status >= 400:
+            error = RejectedError if status in {400, 422} else ProviderError
+            raise error("provider_unavailable", "La API externa rechazó la solicitud.")
+
+    async def _follow(self, response, on_event: OnEvent) -> dict:
+        """Put together a message that arrives in pieces."""
+        live = _Live(on_event)
+        on_event({"event": "start"})
+        parts, texts, calls = [], {}, {}
+        async for line in response.aiter_lines():
+            data = line.removeprefix("data:").strip()
+            if not line.startswith("data:") or data == "[DONE]":
+                continue
+            piece = json.loads(data)
+            if piece.get("error"):
+                raise ProviderError("provider_unavailable", "La API externa interrumpió la respuesta.")
+            if self.name == "gemini":
+                for candidate in (piece.get("candidates") or ())[:1]:
+                    for part in (candidate.get("content") or {}).get("parts") or ():
+                        parts.append(part)
+                        if part.get("text") and not part.get("thought"):
+                            live.add(part["text"])
+                continue
+            for choice in (piece.get("choices") or ())[:1]:
+                delta = choice.get("delta") or {}
+                for key in ("content", "reasoning_content"):
+                    if delta.get(key):
+                        texts[key] = texts.get(key, "") + delta[key]
+                if delta.get("content"):
+                    live.add(delta["content"])
+                for position, asked in enumerate(delta.get("tool_calls") or ()):
+                    function = asked.get("function") or {}
+                    call = calls.setdefault(asked.get("index", position), {
+                        "id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                    call["id"] = asked.get("id") or call["id"]
+                    call["function"]["name"] = function.get("name") or call["function"]["name"]
+                    call["function"]["arguments"] += function.get("arguments") or ""
+        if self.name == "gemini":
+            return {"role": "model", "parts": parts}
+        message = {"role": "assistant", "content": texts.pop("content", None), **texts}
+        return message | ({"tool_calls": [calls[index] for index in sorted(calls)]} if calls else {})
 
     def _text(self, message: dict) -> tuple[str, str]:
         """What the user reads, and its emotion."""
@@ -236,11 +311,12 @@ class ExternalProvider:
         return content, emotion
 
     async def complete(
-        self, turns: Sequence[dict[str, str]], *, prompt: str = SYSTEM_PROMPT,
+        self, turns: Sequence[dict[str, str]], *, prompt: str = SYSTEM_PROMPT, on_event: OnEvent | None = None,
     ) -> tuple[str, str]:
-        return self._text(await self._generate(self.messages(turns), prompt))
+        return self._text(await self._generate(self.messages(turns), prompt, on_event))
 
-    async def step(self, messages: list[dict], *, prompt: str, tools: list[dict], final: bool = False) -> "Step":
+    async def step(self, messages: list[dict], *, prompt: str, tools: list[dict], final: bool = False,
+                   on_event: OnEvent | None = None) -> "Step":
         """One request that may ask for tools instead of answering. A final one must answer."""
         if self.name == "gemini":
             options = {"tools": [{"functionDeclarations": tools}],
@@ -248,7 +324,7 @@ class ExternalProvider:
         else:
             options = {"tools": [{"type": "function", "function": tool} for tool in tools],
                        "tool_choice": "none" if final else "auto"}
-        message = await self._generate(messages, prompt, **options)
+        message = await self._generate(messages, prompt, on_event, **options)
         try:
             if self.name == "gemini":
                 calls = tuple(_call(part["functionCall"].get("id"), part["functionCall"])

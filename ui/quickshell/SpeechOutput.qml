@@ -1,7 +1,7 @@
 import QtQuick
 import Quickshell.Io
 
-// Reads one reply aloud. The microphone stays paused while speaking is true.
+// Reads one reply aloud, whole or while it is written. The microphone stays paused while speaking is true.
 Item {
     id: output
     property bool speaking: false
@@ -12,8 +12,29 @@ Item {
     property var sentences: []
     signal failed(string reason)
 
-    function speak(text, volume) {
-        queued = JSON.stringify({text, volume}) + "\n"
+    property bool following: false  // Between begin() and finish().
+    property bool ready: false
+
+    function speak(text, volume) { start({text, volume}) }
+    function begin(volume) {
+        start({volume, stream: true})
+        following = true
+    }
+    function feed(text) { if (following) send({text}) }
+    function finish() {
+        if (following) send({end: true})
+        following = false
+    }
+    function send(message) {
+        limit.restart()
+        const line = JSON.stringify(message) + "\n"
+        if (ready && worker.running && !queued) worker.write(line)
+        else if (queued) queued += line
+        else stop()  // The worker ended by itself.
+    }
+    function start(request) {
+        following = false
+        queued = JSON.stringify(request) + "\n"
         speaking = true
         tail.stop()
         sentences = []
@@ -24,6 +45,7 @@ Item {
     }
     function stop() {
         queued = ""
+        following = false
         sentences = []
         if (worker.running) worker.running = false
         else if (speaking) tail.restart()
@@ -70,6 +92,7 @@ Item {
         onStarted: {
             if (output.queued) write(output.queued)
             output.queued = ""
+            output.ready = true
         }
         stdout: SplitParser {
             onRead: function(line) {
@@ -78,6 +101,7 @@ Item {
             }
         }
         onExited: {
+            output.ready = false
             if (output.queued) Qt.callLater(() => { worker.running = true })
             else tail.restart()
         }

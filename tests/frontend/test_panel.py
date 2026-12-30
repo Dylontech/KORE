@@ -318,6 +318,16 @@ def test_lookups_and_stop_with_real_bridge():
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             last = request["messages"][-1]
             message = {"role": "assistant", "content": "Hola desde la API"}
+            if last["content"] == "cuenta algo":
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.end_headers()
+                for text in ("[emoción: ", "alegría] Había", " una vez", "... fin."):
+                    piece = {"choices": [{"delta": {"content": text}}]}
+                    self.wfile.write(f"data: {json.dumps(piece)}\n\n".encode())
+                    self.wfile.flush()
+                    time.sleep(0.5)
+                return
             if last["content"] == "piensa despacio":
                 release.wait(60)
                 return
@@ -358,3 +368,41 @@ def test_lookups_and_stop_with_real_bridge():
                 server.terminate()
                 server.wait(timeout=5)
                 api.shutdown()
+
+
+@pytest.mark.skipif(not shutil.which("qs"), reason="Quickshell no instalado")
+def test_kore_speaks_while_the_answer_is_written():
+    with TemporaryDirectory() as temp:
+        directory = Path(temp)
+        bridge = directory / "korectl"
+        bridge.write_text(f"#!{sys.executable}\n" + """
+import json, sys, time
+from pathlib import Path
+here, operation = Path(__file__).parent, sys.argv[1]
+if operation == "speak":
+    for line in sys.stdin:
+        with (here / "spoken").open("a") as log: log.write(line)
+        if json.loads(line).get("end"): break
+elif operation == "chat":
+    data = json.loads(sys.stdin.readline())
+    def say(**event): print(json.dumps(event), flush=True); time.sleep(0.4)
+    fails = data["message"] == "falla"
+    say(event="start")
+    say(event="text", text="Hola. ", speak_volume=0.5)
+    say(event="text", text="Adiós.", speak_volume=0.5)
+    if fails: print(json.dumps(dict(ok=False, error=dict(message="se cortó"))))
+    else: print(json.dumps(dict(ok=True, session_id=data["session_id"], request_id=data["request_id"],
+                                reply="Hola. Adiós.", speak_volume=0.5)))
+elif operation == "voice":
+    for line in sys.stdin: pass
+else:
+    print(json.dumps(dict(ok=True, api_version=1, provider="fake")))
+""")
+        bridge.chmod(0o700)
+        env = dict(os.environ, XDG_RUNTIME_DIR=temp, XDG_CONFIG_HOME=temp, XDG_DATA_HOME=temp,
+                   QT_QPA_PLATFORM="offscreen", KORE_UI_MOCK="0", KORE_START_HIDDEN="0",
+                   PATH=temp + os.pathsep + os.environ["PATH"])
+        run_panel(directory, "live_checks.qmlpart", env)
+        lines = [json.loads(line) for line in (directory / "spoken").read_text().splitlines()]
+        whole = [{"volume": 0.5, "stream": True}, {"text": "Hola. "}, {"text": "Adiós."}]
+        assert lines == [*whole, {"end": True}, *whole]  # Not read twice, and silenced when it fails.

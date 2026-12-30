@@ -9,6 +9,7 @@ import threading
 import time
 from contextlib import suppress
 from functools import partial
+from itertools import chain
 from pathlib import Path
 
 from .voice import _child_environment, _emit, _session_active
@@ -16,6 +17,7 @@ from .voice import _child_environment, _emit, _session_active
 _MODEL = "es_AR-daniela-high.onnx"
 MAX_SPOKEN = 400
 _MOUTH_STEP = 0.04
+_PAUSE = 0.12
 _PLAYER_DELAY = 0.06  # Measured: pw-play needs this long before the first sample.
 
 
@@ -44,6 +46,46 @@ def speakable(text: str, limit: int = MAX_SPOKEN) -> str:
     cut = text[:limit + 1]
     ends = [match.end() for match in re.finditer(r"[.!?…](?=\s)", cut)]
     return cut[:ends[-1]] if ends else cut.rsplit(" ", 1)[0][:limit] + "…"
+
+
+_SENTENCE_END = re.compile(r"[.!?…]+[\"'»)*_]*\s")
+
+
+def sentences(pieces, limit: int = MAX_SPOKEN):
+    """What to say of a reply that is still being written, sentence by sentence, up to the same length."""
+    held, spoken, fence, fresh = "", 0, "", True  # fresh: held starts a line.
+    for piece in chain(pieces, [None]):
+        held += piece or ""
+        while held:
+            line = held.find("\n") + 1
+            whole = fence or (fresh and re.match(r" {0,3}(?:`{1,3}|~{1,3}|\||$)", held))
+            if whole:  # Code, a table, or something that could still be one: only a whole line tells.
+                end = line
+            else:
+                stop = next((found.end() for found in _SENTENCE_END.finditer(held)
+                             if not re.fullmatch(r"\s*\d+\.\s", held[:found.end()])
+                             and held.count("[", 0, found.end()) <= held.count("]", 0, found.end())), 0)
+                end = min(filter(None, (line, stop)), default=0)
+            if not end:
+                if piece is not None:
+                    break
+                end = len(held)
+            part, held = held[:end], held[end:]
+            mark = re.match(r" {0,3}(```|~~~)", part) if fresh or fence else None
+            fresh = part.endswith("\n")
+            if fence:
+                fence = "" if mark and mark[1] == fence else fence
+                continue
+            if mark:
+                fence = mark[1]
+                continue
+            text = speakable(part, limit)
+            if not text:
+                continue
+            if spoken and spoken + len(text) > limit:
+                return
+            spoken += len(text) + 1
+            yield text
 
 
 def _load_voice():
@@ -88,10 +130,13 @@ def mouth_shapes(audio: bytes, rate: int) -> dict | None:
     return {"step": _MOUTH_STEP, "vowels": "".join(vowels), "levels": "".join(map(str, levels))}
 
 
-def speak(text: str, volume: float, voice=None, limit: int = MAX_SPOKEN, on_mouth=None) -> None:
-    """on_mouth receives the mouth shapes of each sentence and the seconds until it sounds."""
-    text = speakable(text, limit)
-    if not text or not _session_active():
+def speak(text, volume: float, voice=None, limit: int = MAX_SPOKEN, on_mouth=None) -> None:
+    """Text, or an iterator with its pieces as they are written.
+
+    on_mouth receives the mouth shapes of each sentence and the seconds until it sounds."""
+    live = not isinstance(text, str)
+    said = sentences(text, limit) if live else [spoken] if (spoken := speakable(text, limit)) else []
+    if not said or not _session_active():
         return
     voice = voice or _load_voice()
     with subprocess.Popen(
@@ -106,13 +151,16 @@ def speak(text: str, volume: float, voice=None, limit: int = MAX_SPOKEN, on_mout
         def feed():
             ends = 0.0
             try:
-                for chunk in voice.synthesize(text):
+                for chunk in chain.from_iterable(map(voice.synthesize, said)):
                     if on_mouth and (shapes := mouth_shapes(chunk.audio_int16_bytes, voice.config.sample_rate)):
                         now = time.monotonic()
                         starts = max(now + _PLAYER_DELAY, ends)
                         ends = starts + len(chunk.audio_int16_bytes) / 2 / voice.config.sample_rate
                         on_mouth(delay=round(starts - now, 3), **shapes)
                     player.stdin.write(chunk.audio_int16_bytes)
+                    if live:  # The player holds the end of a sentence until more arrives.
+                        player.stdin.write(bytes(int(voice.config.sample_rate * _PAUSE) * 2))
+                        ends += _PAUSE
                     player.stdin.flush()
             except Exception as exc:  # noqa: BLE001 - Inference errors have no common base class.
                 failures.append(exc)
@@ -135,6 +183,15 @@ def speak(text: str, volume: float, voice=None, limit: int = MAX_SPOKEN, on_mout
         raise RuntimeError("No pude generar la voz.") from failures[0]
 
 
+def _pieces():
+    """The lines that follow a request with "stream", until one says that the reply ended."""
+    for line in sys.stdin:
+        message = json.loads(line)
+        if message.get("end"):
+            return
+        yield str(message["text"])
+
+
 def main() -> None:
     def stop(*_):
         raise SystemExit
@@ -142,7 +199,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, stop)
     try:
         request = json.loads(sys.stdin.readline(1_000_001))
-        speak(str(request["text"]), min(1.0, max(0.0, float(request["volume"]))),
+        speak(_pieces() if request.get("stream") is True else str(request["text"]), min(1.0, max(0.0, float(request["volume"]))),
               on_mouth=partial(_emit, "mouth"))
     except (ValueError, KeyError, TypeError):
         _emit("error", text="Petición de voz no válida.")
@@ -150,3 +207,5 @@ def main() -> None:
         _emit("error", text="Falta pw-play. Instala las herramientas de PipeWire.")
     except RuntimeError as exc:
         _emit("error", text=str(exc))
+    sys.stdout.flush()
+    os._exit(0)  # The thread that feeds the player may still be waiting for more text.

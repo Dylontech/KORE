@@ -165,6 +165,9 @@ Cualquier sustituto debe ser un `Item` con estas propiedades:
 
 Para mostrar la habitación, declara también `room`, `spot` y la señal `used(string spot)`, como `Avatar3D.qml`.
 
+`korectl chat` acepta `"stream": true`: imprime una línea JSON por cada trozo (`event`: `start`, `emotion` o `text`) y termina con la
+respuesta de siempre, que es la que queda en el chat. `start` indica que empieza otro paso y que lo escrito antes no era la respuesta.
+
 La boca sigue el audio: `korectl speak` analiza cada frase en tu equipo antes de reproducirla y
 envía al panel la vocal aproximada y la apertura cada 40 ms.
 

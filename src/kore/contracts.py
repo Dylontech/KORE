@@ -24,6 +24,7 @@ class ChatRequest(StrictModel):
     # Both together answer a question with one of the options it offered.
     question_id: str | None = Field(None, min_length=1, max_length=128)
     answer: str | None = Field(None, min_length=1, max_length=255)
+    stream: StrictBool = False  # Lines with the answer as it is written, and the usual response as the last one.
 
     @field_validator("desktop_session")
     @classmethod

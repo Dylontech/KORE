@@ -2,6 +2,7 @@ import QtQuick
 
 QtObject {
     signal healthFinished(bool available, string provider)
+    signal chatProgress(string sessionId, string requestId, var data)
     signal speechSaved(var speech)
     signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories, var consulted, string emotion)
     signal chatFailed(string requestId, string message)

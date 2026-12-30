@@ -292,13 +292,28 @@ Window {
         onTriggered: window.waitingSeconds = Math.floor((Date.now() - window.sentAt) / 1000)
     }
     readonly property bool busy: pending || (!useMock && cli.busy)
-    readonly property string avatarMood: approvalToken ? "approval" : pending ? "thinking"
-        : speaker.speaking ? "speaking"
+    readonly property string avatarMood: approvalToken ? "approval" : speaker.speaking ? "speaking" : pending && !liveText ? "thinking"
         : voice.listening && voice.mode === "dictate" ? "listening" : serviceAvailable ? "idle" : "offline"
+    property string liveText: ""  // The answer while it is written. The final one takes its place.
+    property string arriving: ""  // Shown a few times per second: each change lays out the whole message.
+    property string spokenRequest: ""  // The request that Kore began to read before it was complete.
+    Timer {
+        interval: 80
+        running: window.arriving !== window.liveText
+        onTriggered: {
+            const follow = history.atYEnd
+            window.liveText = window.arriving
+            if (follow) Qt.callLater(history.showLatest)
+        }
+    }
+    function endLive() {
+        arriving = ""
+        liveText = ""
+    }
     property string emotion: "neutral"  // Of the last reply, while it is fresh.
     Timer {  // Starts again when Kore stops speaking.
         interval: 7000
-        running: window.emotion !== "neutral" && !speaker.speaking
+        running: window.emotion !== "neutral" && !speaker.speaking && !window.pending
         onTriggered: window.emotion = "neutral"
     }
     readonly property bool canRetry: retryingService || (messages.count > 0 && messages.get(messages.count - 1).error)
@@ -480,6 +495,8 @@ Window {
     function submitMessage(message, resumeAfter, source, answer) {
         speaker.stop()
         emotion = "neutral"
+        spokenRequest = ""
+        endLive()
         question = null
         pendingAnswer = answer || null
         pendingSource = source || "text"
@@ -500,6 +517,7 @@ Window {
     function addReply(session, requestId, reply, speakVolume) {
         if (session !== sessionId || requestId !== pendingRequestId) return
         const follow = history.atYEnd
+        endLive()
         if (savedId && pendingResumeAfter !== null) {
             // Keep the old branch visible until the edited request has an answer.
             const last = messages.count - 1
@@ -517,11 +535,16 @@ Window {
         retryingService = false
         errorMessage = ""
         if (environment) askRoom({})
-        if (typeof speakVolume === "number" && !useMock) speaker.speak(reply, speakVolume)
+        if (spokenRequest === requestId) speaker.finish()
+        else if (typeof speakVolume === "number" && !useMock) speaker.speak(reply, speakVolume)
         if (follow) Qt.callLater(history.showLatest)
     }
     function failMessage(requestId, message) {
         if (!pending || requestId !== pendingRequestId) return
+        endLive()
+        if (spokenRequest === requestId) speaker.stop()
+        spokenRequest = ""
+        emotion = "neutral"
         if (messages.count > 0) {
             messages.setProperty(messages.count - 1, "pending", false)
             messages.setProperty(messages.count - 1, "error", true)
@@ -532,6 +555,7 @@ Window {
         pending = false
     }
     function failService(message) {
+        endLive()
         serviceAvailable = false
         provider = "sin conexión"
         errorMessage = message
@@ -714,6 +738,23 @@ Window {
             if (session === sessionId && requestId === pendingRequestId) emotion = felt
             addReply(session, requestId, reply, speakVolume)
         }
+        function onChatProgress(session, requestId, data) {
+            if (session !== sessionId || requestId !== pendingRequestId || !pending) return
+            if (data.event === "start") {  // Another step: what was written before it is not the answer.
+                arriving = ""
+                if (spokenRequest === requestId) speaker.feed("\n")
+            } else if (data.event === "emotion") {
+                emotion = data.emotion
+            } else if (data.event === "text") {
+                arriving += data.text
+                if (typeof data.speak_volume !== "number") return
+                if (spokenRequest !== requestId) {
+                    spokenRequest = requestId
+                    speaker.begin(data.speak_volume)
+                }
+                speaker.feed(data.text)
+            }
+        }
         function onMemoriesFinished(data) { if (memoryDialog.visible) memoryDialog.finish(data) }
         function onQuestionAsked(session, requestId, asked) {
             if (session !== sessionId || requestId !== pendingRequestId) return
@@ -754,6 +795,9 @@ Window {
         function onApprovalRequired(session, requestId, reason, scope, kind, token) {
             if (session !== sessionId || requestId !== pendingRequestId || !pending) return
             messages.setProperty(messages.count - 1, "pending", false)
+            endLive()
+            if (spokenRequest === requestId) speaker.finish()
+            spokenRequest = ""
             approvalReason = reason
             approvalScope = scope
             approvalKind = kind
@@ -1088,6 +1132,29 @@ Window {
                 contentItem: Rectangle {
                     color: historyBar.hovered || historyBar.pressed ? theme.accent : theme.muted
                     radius: width / 2
+                }
+            }
+            footer: Item {
+                width: history.width - history.barSpace
+                height: window.liveText ? livePanel.height + history.spacing : 0
+                visible: window.liveText !== ""
+                NeonPanel {
+                    id: livePanel
+                    y: history.spacing
+                    width: parent.width
+                    height: liveBody.implicitHeight + 22
+                    cut: theme.radius
+                    color: theme.surface
+                    borderColor: theme.accent
+                    MessageBody {
+                        id: liveBody
+                        x: 11
+                        y: 11
+                        width: parent.width - 22
+                        sourceText: window.liveText
+                        sender: "Kore"
+                        colors: theme
+                    }
                 }
             }
             delegate: NeonPanel {

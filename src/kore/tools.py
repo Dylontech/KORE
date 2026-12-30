@@ -21,6 +21,7 @@ from .providers import (
     SYSTEM_PROMPT,
     Call,
     ExternalProvider,
+    OnEvent,
     ProviderError,
     RejectedError,
 )
@@ -239,7 +240,7 @@ class Task:
     def untrusted(self) -> bool:
         return self.output or "windows" in self.consulted
 
-    async def advance(self):
+    async def advance(self, on_event: OnEvent | None = None):
         """The text of the answer, or the next action to run."""
         limit = MAX_TASK_STEPS if self._acts else MAX_STEPS
         while True:
@@ -258,7 +259,7 @@ class Task:
             self._step += 1
             try:
                 reply = await self.api.step(self._messages, prompt=self._prompt, tools=self._tools,
-                                            final=self._step == limit)
+                                            final=self._step == limit, **({"on_event": on_event} if on_event else {}))
             except RejectedError as exc:
                 if self._step == 1:
                     raise  # The core can still ask without tools.
