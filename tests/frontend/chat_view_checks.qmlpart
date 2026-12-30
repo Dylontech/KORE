@@ -146,6 +146,53 @@
             case 19:
                 check(avatarStage.avatar.phase === avatarPhase, "avatar detenido al ocultar")
                 check(!memoryDialog.items.length, "la memoria no queda en la ventana oculta")
+                panelIpc.show()
+                window.requestActivate()
+                composer.text = "borrador"
+                preferences.layout = "wide"
+                runAction("mis rutinas", true)
+                break
+            case 20:
+                check(window.split && window.minimumWidth === 840 && avatarStage.x === 420, "Kore a la derecha")
+                check(avatarStage.width === 420 && history.width < 420, "chat a la izquierda")
+                check(messages.get(0).body === "mis rutinas" && composer.text === "borrador", "consulta sin tocar el borrador")
+                window.minimumWidth = 360  // As if the compositor did not give the width.
+                window.width = 600
+                break
+            case 21:
+                check(!window.split && avatarStage.x === 0, "sin ancho suficiente vuelve la vista compacta")
+                preferences.layout = "compact"
+                composer.forceActiveFocus()
+                environmentButton.click()
+                actionsMenu.open()
+                break
+            case 22:
+                check(window.visibility === Window.FullScreen && window.split && roomLoader.active, "pantalla completa")
+                pointer.keyClick(Qt.Key_Escape, Qt.NoModifier, 5)
+                break
+            case 23:
+                check(!actionsMenu.visible && window.environment, "Esc cierra primero el menú")
+                settingsDialog.open()
+                break
+            case 24:
+                pointer.keyClick(Qt.Key_Escape, Qt.NoModifier, 5)
+                break
+            case 25:
+            case 26:
+                break
+            case 27:
+                check(!settingsDialog.visible && window.environment, "Esc cierra primero un diálogo")
+                check(avatarStage.opacity === 1, "Kore no se atenúa a un lado")
+                pointer.keyClick(Qt.Key_Escape, Qt.NoModifier, 5)
+                break
+            case 28:
+                check(!window.environment && window.visible && !roomLoader.active, "Esc vuelve al panel")
+                check(messages.count === 2 && composer.text === "borrador" && composer.activeFocus, "conserva el chat")
+                window.environment = true
+                panelIpc.hide()
+                break
+            case 29:
+                check(!window.visible && !window.environment && window.width === 420, "ocultar sale de pantalla completa")
                 console.log("PANEL_OK")
                 Qt.quit()
             }

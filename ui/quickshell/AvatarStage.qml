@@ -8,11 +8,13 @@ Item {
     required property Theme colors
     property string mood: "idle"
     property bool running: true
+    property bool clear: false  // Nothing is drawn over the avatar. Only for avatars that declare it.
     property var mouth: ({vowel: "", level: 0})
     property url source: fallbacks[0]
     // Tried in order when an avatar does not load, for example without Qt Quick 3D.
     readonly property var fallbacks: [Qt.resolvedUrl("AsciiAvatar.qml"), Qt.resolvedUrl("HologramCore.qml")]
     readonly property Item avatar: loader.item
+    readonly property bool replaced: loader.source.toString() !== source.toString()  // By a fallback.
 
     enabled: false  // Never take clicks or focus from the chat.
 
@@ -37,4 +39,5 @@ Item {
     Binding { target: loader.item; when: !!loader.item; property: "mood"; value: stage.mood }
     Binding { target: loader.item; when: !!loader.item; property: "running"; value: stage.running }
     Binding { target: loader.item; when: !!loader.item; property: "mouth"; value: stage.mouth }
+    Binding { target: loader.item; when: loader.item?.clear !== undefined; property: "clear"; value: stage.clear }
 }

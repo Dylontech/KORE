@@ -11,6 +11,7 @@ Item {
     id: avatar
     property string mood: "idle"
     property bool running: true
+    property bool clear: false  // Nothing covers the top of the avatar.
     property Theme colors
     property real phase: 0  // seconds
     property real nextBlink: 2.5
@@ -216,12 +217,12 @@ Item {
             shadowFactor: 100
         }
         PerspectiveCamera {
-            readonly property real half: Math.max(0.28, 0.2 * avatar.height / Math.max(1, avatar.width))
+            readonly property real half: Math.max(0.28, (avatar.clear ? 0.23 : 0.2) * avatar.height / Math.max(1, avatar.width))
             fieldOfView: 24
             clipNear: 0.1 * avatar.unit
             clipFar: 30 * avatar.unit
-            // The head (1.68 m) starts below the cards at the top of the panel.
-            position: Qt.vector3d(0, 1.68 - half * 0.5, half / Math.tan(12 * Math.PI / 180) + 0.15).times(avatar.unit)
+            // The head (1.68 m) starts below the cards at the top of the panel, if there are any.
+            position: Qt.vector3d(0, 1.68 - half * (avatar.clear ? 0.75 : 0.5), half / Math.tan(12 * Math.PI / 180) + 0.15).times(avatar.unit)
         }
         Kore {
             scale: Qt.vector3d(avatar.unit, avatar.unit, avatar.unit)

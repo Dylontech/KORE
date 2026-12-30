@@ -417,10 +417,17 @@
                 check(messages.count === 2 && messages.get(0).body === "Una idea mejor")
                 check(messages.get(1).body === "Prueba local: Una idea mejor")
                 composer.text = "noticias"
-                check(webButton.visible && webButton.enabled)
-                webButton.click()
-                webButton.click()
-                check(composer.text === "/web noticias")
+                check(actionsButton.visible && actionsButton.enabled)
+                actionsButton.click()
+                check(actionsMenu.visible)
+                actionsMenu.choose(0)
+                actionsMenu.choose(0)
+                check(!actionsMenu.visible && composer.text === "/web noticias" && composer.activeFocus)
+                composer.clear()
+                actionsMenu.choose(0)
+                actionsMenu.choose(1)
+                check(composer.text === "abre ", "una acción sin usar se reemplaza")
+                composer.text = "/web noticias"
                 sendMessage()
                 break
             case 70:
@@ -652,16 +659,24 @@
                 check(settingsDialog.standardButton(Dialog.Ok).enabled)
                 named(personalityForm, "userName").text = "Ana"
                 check(named(personalityForm, "tone").currentIndex === 2)
+                check(avatarBox.currentIndex === 0 && avatarStage.source.toString().endsWith("Avatar3D.qml"))
+                check(layoutBox.currentIndex === 0 && layoutBox.enabled)
+                layoutBox.currentIndex = 1
+                avatarBox.currentIndex = 1
+                check(preferences.avatar === "3d", "el avatar cambia al guardar")
                 settingsDialog.accept()
                 break
             case 106:
                 check(!savingSettings && !errorMessage && personalitySettings.tone === "formal"
                       && personalitySettings.length === "short" && personalitySettings.name === "Ana"
                       && personalitySettings.character === "tsundere" && personalitySettings.intensity === "intense")
+                check(avatarStage.source.toString().endsWith("AsciiAvatar.qml") && !avatarStage.replaced, "avatar 2D")
+                check(preferences.layout === "wide" && !window.wide && !window.split, "la vista ancha es del 3D")
                 settingsDialog.open()
                 break
             case 107:
                 settingsTabs.itemAt(6).click()
+                check(avatarBox.currentIndex === 1 && layoutBox.currentIndex === 1 && !layoutBox.enabled)
                 check(named(personalityForm, "userName").text === "Ana" && personalityForm.values.tone === "formal")
                 findButton(personalityForm, "Restablecer").click()
                 check(!named(personalityForm, "userName").text && named(personalityForm, "tone").currentIndex === 0

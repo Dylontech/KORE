@@ -7,9 +7,9 @@ import Quickshell.Io
 Window {
     id: window
     visible: useMock || Quickshell.env("KORE_START_HIDDEN") !== "1"
-    width: 420
+    width: wide ? 840 : 420
     height: 760
-    minimumWidth: 360
+    minimumWidth: wide ? 840 : 360
     minimumHeight: 600
     color: theme.window
     palette {
@@ -37,9 +37,12 @@ Window {
 
     onClosing: function(close) {
         close.accepted = false
-        window.visible = false
+        window.dismiss()
     }
-    onVisibleChanged: if (ready && !visible) resetPanel()
+    onVisibleChanged: {
+        if (visible) placement.restart()
+        else if (ready) resetPanel()
+    }
 
     IpcHandler {
         id: panelIpc
@@ -57,14 +60,14 @@ Window {
         }
         function stopVoice() { voice.listening = false }
         function toggle() {
-            window.visible = !window.visible
-            if (window.visible) window.requestActivate()
+            if (window.visible) hide()
+            else show()
         }
         function show() {
             window.visible = true
             window.requestActivate()
         }
-        function hide() { window.visible = false }
+        function hide() { window.dismiss() }
         // The microphone stays paused meanwhile, so Kore does not hear itself.
         function say(text: string, volume: real): string {
             if (window.useMock) return "mock"
@@ -105,8 +108,7 @@ Window {
         reviewing: !!window.approvalToken && window.approvalKind !== "routine"
             && approvalDialog.opened && window.visible && window.active
         paused: holding.running || replyWindow.playing || speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
-            || settingsDialog.visible || chatsDialog.visible || memoryDialog.visible || clearDialog.visible
-            || sourceDialog.visible || editDialog.visible || deleteDialog.visible
+            || window.dialogOpen
         onWake: {
             window.visible = true
             window.requestActivate()
@@ -138,6 +140,54 @@ Window {
             else approvalDialog.reject()
         }
         onFailureChanged: if (failure) window.visible = true
+    }
+
+    // The chat on the left and Kore on the right, when the window is wide enough.
+    readonly property bool wide: preferences.layout === "wide" && preferences.avatar !== "2d"
+    property bool environment: false  // Full screen.
+    readonly property bool split: (wide || environment) && width >= 720
+    readonly property real chatWidth: split ? Math.min(560, width / 2) : width
+    readonly property bool dialogOpen: settingsDialog.visible || chatsDialog.visible || memoryDialog.visible
+        || clearDialog.visible || sourceDialog.visible || editDialog.visible || deleteDialog.visible
+    onEnvironmentChanged: {
+        visibility = environment ? Window.FullScreen : Window.Windowed
+        placement.restart()
+    }
+    onWideChanged: placement.restart()
+    // Hyprland grows a window from its center, which can leave the chat outside the screen, does not
+    // shrink it, and keeps it maximized after full screen. This only touches this window.
+    Timer {
+        id: placement
+        interval: 120  // The compositor needs to see the new size first.
+        onTriggered: if (Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") && window.visible && !window.environment) placing.running = true
+    }
+    Process {
+        id: placing
+        command: ["hyprctl", "eval", `for _, w in ipairs(hl.get_windows()) do
+            if w.pid == ${Quickshell.processId} and w.title == "${window.title}" and w.floating then
+                if w.fullscreen ~= 0 then
+                    hl.dispatch(hl.dsp.window.fullscreen_state({ window = w, internal = 0, client = 0 }))
+                elseif w.size.x ~= ${window.width} then
+                    hl.dispatch(hl.dsp.window.resize({ window = w, x = ${window.width}, y = ${window.height} }))
+                end
+                local left = w.monitor.x + 12
+                if w.at.x < left then hl.dispatch(hl.dsp.window.move({ window = w, x = left, y = w.at.y })) end
+            end
+        end`]
+    }
+    function dismiss() {
+        const full = environment
+        environment = false  // First, or it would come back in full screen.
+        visible = false
+        if (!full) return
+        width = Qt.binding(() => wide ? 840 : 420)  // The compositor had no time to restore it.
+        height = 760
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: window.environment && !window.dialogOpen && !approvalDialog.visible && !actionsMenu.visible
+        onActivated: window.environment = false
+        onActivatedAmbiguously: window.environment = false  // An open tooltip also takes Escape.
     }
 
     property bool useMock: Quickshell.env("KORE_UI_MOCK") !== "0"
@@ -178,6 +228,7 @@ Window {
         "Cada dictado se envía a la API de voz. La frase de activación y los permisos por voz se reconocen en este equipo."
         + " Un dictado sin borrador se envía al terminar; si ya escribiste texto, se agrega para revisión."
     property string pendingSource: "text"
+    property string actionText: ""  // Last text that the actions menu left in the composer.
     property var question: null  // {id, requestId, options, suggested}
     property var pendingAnswer: null
     property string approvalScope: ""
@@ -231,6 +282,7 @@ Window {
         clearDialog.close()
         deleteDialog.close()
         deleteDialog.chat = {}
+        actionsMenu.close()
         chatsDialog.close()
         chatsDialog.items = []
         memoryDialog.forget()
@@ -317,6 +369,16 @@ Window {
         if (!message || busy || approvalToken || composer.inputMethodComposing) return
         composer.clear()
         submitMessage(message, null, "text")
+    }
+    function runAction(text, send) {
+        if (busy || approvalToken) return
+        if (send) return submitMessage(text, null, "text")
+        if (composer.text === actionText) composer.clear()  // Only the previous action, nothing written yet.
+        actionText = text
+        if (!(composer.text.trim().replace(/\s+/g, " ") + " ").toLowerCase().startsWith(text))
+            composer.insert(0, text)
+        composer.forceActiveFocus()
+        composer.cursorPosition = composer.length
     }
     function editMessage(row) {
         if (busy || approvalToken || row < 0 || row >= messages.count) return
@@ -635,22 +697,53 @@ Window {
         transport().health()
     }
 
+    // What only this window needs. The service does not read it.
+    FileView {
+        id: preferencesFile
+        path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/kore/panel.json"
+        blockLoading: true  // Otherwise the 3D avatar would load first.
+        printErrors: false  // The file does not exist until something is saved.
+        onSaveFailed: errorMessage = "No se pudo guardar la vista elegida."
+        JsonAdapter {
+            id: preferences
+            property string avatar: "3d"
+            property string layout: "compact"
+        }
+    }
+
+    // Kore's room (goal 0.8.0) loads here, behind the avatar. It has no source yet.
+    Loader {
+        id: roomLoader
+        anchors.fill: avatarStage
+        active: window.environment
+    }
+
     AvatarStage {
-        source: Qt.resolvedUrl("Avatar3D.qml")
         id: avatarStage
+        source: Qt.resolvedUrl(preferences.avatar === "2d" ? "AsciiAvatar.qml" : "Avatar3D.qml")
         anchors.fill: parent
+        anchors.leftMargin: window.split ? window.chatWidth : 0
+        clear: window.split
         colors: theme
         mood: window.avatarMood
         running: window.visible
         mouth: speaker.mouth
         // Keep the conversation readable over the avatar.
-        opacity: messages.count ? 0.35 : 1
+        opacity: messages.count && !window.split ? 0.35 : 1
         Behavior on opacity { NumberAnimation { duration: 300 } }
+    }
+    Rectangle {
+        visible: window.split
+        x: window.chatWidth
+        width: 1
+        height: parent.height
+        color: theme.border
     }
 
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 18
+        anchors.rightMargin: window.width - window.chatWidth + 18
         spacing: 12
 
         RowLayout {
@@ -666,10 +759,21 @@ Window {
             Item { Layout.fillWidth: true }
             Label { text: useMock ? "Simulación" : (serviceAvailable ? provider : ""); color: theme.muted }
             NeonButton {
+                id: settingsButton
                 text: "⚙"
                 Accessible.name: "Configuración de chat y voz"
                 enabled: !busy
                 onClicked: settingsDialog.open()
+            }
+            NeonButton {
+                id: environmentButton
+                text: "⛶"
+                Layout.preferredHeight: settingsButton.height  // The symbol comes from a taller font.
+                focusPolicy: Qt.TabFocus  // A click keeps the cursor in the message.
+                Accessible.name: window.environment ? "Volver al panel" : "Abrir el entorno de Kore"
+                ToolTip.visible: hovered
+                ToolTip.text: window.environment ? "Volver al panel (Esc)" : "Pantalla completa"
+                onClicked: window.environment = !window.environment
             }
         }
 
@@ -960,8 +1064,8 @@ Window {
                     NeonButton {
                         id: latestButton
                         visible: history.visible && historyBar.visible && !history.atYEnd
-                        text: window.width < 400 ? "↓" : "↓ Al final"
-                        Layout.preferredWidth: window.width < 400 ? 36 : implicitWidth
+                        text: window.chatWidth < 400 ? "↓" : "↓ Al final"
+                        Layout.preferredWidth: window.chatWidth < 400 ? 36 : implicitWidth
                         Accessible.name: "Ir al final del chat"
                         onClicked: {
                             history.cancelFlick()
@@ -985,19 +1089,21 @@ Window {
                         onClicked: voice.toggleManualDictation()
                     }
                     NeonButton {
-                        id: webButton
+                        id: actionsButton
                         visible: !window.useMock
                         enabled: !window.busy && !window.approvalToken
-                        Layout.preferredWidth: 56
-                        text: "Web"
-                        Accessible.name: "Buscar en internet con autorización"
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Preparar una búsqueda en internet (/web)"
-                        onClicked: {
-                            if (!/^\s*\/web(?:\s|$)/i.test(composer.text))
-                                composer.insert(0, "/web ")
-                            composer.forceActiveFocus()
-                            composer.cursorPosition = composer.length
+                        Layout.preferredWidth: 42
+                        text: "+"
+                        Accessible.name: "Acciones"
+                        ToolTip.visible: hovered && !actionsMenu.visible
+                        ToolTip.text: "Buscar en internet y otras acciones"
+                        onClicked: actionsMenu.visible ? actionsMenu.close() : actionsMenu.open()
+                        ActionsMenu {
+                            id: actionsMenu
+                            colors: theme
+                            y: -height - 6
+                            height: Math.min(implicitHeight, window.height * 0.6)
+                            onChosen: (text, send) => window.runAction(text, send)
                         }
                     }
                     NeonButton { text: "Limpiar"; enabled: !busy && messages.count > 0; Accessible.name: "Limpiar conversación"; onClicked: clearConversation() }
@@ -1226,11 +1332,13 @@ Window {
         onOpened: {
             loaded = false
             settingsTabs.currentIndex = 0
+            avatarBox.currentIndex = preferences.avatar === "2d" ? 1 : 0
+            layoutBox.currentIndex = preferences.layout === "wide" ? 1 : 0
             advancedOnly.checked = false
             standardButton(Dialog.Ok).text = Qt.binding(() => editingVoice ? "Guardar voz"
                 : editingPermissions ? "Guardar permisos" : editingMail ? "Guardar correo"
                 : editingInitiative ? "Guardar iniciativa" : editingWhatsapp ? "Guardar avisos"
-                : editingPersonality ? "Guardar personalidad" : "Guardar chat")
+                : editingPersonality ? "Guardar estilo" : "Guardar chat")
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Ok).enabled = Qt.binding(function() {
                 if (!loaded || modelsLoading || (window.busy && !(editingWhatsapp && cli.polling))) return false
@@ -1259,6 +1367,9 @@ Window {
             } else if (editingInitiative) {
                 transport().saveInitiative(initiativeForm.values)
             } else if (editingPersonality) {
+                preferences.avatar = avatarBox.currentIndex === 1 ? "2d" : "3d"
+                preferences.layout = layoutBox.currentIndex === 1 ? "wide" : "compact"
+                if (!window.useMock) preferencesFile.writeAdapter()
                 transport().savePersonality(personalityForm.result)
             } else if (editingWhatsapp) {
                 transport().saveWhatsapp("notify", whatsappForm.notify, whatsappForm.voice)
@@ -1296,7 +1407,7 @@ Window {
                     : settingsDialog.editingMail ? mailForm.implicitHeight
                     : settingsDialog.editingInitiative ? initiativeForm.implicitHeight
                     : settingsDialog.editingWhatsapp ? whatsappForm.implicitHeight
-                    : settingsDialog.editingPersonality ? personalityForm.implicitHeight : chatForm.implicitHeight
+                    : settingsDialog.editingPersonality ? styleForm.implicitHeight : chatForm.implicitHeight
                 clip: true
                 enabled: settingsDialog.loaded && !modelsLoading
                 ColumnLayout {
@@ -1387,12 +1498,41 @@ Window {
                     colors: theme
                     saved: window.initiativeSettings
                 }
-                PersonalitySettingsForm {
-                    id: personalityForm
+                ColumnLayout {
+                    id: styleForm
                     width: settingsScroll.availableWidth
+                    spacing: 6
                     visible: settingsDialog.editingPersonality
-                    colors: theme
-                    saved: window.personalitySettings
+                    Label { text: "Avatar"; color: theme.text }
+                    ComboBox {
+                        id: avatarBox
+                        Layout.fillWidth: true
+                        Accessible.name: "Avatar"
+                        model: ["3D", "2D, dibujado con texto"]
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: avatarBox.currentIndex === 1 ? "Usa menos memoria y gráficos."
+                            : preferences.avatar === "3d" && avatarStage.replaced
+                                ? "No se pudo cargar el modelo 3D: falta Qt Quick 3D o el modelo convertido. Se muestra el 2D."
+                                : "Se mueve y gesticula. Sin el modelo 3D instalado se muestra el 2D."
+                        color: theme.muted
+                        wrapMode: Text.Wrap
+                    }
+                    Label { text: "Vista"; color: theme.text }
+                    ComboBox {
+                        id: layoutBox
+                        Layout.fillWidth: true
+                        enabled: avatarBox.currentIndex === 0  // Only for the 3D avatar.
+                        Accessible.name: "Vista"
+                        model: ["Compacta, Kore detrás del chat", "Ancha, Kore a la derecha"]
+                    }
+                    PersonalitySettingsForm {
+                        id: personalityForm
+                        Layout.fillWidth: true
+                        colors: theme
+                        saved: window.personalitySettings
+                    }
                 }
                 WhatsappSettingsForm {
                     id: whatsappForm

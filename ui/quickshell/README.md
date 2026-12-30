@@ -29,8 +29,9 @@ hl.window_rule({ match = { title = "^Kore.*$" }, no_blur = false })
 
 ## Avatar
 
-`AvatarStage.qml` dibuja el avatar detrás del chat y no recibe clics ni teclado. Prueba estos
-en orden y usa el primero que cargue, así que el chat funciona sin el modelo 3D:
+`AvatarStage.qml` dibuja el avatar detrás del chat y no recibe clics ni teclado. Elige 3D o 2D en
+**⚙ → Estilo → Avatar**; se guarda en `~/.config/kore/panel.json`. Con 3D prueba estos en orden y usa
+el primero que cargue, así que el chat funciona sin el modelo. Con 2D empieza por el segundo:
 
 1. `Avatar3D.qml`: el modelo 3D con Qt Quick 3D.
 2. `AsciiAvatar.qml`: Kore dibujada con caracteres.
@@ -63,6 +64,45 @@ python tools/ascii_avatar.py "2D/kore frontal.png" ui/quickshell/KoreArt.js
 
 El encuadre y los rasgos dibujados a mano, como ojos y boca, son constantes de ese script,
 ajustadas a la imagen actual.
+
+### Vista ancha y pantalla completa
+
+En **⚙ → Estilo → Vista**, **Ancha** abre un panel de 840 px con el chat a la izquierda y Kore 3D a la derecha.
+Con el avatar 2D se usa siempre la vista compacta. Si la ventana mide menos de 720 px, Kore vuelve detrás del chat.
+
+**⛶** pasa a pantalla completa con cualquier avatar, y **Esc** o el mismo botón vuelven al panel. Se conservan los mensajes
+y el borrador. Ocultar el panel también sale de pantalla completa. `roomLoader`, en `shell.qml`, es el lugar reservado
+para la habitación; todavía está vacío.
+
+Hyprland agranda la ventana desde su centro, así que Kore la recoloca con `hyprctl` si se sale por la izquierda.
+Si usas una regla de tamaño para `^Kore.*$` y quieres evitar ese pequeño salto al abrir, cambia su ancho a `840`.
+
+### Menú de acciones
+
+**+**, junto a **Enviar**, está en el modo real. Casi todas las acciones preparan el mensaje para que lo completes.
+Solo se envían al elegirlas las consultas que no cambian nada: rutinas, recordatorios y correos nuevos. Las autorizaciones
+son las mismas que al escribirlo. Las acciones están en `ActionsMenu.qml`.
+
+### Consumo: 3D o 2D
+
+Medido el 29 de diciembre de 2026 con `python tools/measure_avatar.py`, 6 s por estado: panel en simulación y
+en reposo, en una pantalla virtual a 60 Hz, con la gráfica integrada AMD Radeon 660M/680M. La CPU es de un solo núcleo.
+
+| Avatar | Panel | CPU | GPU | RAM | Memoria de GPU |
+|---|---|---|---|---|---|
+| 3D | Compacto | 25,5 % | 11,1 % | 240 MiB | 219 MiB |
+| 3D | Ancho | 25,1 % | 12,0 % | 243 MiB | 227 MiB |
+| 3D | Pantalla completa (1920×1080) | 25,5 % | 14,7 % | 245 MiB | 293 MiB |
+| 2D | Compacto | 1,8 % | 1,0 % | 147 MiB | 67 MiB |
+| Cualquiera | Oculto | 0 % | 0 % | Igual | Igual |
+
+El programa no incluye la pantalla completa: se midió aparte, con el mismo método.
+
+Se mantiene el 3D como predeterminado: gesticula, sincroniza las vocales y no gasta CPU ni GPU con el panel
+oculto, aunque conserva su memoria. El 2D conviene con batería, durante un juego o si falta memoria. No se
+ha medido junto a un juego.
+
+### Otros avatares
 
 Cualquier sustituto debe ser un `Item` con estas propiedades:
 
@@ -115,7 +155,7 @@ verifica la ruta y el contenido antes de **Aplicar cambio**.
 Cancelar no modifica archivos. El modo Simulación no realiza operaciones.
 Consulta el [alcance y la papelera](../../README.md#cambios-de-archivos-con-autorización).
 
-En modo real, **Web** añade `/web` a tu borrador sin enviarlo. Prueba
+En modo real, **+ → Buscar en la web** añade `/web` a tu borrador sin enviarlo. Prueba
 `/web noticias de Linux` y pulsa **Enviar**: la búsqueda empieza sin otro aviso.
 No se envían archivos ni historial. Pulsa
 una cita o una URL en **Fuentes web** para ver la dirección y confirmar si quieres

@@ -20,11 +20,11 @@ También incluyen funciones que no estaban en el plan: control de Hyprland y rut
 | 0.1.0 | Chat de texto y panel QML aislado | Fake y una API responden, se limpia la sesión y se recupera ante desconexión sin cambiar end-4. | Publicada |
 | 0.2.0 | Voz mexicana | Transcripción en español, respuesta interrumpible, alternativa textual y micrófono apagado al terminar el dictado si no estaba activo. | Parcial |
 | 0.3.0 | Integración end-4 | Detectar variante, instalar en copia de prueba, conservar Traductor y Anime, verificar atajos y desinstalación. | Parcial |
-| 0.4.0 | Avatar | Comparar 3D y 2D, expresiones y labios. Ocultar detiene el renderizado. Publicar mediciones. | Parcial |
+| 0.4.0 | Avatar | Comparar 3D y 2D, expresiones y labios. Ocultar detiene el renderizado. Publicar mediciones. | Implementada |
 | 0.5.0 | Memoria y personalidad | Recuperar un recuerdo autorizado por relación, corregirlo y borrarlo con sus derivados. Separar proyectos. | Implementada |
 | **0.6.0** | **Desarrollo y herramientas** | Primer flujo autorizado con Codex y VS Code, revisión de cambios y pruebas. Documentar funciones reales de Copilot y alternativa manual. | **Siguiente** |
 | 0.7.0 | Visión y presencia | Captura puntual y permisos por aplicación, revocación efectiva, ventanas emergentes sin foco y libre solo al activarlo. | Sin empezar |
-| 0.8.0 | Habitación y tienda | Expandir y volver al panel, comprar un dulce y equipar ropa sin perder el inventario al reiniciar. | Sin empezar |
+| 0.8.0 | Habitación y tienda | Expandir y volver al panel, comprar un dulce y equipar ropa sin perder el inventario al reiniciar. | Parcial |
 | 0.9.0 | Android | Emparejar, recibir un aviso y revocar el dispositivo. Sin acceso público por defecto. | Sin empezar |
 | 1.0.0 | Distribución | Instalación y desinstalación reproducibles en otro equipo, licencias revisadas, documentación, migración y copia de seguridad. | Parcial |
 | 1.x | Extensiones | Gato, nuevas habitaciones y paquetes comunitarios con compatibilidad declarada. | Sin empezar |
@@ -40,11 +40,16 @@ También incluyen funciones que no estaban en el plan: control de Hyprland y rut
 - [ ] Integrar el panel en la configuración activa de end-4, conservando Traductor y Anime.
 - [ ] Verificar los atajos en esa integración. Hoy el usuario añade el suyo a mano.
 
-**0.4.0, avatar.** Funciona un avatar 2D de texto con estados de reposo, escucha, pensamiento, habla, autorización y desconexión.
+**0.4.0, avatar.** Funcionan un avatar 3D y otro 2D de texto, a elegir, con estados de reposo, escucha, pensamiento, habla, autorización y desconexión.
 
 - [x] Sincronizar los labios con el audio.
-- [ ] Comparar con un avatar 3D, o descartarlo y dejar escrito el motivo.
-- [ ] Publicar mediciones de consumo con el panel visible y oculto.
+- [x] Comparar con un avatar 3D. Se mantienen [los dos](../ui/quickshell/README.md#consumo-3d-o-2d).
+- [x] Publicar mediciones de consumo con el panel visible y oculto.
+
+**0.8.0, habitación.** Funcionan expandir el panel a pantalla completa y volver sin perder el chat. El espacio de la habitación está reservado, pero vacío.
+
+- [ ] Crear la habitación.
+- [ ] Crear la tienda, el inventario y la ropa.
 
 **1.0.0, distribución.** Existen el instalador, el desinstalador y la licencia GPL-3.0.
 

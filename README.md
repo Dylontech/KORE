@@ -44,6 +44,16 @@ lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muest
 
 ## Novedades
 
+### Sin publicar
+
+- **Avatar 3D:** Kore respira, gesticula con las manos y mueve los labios con su voz, también en el avatar 2D. Elige entre
+  3D y 2D en **⚙ → Estilo**. El modelo no se distribuye con el proyecto: sin él verás el 2D.
+  [Cómo añadirlo y cuánto consume](ui/quickshell/README.md#avatar).
+- **Vista ancha:** en **⚙ → Estilo → Vista** puedes poner a Kore a la derecha y el chat a la izquierda.
+- **Pantalla completa:** el botón **⛶** abre el espacio donde irá la habitación de Kore. Sal con **Esc**.
+- **Menú de acciones:** el botón **+** sustituye a **Web**. Reúne búsquedas, programas, comandos, recordatorios, recuerdos,
+  WhatsApp, correo y archivos. Los permisos no cambian.
+
 ### 0.1.1
 
 - **Corrección:** al detener o reiniciar el servicio, Kore espera a que se cierren los avisos y el puente de WhatsApp.
@@ -325,7 +335,7 @@ comando df -h» o «actualiza el sistema». La API avanzada propone un comando d
 
 ### Buscar en internet
 
-En el panel real pulsa **Web**, escribe tu consulta y pulsa **Enviar**. También puedes
+En el panel real pulsa **+ → Buscar en la web**, escribe tu consulta y pulsa **Enviar**. También puedes
 escribir `/web últimas noticias de Arch Linux` o «Kore, busca en internet las últimas
 noticias de Arch Linux». Una pregunta normal no activa la búsqueda automáticamente.
 

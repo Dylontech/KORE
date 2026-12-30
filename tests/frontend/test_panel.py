@@ -173,6 +173,7 @@ for i in range(500):
                         continue
                     pytest.fail("No se pudo iniciar el servicio temporal")
                 run_panel(directory, "panel_checks.qmlpart", env)
+                assert json.loads((directory / "kore/panel.json").read_text()) == {"avatar": "2d", "layout": "wide"}
                 audio = requests.pop()
                 assert audio["key"] == "Bearer dummy-audio" and b"audio-prueba" in audio["body"]
                 assert b"RIFF" in audio["body"] and b"\x00\x10" * 320 in audio["body"]
