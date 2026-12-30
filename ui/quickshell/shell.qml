@@ -272,6 +272,8 @@ Window {
     property string currentTitle: ""
     readonly property string sessionId: savedId || temporaryId
     property var sharedMemories: ({})  // By request, for this panel only.
+    property var consultedSources: ({})  // The same, for what the API looked up.
+    readonly property var sourceNames: ({reminders: "recordatorios", memories: "recuerdos", routines: "rutinas", windows: "ventanas"})
     property var views: ({})
     property var dismissedChats: null
     property string provider: useMock ? "fake" : "desconocido"
@@ -362,6 +364,7 @@ Window {
         chatsDialog.items = []
         memoryDialog.forget()
         sharedMemories = {}
+        consultedSources = {}
         chatName.clear()
         views = {}
         temporaryId = newTemporaryId()
@@ -642,7 +645,8 @@ Window {
             copyNotice = useMock ? "Configuración simulada" : "Personalidad guardada"
             copyNoticeTimer.restart()
         }
-        function onPermissionsFinished(sudoOnly, saved) {
+        function onPermissionsFinished(sudoOnly, tools, saved) {
+            toolForm.fill(tools)
             sudoOnlyBox.checked = sudoOnly
             if (!saved) return
             savingSettings = false
@@ -695,7 +699,9 @@ Window {
                 retryingService = false
             }
         }
-        function onChatFinished(session, requestId, reply, _source, speakVolume, memories) {
+        function onChatFinished(session, requestId, reply, _source, speakVolume, memories, consulted) {
+            if (consulted?.length) consultedSources = Object.assign({}, consultedSources,
+                {[requestId]: consulted.map(source => sourceNames[source] || source).join(", ")})
             if (memories?.length) sharedMemories = Object.assign({}, sharedMemories, {[requestId]: memories.join(", ")})
             addReply(session, requestId, reply, speakVolume)
         }
@@ -704,6 +710,11 @@ Window {
             if (session !== sessionId || requestId !== pendingRequestId) return
             question = {id: asked.id, requestId, options: asked.options, suggested: asked.suggested}
             Qt.callLater(history.showLatest)
+        }
+        function onStopFinished(requestId, stopped) {
+            if (stopped || !pending || requestId !== pendingRequestId) return
+            copyNotice = "Esto ya no se puede detener."
+            copyNoticeTimer.restart()
         }
         function onChatFailed(requestId, message) { failMessage(requestId, message) }
         function onChatsFinished(data) {
@@ -1127,6 +1138,16 @@ Window {
                         }
                     }
                     Label {
+                        objectName: "consulted"
+                        width: parent.width
+                        visible: messageRow.author === "Kore" && text !== ""
+                        text: window.consultedSources[messageRow.turnId]
+                            ? "Consultó y envió a la API: " + window.consultedSources[messageRow.turnId] : ""
+                        color: theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
                         width: parent.width
                         visible: messageRow.author === "Kore" && text !== ""
                         text: window.sharedMemories[messageRow.turnId]
@@ -1237,6 +1258,13 @@ Window {
                         }
                     }
                     NeonButton { text: "Limpiar"; enabled: !busy && messages.count > 0; Accessible.name: "Limpiar conversación"; onClicked: clearConversation() }
+                    NeonButton {
+                        // Only while the API thinks: an approved action is never interrupted.
+                        visible: pending && !approvalKind && !window.useMock
+                        text: "Detener"
+                        Accessible.name: "Detener la respuesta"
+                        onClicked: cli.stop(sessionId, pendingRequestId)
+                    }
                     NeonButton { text: pending ? "Enviando…" : "Enviar"; enabled: !busy && composer.text.trim() !== ""; Accessible.name: "Enviar mensaje"; onClicked: sendMessage() }
                 }
             }
@@ -1497,7 +1525,7 @@ Window {
                 transport().saveSpeech(audioForm.modelName.trim(),
                     audioForm.endpoint.trim(), audioForm.apiKey.trim(), audioForm.output)
             } else if (editingPermissions) {
-                transport().savePermissions(sudoOnlyBox.checked)
+                transport().savePermissions(sudoOnlyBox.checked, toolForm.values)
             } else if (editingMail) {
                 transport().saveMail(mailForm.address.trim(), mailForm.password, mailForm.notify)
             } else if (editingInitiative) {
@@ -1613,6 +1641,11 @@ Window {
                         textFormat: Text.PlainText
                         color: sudoOnlyBox.checked ? theme.danger : theme.muted
                         wrapMode: Text.Wrap
+                    }
+                    ToolSettingsForm {
+                        id: toolForm
+                        Layout.fillWidth: true
+                        colors: theme
                     }
                 }
                 MailSettingsForm {

@@ -13,6 +13,7 @@ from .config import (
     SpeechOutput,
     SpeechSettings,
     Suggestions,
+    ToolSources,
     api_key_for,
     credential_key,
     default_endpoint,
@@ -20,11 +21,13 @@ from .config import (
     load_permissions,
     load_speech_output,
     load_speech_settings,
+    load_tool_sources,
     save_memory_sharing,
     save_permissions,
     save_settings,
     save_speech_output,
     save_speech_settings,
+    save_tool_sources,
 )
 from .contracts import (
     ChatRequest,
@@ -47,6 +50,8 @@ from .contracts import (
     SpeechOutputSettings,
     SpeechResponse,
     SpeechUpdate,
+    StopRequest,
+    ToolSettings,
     WhatsAppChat,
     WhatsAppMedia,
     WhatsAppResponse,
@@ -142,6 +147,7 @@ def create_app(provider) -> FastAPI:
         return SettingsResponse(
             speech=public_speech(),
             sudo_only=store.sudo_only,
+            tools=ToolSettings(**asdict(load_tool_sources())),
             mail=await public_mail(),
             whatsapp=await public_whatsapp(),
             initiative=InitiativeSettings(**asdict(store.assistant.initiative.settings)),
@@ -198,6 +204,8 @@ def create_app(provider) -> FastAPI:
     @app.put("/v1/permissions", response_model=SettingsResponse)
     async def update_permissions(request: PermissionsUpdate):
         try:
+            if request.tools:
+                save_tool_sources(ToolSources(**request.tools.model_dump()))
             save_permissions(request.sudo_only)
         except OSError as exc:
             raise HTTPException(500, {"code": "save_failed", "message": "No pude guardar los permisos.", "retryable": True}) from exc
@@ -408,7 +416,12 @@ def create_app(provider) -> FastAPI:
         return ChatResponse(session_id=request.session_id, request_id=request.request_id, reply=reply, provider=source, emotion=emotion,
                             question=store.question(request.session_id, request.request_id),
                             memories=store.memories(request.session_id, request.request_id),
+                            consulted=store.consulted(request.session_id, request.request_id),
                             speak_volume=spoken_volume(request))
+
+    @app.post("/v1/stop")
+    async def stop(request: StopRequest):
+        return {"ok": True, "stopped": store.stop(request.session_id, request.request_id)}
 
     @app.post("/v1/clear", response_model=ClearResponse)
     async def clear(request: ClearRequest):
@@ -420,7 +433,7 @@ def create_app(provider) -> FastAPI:
         status = {
             "voice_disabled": 403, "app_error": 409, "approval_invalid": 409, "file_error": 409, "busy": 409,
             "reminder_error": 409, "mail_error": 409, "initiative_error": 409, "whatsapp_error": 409, "memory_error": 409,
-            "request_conflict": 409, "model_missing": 503, "provider_unavailable": 503,
+            "request_conflict": 409, "cancelled": 409, "model_missing": 503, "provider_unavailable": 503,
             "timeout": 504, "invalid_response": 502, "external_not_configured": 503,
             "external_auth": 502, "chat_missing": 404, "invalid_request": 422,
         }.get(exc.code, 500)

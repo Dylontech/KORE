@@ -39,6 +39,11 @@ class ClearRequest(StrictModel):
     session_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
 
+class StopRequest(StrictModel):
+    session_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    request_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+
 class QuestionOption(StrictModel):
     id: str
     label: str
@@ -65,6 +70,7 @@ class ChatResponse(StrictModel):
     approval_kind: Capability | None = None
     question: Question | None = None
     memories: list[int] = []  # Sent to the API with this message.
+    consulted: list[Literal["reminders", "memories", "routines", "windows"]] = []  # Looked up by the API.
     speak_volume: float | None = None  # Set only when the panel should read the reply aloud.
 
 
@@ -174,6 +180,13 @@ class PersonalitySettings(StrictModel):
     intensity: Literal["normal", "subtle", "intense"] = "normal"
 
 
+class ToolSettings(StrictModel):
+    reminders: StrictBool = False
+    memories: StrictBool = False
+    routines: StrictBool = False
+    windows: StrictBool = False
+
+
 class SettingsResponse(StrictModel):
     ok: Literal[True] = True
     provider: Literal["fake", "deepseek", "gemini", "gpt", "grok"]
@@ -186,6 +199,7 @@ class SettingsResponse(StrictModel):
     advanced_key_set: bool = False
     speech: SpeechResponse
     sudo_only: bool = False
+    tools: ToolSettings = ToolSettings()
     mail: MailResponse = MailResponse()
     whatsapp: WhatsAppResponse = WhatsAppResponse()
     initiative: InitiativeSettings
@@ -194,6 +208,7 @@ class SettingsResponse(StrictModel):
 
 class PermissionsUpdate(StrictModel):
     sudo_only: StrictBool
+    tools: ToolSettings | None = None  # Older clients leave it unchanged.
 
 
 class ModelsRequest(StrictModel):

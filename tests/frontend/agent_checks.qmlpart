@@ -1,0 +1,74 @@
+    Timer {
+        interval: 80
+        running: true
+        repeat: true
+        property int step: 0
+        property int ticks: 0
+        function find(item, test) {
+            if (!item) return null
+            if (test(item)) return item
+            for (const child of item.children || []) {
+                const found = find(child, test)
+                if (found) return found
+            }
+            return null
+        }
+        function button(label) { return find(composer.parent, item => item.text === label && item.visible && item.click) }
+        function check(condition) {
+            if (condition) return
+            console.error("Fallo en paso", step - 1, errorMessage, copyNotice)
+            running = false
+            Qt.quit()
+            throw Error("Comprobación fallida")
+        }
+        onTriggered: {
+            if (step === 6) {  // The API never answers this one.
+                if (++ticks < 8) return
+                check(pending && button("Detener"))
+                button("Detener").click()
+                step++
+                return
+            }
+            if (window.busy) return
+            switch (step++) {
+            case 0:
+                check(serviceAvailable && provider === "gpt" && !button("Detener"))
+                settingsDialog.open()
+                break
+            case 1:
+                settingsTabs.itemAt(2).click()
+                check(!toolForm.values.reminders && !toolForm.values.windows)
+                find(toolForm, item => item.objectName === "tool-reminders").click()
+                check(toolForm.values.reminders && !toolForm.values.windows)
+                settingsDialog.standardButton(Dialog.Ok).click()
+                break
+            case 2:
+                settingsDialog.open()
+                break
+            case 3:
+                check(toolForm.values.reminders && !toolForm.values.memories && !sudoOnlyBox.checked)
+                settingsDialog.close()
+                submitMessage("recuérdame mañana a las 5 pm pagar la luz", null, "text")
+                break
+            case 4:
+                submitMessage("¿Qué tengo para mañana?", null, "text")
+                break
+            case 5: {
+                check(messages.get(messages.count - 1).body === "Toca pagar la luz.")
+                history.positionViewAtEnd()
+                const note = find(history.itemAtIndex(messages.count - 1), item => item.objectName === "consulted")
+                check(note && note.visible && note.text === "Consultó y envió a la API: recordatorios")
+                submitMessage("piensa despacio", null, "text")
+                break
+            }
+            case 7:
+                check(!pending && errorMessage.includes("Detuviste") && canRetry && !button("Detener"))
+                submitMessage("Hola", null, "text")
+                break
+            case 8:
+                check(messages.get(messages.count - 1).body === "Hola desde la API")
+                console.log("PANEL_OK")
+                Qt.quit()
+            }
+        }
+    }

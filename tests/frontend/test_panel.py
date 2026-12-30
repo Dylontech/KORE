@@ -8,10 +8,11 @@ import shutil
 import struct
 import subprocess
 import sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 
 import pytest
 
@@ -228,6 +229,7 @@ def test_voice_panel_without_microphone():
         bridge.write_text(f"#!{sys.executable}\n" + """
 import json
 import sys
+import time
 
 operation = sys.argv[1]
 if operation == "voice":
@@ -305,3 +307,47 @@ print(json.dumps({"ok": True, "sent": sent, "reason": reason, "chat": {
                    PATH=os.pathsep.join([temp, os.environ["PATH"]]))
         run_panel(directory, "reply_checks.qmlpart", env)
         assert Path(shot).stat().st_size
+
+
+@pytest.mark.skipif(not shutil.which("qs"), reason="Quickshell no instalado")
+def test_lookups_and_stop_with_real_bridge():
+    release = Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            last = request["messages"][-1]
+            message = {"role": "assistant", "content": "Hola desde la API"}
+            if last["content"] == "piensa despacio":
+                release.wait(60)
+                return
+            if last["role"] == "tool":
+                message["content"] = "Toca pagar la luz." if "luz" in last["content"] else "Sin datos"
+            elif "mañana" in last["content"]:
+                message = {"role": "assistant", "content": None, "tool_calls": [{
+                    "id": "c1", "type": "function", "function": {"name": "consultar_recordatorios", "arguments": "{}"}}]}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"choices": [{"message": message}]}).encode())
+
+    with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as api:
+        Thread(target=api.serve_forever, daemon=True).start()
+        directory = Path(temp)
+        env = dict(os.environ, XDG_RUNTIME_DIR=temp, XDG_CONFIG_HOME=temp, XDG_DATA_HOME=temp,
+                   QT_QPA_PLATFORM="offscreen", KORE_UI_MOCK="0", KORE_START_HIDDEN="0", NO_PROXY="*",
+                   KORE_PROVIDER="gpt", KORE_EXTERNAL_URL=f"http://127.0.0.1:{api.server_port}/v1",
+                   KORE_EXTERNAL_MODEL="modelo", KORE_EXTERNAL_API_KEY="dummy", KORE_VOICE_MODEL=str(directory / "no-vosk"),
+                   KORE_WHATSAPP_BRIDGE=temp, KORE_STT_URL="", KORE_STT_MODEL="", KORE_STT_API_KEY="",
+                   PATH=os.pathsep.join([str(Path(sys.executable).parent), os.environ["PATH"]]))
+        with subprocess.Popen([sys.executable, "-m", "kore.kored"], env=env) as server:
+            try:
+                deadline = time.monotonic() + 10
+                while not (directory / "kore/kored.sock").is_socket():
+                    assert server.poll() is None and time.monotonic() < deadline, "No se pudo iniciar el servicio temporal"
+                    time.sleep(0.05)
+                run_panel(directory, "agent_checks.qmlpart", env)
+            finally:
+                release.set()
+                server.terminate()
+                server.wait(timeout=5)
+                api.shutdown()

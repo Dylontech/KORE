@@ -53,6 +53,11 @@ lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muest
 - **Habitación:** el botón **⛶** abre la habitación de Kore en pantalla completa, con clóset, librero, escritorio y cama.
   Cada zona [hace algo distinto](ui/quickshell/README.md#habitación): tus juegos instalados en el librero, recuerdos, figuras por conseguir, pendientes, rutinas, alarmas
   y un modo de descanso. Los muebles tienen texturas con relieve y sombras de contacto. Sal con **Esc**.
+- **Ropa:** elige el atuendo de Kore en el clóset de su habitación. Se guarda y se ve también en el panel. Necesita el avatar 3D y
+  [un modelo con atuendos](ui/quickshell/README.md#habitación).
+- **[Consultas al responder](#consultas-al-responder):** Kore puede mirar tus recordatorios, recuerdos, rutinas y ventanas para contestar, y combinar
+  varias consultas. Viene desactivado y eliges cada fuente en **⚙ → Permisos**.
+- **Detener:** mientras Kore piensa, el botón **Detener** corta la espera. No interrumpe una acción que ya autorizaste.
 - **Menú de acciones:** el botón **+** sustituye a **Web**. Reúne búsquedas, programas, comandos, recordatorios, recuerdos,
   WhatsApp, correo y archivos. Los permisos no cambian.
 
@@ -307,9 +312,30 @@ no cambia el proveedor ni las políticas de retención de una API externa.
 Selecciona el proveedor en el panel. **Todas las conversaciones** se envían a esa API sin
 pedir permiso cada vez, y las solicitudes de archivos, código, cambios del sistema o tareas complejas van a la
 API avanzada si configuraste una. Con el mensaje van los recuerdos relacionados, si no lo
-desactivas en [Memoria](#memoria). No incluyas secretos. Kore sí pide autorización antes
+desactivas en [Memoria](#memoria), y lo que Kore consulte si activas las [consultas al responder](#consultas-al-responder). No incluyas secretos. Kore sí pide autorización antes
 de cambiar archivos, abrir aplicaciones, cerrar o mover ventanas, ejecutar comandos o guardar
 rutinas, salvo que actives el modo siguiente.
+
+### Consultas al responder
+
+En **⚙ → Permisos** eliges qué puede consultar Kore por su cuenta para contestar en el chat. Todo viene desactivado.
+
+| Fuente | Qué recibe tu API de chat si la consulta |
+|---|---|
+| Recordatorios y alarmas | Los pendientes, con su fecha y repetición. |
+| Recuerdos | Los que coinciden con lo que busca, o los más recientes. Necesita también **Enviar a la API los relacionados**, en [Memoria](#memoria). |
+| Rutinas | Sus nombres y pasos. |
+| Ventanas abiertas | Programa, título y escritorio. **Los títulos pueden incluir datos privados**, como el asunto de un correo o el nombre de un archivo. |
+
+- **Solo lee.** No abre, cambia ni envía nada. Las acciones siguen los permisos de siempre.
+- **Tiene límites:** cuatro peticiones a la API y ocho consultas por mensaje, con 6000 caracteres por consulta.
+- **Lo ves:** debajo de la respuesta aparece qué consultó. Esas respuestas solo se leen en voz alta si permites leer datos privados.
+- **Al desactivar una fuente**, las respuestas que la usaron dejan de enviarse como contexto, también en los chats guardados. Lo que la API
+  ya recibió no se puede retirar.
+
+El modelo debe admitir herramientas (*function calling*). Si la API rechaza la petición, Kore repite el mensaje sin ellas. No se
+usan en las órdenes que Kore reconoce por sí misma, en las búsquedas web ni en las tareas que van a la API avanzada. El correo y
+WhatsApp no se pueden consultar así. Los ajustes se guardan en `$XDG_CONFIG_HOME/kore/tools.toml`; si no se puede leer, no se consulta nada.
 
 ### Pedir autorización solo para sudo
 
@@ -387,7 +413,7 @@ También sirve para WhatsApp: «manda mensaje a mi hermana que ya llegué» busc
 se llame «Mi hermana» tiene prioridad, y si hay varias personas posibles Kore pregunta. La confirmación
 muestra siempre el nombre.
 
-**Qué sale de tu equipo.** Con cada mensaje, tu API de chat recibe como máximo ocho recuerdos: los que comparten palabras
+**Qué sale de tu equipo.** Con cada mensaje, tu API de chat recibe como máximo ocho recuerdos, sin contar los que [consulte por su cuenta](#consultas-al-responder) si lo activas: los que comparten palabras
 con él y los de las personas o proyectos a los que llevan. Si preguntas con otras palabras, puede que Kore no los encuentre.
 El panel indica cuáles se enviaron. Desmarca **Enviar a la API los relacionados** para no enviar ninguno. No se añaden
 a las búsquedas web, a los resúmenes de correo y WhatsApp ni a los mensajes que van a la API avanzada. Si esa API es la misma del

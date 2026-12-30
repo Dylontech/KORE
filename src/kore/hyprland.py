@@ -77,6 +77,18 @@ def _query(resource: str, session_environment: dict[str, str] | None = None) -> 
     raise AppError("Respuesta de Hyprland no válida.")
 
 
+def open_windows(session_environment: dict[str, str] | None = None) -> list[dict]:
+    """The visible windows, the active one first."""
+    def recent(row) -> int:
+        order = row.get("focusHistoryID")
+        return order if isinstance(order, int) and order >= 0 else 10**6
+
+    rows = sorted((row for row in _query("clients", session_environment) if row.get("mapped") is True), key=recent)
+    return [{"class": str(row.get("class") or ""), "title": str(row.get("title") or ""),
+             "workspace": str((row.get("workspace") or {}).get("name", "")), "active": recent(row) == 0}
+            for row in rows]
+
+
 def _monitor(name: str, session_environment: dict[str, str] | None = None) -> str:
     matches = [m["name"] for m in _query("monitors", session_environment)
                if isinstance(m.get("name"), str) and m["name"].casefold() == name.casefold()
