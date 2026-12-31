@@ -14,6 +14,7 @@ from pathlib import Path
 
 import httpx
 
+from .ducking import Ducker
 from .stt import MAX_BYTES, SAMPLE_RATE, TIMEOUT
 
 _MODEL = "vosk-model-small-es-0.42"
@@ -144,7 +145,7 @@ def _remote_text(client, pcm: bytes) -> str | None:
     return None
 
 
-def _listen(vosk, model, audio, control, speech=None) -> None:
+def _listen(vosk, model, audio, control, speech=None, ducker=None) -> None:
     # Each change discards the unfinished utterance. The panel also checks the
     # epoch on delivery, including when two consecutive dialogs look identical.
     pending = b""
@@ -168,10 +169,14 @@ def _listen(vosk, model, audio, control, speech=None) -> None:
                 decoder = None
                 segment = None
                 ready = False
+                if ducker and mode != "dictate":
+                    ducker.restore()
                 if mode == "pause" or (mode == "wake" and command.get("manual")):
                     continue
                 if mode == "dictate":
                     _check_speech(speech)
+                    if ducker:
+                        ducker.lower()
                     segment = AudioSegment()
                     continue
                 if vosk is None:
@@ -200,6 +205,8 @@ def _listen(vosk, model, audio, control, speech=None) -> None:
             if segment.feed(chunk):
                 utterance = segment.utterance()
                 segment = None  # Never upload twice for the same epoch.
+                if ducker:
+                    ducker.restore()  # The user finished talking.
                 if not utterance:
                     _emit("dictation_failed", epoch=epoch, text="No detecté voz. Inténtalo de nuevo.")
                 elif _session_active() and not select.select([control], [], [], 0)[0]:
@@ -245,9 +252,11 @@ def main() -> None:
                               stderr=subprocess.DEVNULL) as recorder:
             try:
                 speech = _speech_client()
+                ducker = Ducker()
                 try:
-                    _listen(None, None, recorder.stdout, sys.stdin.buffer, speech)
+                    _listen(None, None, recorder.stdout, sys.stdin.buffer, speech, ducker)
                 finally:
+                    ducker.close()
                     if speech is not None:
                         speech.close()
             finally:
