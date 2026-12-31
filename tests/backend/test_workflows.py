@@ -216,6 +216,23 @@ async def test_open_on_a_missing_place_opens_nothing(local):
     assert not local
 
 
+@pytest.mark.parametrize(("message", "names"), [
+    ("mueve a chrome a el escritorio 5", ("chrome",)),
+    ("Kore, mueve a Chrome y a la terminal al escritorio cinco", ("chrome", "terminal")),
+    ("pasa a la ventana de chrome en el escritorio 5", ("chrome",)),
+    ("manda a esta ventana hacia el escritorio 5", ()),
+    ("mueve audacity a escritorio 5", ("audacity",)),
+])
+def test_personal_a_is_not_part_of_the_name(message, names):
+    step = hyprland.parse_desktop(message)
+    assert (step.operation, step.apps, step.workspace) == ("move", names, 5)
+
+
+@pytest.mark.parametrize("message", ["cierra a esta pestaña", "mueve a el archivo notas al escritorio 5"])
+def test_personal_a_does_not_turn_other_things_into_programs(message):
+    assert hyprland.parse_desktop(message) is None
+
+
 @pytest.mark.parametrize("addresses", [[], ["0x12", "0x22"], ['0x1"; bad'], [None]])
 def test_window_requires_a_unique_verified_address(monkeypatch, addresses):
     def ipc(*args, session_environment=None):
