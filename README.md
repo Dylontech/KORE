@@ -348,7 +348,7 @@ WhatsApp no se pueden consultar así. Los ajustes se guardan en `$XDG_CONFIG_HOM
 ### Tareas de varios pasos
 
 Marca **Hacer tareas de varios pasos** en **⚙ → Permisos** para pedir cosas como «abre kitty, pásala al escritorio 2 y baja el volumen».
-Kore puede abrir programas, cerrar y mover ventanas, ejecutar tus rutinas, cambiar archivos y ejecutar comandos, hasta seis acciones por
+Kore puede abrir programas, cerrar y mover ventanas, [controlar el equipo](#controlar-el-equipo-y-end-4), ejecutar tus rutinas, cambiar archivos y ejecutar comandos, hasta seis acciones por
 petición. No puede enviar mensajes, leer correo, crear recordatorios ni guardar rutinas de esta forma.
 
 - **Permisos:** cada paso pide autorización por separado e indica qué se hizo antes. Si cancelas uno, la tarea termina ahí.
@@ -373,10 +373,31 @@ Un comando sin sudo puede borrar tus archivos personales: el modelo tiene la ins
 preguntar antes de algo difícil de revertir que no pediste, pero eso no es una garantía.
 Se guarda en `$XDG_CONFIG_HOME/kore/permissions.toml`; si no se puede leer, Kore vuelve a preguntar siempre.
 
+### Controlar el equipo y end-4
+
+Kore reconoce estas órdenes en tu equipo, por texto o por voz, sin usar la API. También funcionan sin internet.
+
+| Qué | Ejemplos | Usa |
+|---|---|---|
+| Volumen | «sube el volumen», «bájale un poco», «volumen al 40», «silencia», «silencia el micrófono», «¿cuánto volumen hay?» | `wpctl` |
+| Música | «pausa la música», «pon música», «cambia la canción», «canción anterior», «¿qué canción está sonando?» | `playerctl` |
+| Brillo y luz | «sube el brillo», «brillo al 60», «activa la luz nocturna» | `brightnessctl`, `hyprsunset` |
+| Wifi | «apaga el wifi», «¿qué redes hay?», «¿a qué red estoy conectado?», «conéctate a la red Casa» | `nmcli` |
+| Bluetooth | «enciende el bluetooth», «conecta WH-1000XM4 por bluetooth», «desconecta WH-1000XM4 del bluetooth» | `bluetoothctl` |
+| end-4 | «abre el panel derecho», «abre el buscador», «cierra la barra», «abre el menú de sesión», «pon el modo oscuro», «haz una captura», «bloquea la pantalla» | `qs -c ii ipc` |
+
+- **Permisos:** cada cambio pide autorización, salvo con [solo para sudo](#pedir-autorización-solo-para-sudo). Las preguntas solo leen y no la piden.
+- **Rutinas:** sirven como pasos: «guarda rutina estudio: volumen al 20; activa la luz nocturna; abre la terminal».
+- **Redes nuevas:** Kore solo se conecta a redes guardadas y a dispositivos ya emparejados. La primera vez usa el panel derecho de end-4: así
+  la contraseña del wifi no pasa por el chat.
+- **Música:** actúa sobre el reproductor que está sonando. No busca ni elige canciones por su nombre.
+- **Brillo:** cambia la pantalla integrada, no los monitores externos. La barra de end-4 no se entera del cambio, así que sus teclas de brillo
+  parten del último valor que ella puso.
+
 ### Comandos del sistema
 
-Pide el cambio con tus palabras: «sube el volumen al 60 %», «apaga el bluetooth», «ejecuta el
-comando df -h» o «actualiza el sistema». La API avanzada propone un comando de bash.
+Para lo demás, pide el cambio con tus palabras: «ejecuta el comando df -h» o
+«actualiza el sistema». La API avanzada propone un comando de bash.
 
 - Los comandos sin sudo se ejecutan con `no_new_privs`: aunque Kore no detecte un `sudo`
   oculto, el kernel impide que obtenga permisos de administrador por esa vía. Algunos servicios

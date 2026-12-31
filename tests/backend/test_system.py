@@ -157,7 +157,7 @@ async def test_sudo_only_mode_persists_and_skips_other_approvals(local, plan, tm
         assert local == closing("0x4")
         plan["command"] = "echo x >> veces"
         for _ in range(2):  # A retried request never runs twice.
-            assert "Comando ejecutado" in (await post(api, "c", "sube el volumen"))["reply"]
+            assert "Comando ejecutado" in (await post(api, "c", "ejecuta el comando de prueba"))["reply"]
         assert (tmp_path / "veces").read_text() == "x\n"
         plan["command"] = "sudo touch raiz"
         review = await post(api, "d", "actualiza el sistema")
@@ -188,7 +188,7 @@ def test_long_command_is_left_running(local, plan, monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("message", [
-    "sube el volumen", "Apaga el bluetooth", "ejecuta el comando ls", "reinicia el servicio nginx", "cierra sesión",
+    "desactiva la webcam", "sube el volumen de Spotify", "ejecuta el comando ls", "reinicia el servicio nginx", "cierra sesión",
 ])
 async def test_system_requests_reach_the_planner(local, plan, message):
     async with client() as api:

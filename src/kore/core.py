@@ -20,6 +20,7 @@ from .catalog import normalize
 from .commands import CommandAction, parse_command
 from .config import API_TIMEOUT, TASK_TIMEOUT, load_memory_sharing
 from .contracts import ChatsRequest
+from .controls import ControlQuery, ControlStep, parse_control
 from .files import Proposal, file_errors, parse_action
 from .hyprland import DesktopStep, LaunchAt, WindowStep, parse_desktop, parse_open
 from .observability import execution_event
@@ -73,7 +74,7 @@ class Approval:
     message: str
     proposal: Proposal | None = None
     model: str = ""  # Who wrote the proposal.
-    local_action: (Launch | LaunchGroup | LaunchAt | DesktopStep | WindowStep | RoutineChange | Workflow
+    local_action: (Launch | LaunchGroup | LaunchAt | DesktopStep | WindowStep | ControlStep | RoutineChange | Workflow
                    | CommandAction | SendMessage | None) = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
@@ -93,7 +94,7 @@ class Approval:
             return "command"
         if isinstance(self.local_action, SendMessage):
             return "message"
-        if isinstance(self.local_action, (DesktopStep, WindowStep, Workflow)):
+        if isinstance(self.local_action, (DesktopStep, WindowStep, ControlStep, Workflow)):
             return "desktop"
         if self.local_action:
             return "launch"
@@ -489,7 +490,7 @@ class ConversationStore:
             except AppError as exc:
                 raise ProviderError("app_error", str(exc)) from exc
             try:
-                action = action or parse_desktop(message)
+                action = action or parse_desktop(message) or parse_control(message)
                 if not action:
                     try:
                         action = await parse_open(message, voice=voice)
@@ -507,6 +508,12 @@ class ConversationStore:
                 raise ProviderError("approval_invalid", "La sesión cambió.")
             if isinstance(action, str):  # Local routine listing, never context for the model.
                 return Turn(message, (action, "neutral", self.provider.name), False)
+            if isinstance(action, ControlQuery):
+                try:
+                    reply = await asyncio.to_thread(action.read, desktop_session)
+                except AppError as exc:
+                    raise ProviderError("app_error", str(exc)) from exc
+                return Turn(message, (reply, "neutral", self.provider.name), False)
             # Voice does not identify the speaker, so a dictated routine asks each time.
             if isinstance(action, Workflow) and not voice:
                 # Only the local registry returns a previously authorized Workflow.
@@ -674,7 +681,8 @@ class ConversationStore:
         try:
             if wait and isinstance(action, (DesktopStep, WindowStep)):  # For the window of a program just opened.
                 reply = await asyncio.to_thread(action.apply, wait=True, session_environment=desktop_session or {})
-            elif isinstance(action, (Launch, LaunchGroup, LaunchAt, DesktopStep, WindowStep, Workflow, CommandAction)):
+            elif isinstance(action, (Launch, LaunchGroup, LaunchAt, DesktopStep, WindowStep, ControlStep,
+                                     Workflow, CommandAction)):
                 reply = await asyncio.to_thread(
                     action.apply, session_environment=desktop_session or {},
                 )
