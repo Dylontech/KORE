@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Kore",
+  "version": "0.1.0",
+  "description": "Permite que Kore, en este equipo, maneje tus pestañas y páginas cuando se lo pides.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1CW7j8dQ59/mLVNTrvBBE5Iu0//Mb3cf1+Xcy80MghN+jaERN1y2jFLYsAf7hTuqaWcJKx/KbfZm+HbY60pIIh5PZN+r9N/V1/jRNtcEMniJz8PTmvmCg81I1MejqLUwGSZM53hxL/EWxEqsCy63A0f3PNiC7m0ew1iBNP/KS3yZ9fNtLp1O5nr/fVbSnyaJmjsVku/2FULSPpG7EXda+CB2++w3Jvn7YRA+fb2Mx4Gk8Vj0io3m1LFo06naAkwchW91TmH6xLLvEYM33jzfALNzSHf1zkXWHT/2n1kMn0a6O9xSr8andY/sYXN61n2Ra5/Xode++61V+jMrOKV0AwIDAQAB",
+  "minimum_chrome_version": "121",
+  "permissions": ["nativeMessaging", "tabs", "scripting", "sessions", "alarms"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "background.js" }
+}

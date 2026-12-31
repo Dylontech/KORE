@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -42,6 +45,19 @@ def kore(tmp_path):
     script(Kore.root / ".venv/bin/python", f'echo "python $*" >> "{Kore.log}"')
     script(Kore.root / ".venv/bin/korectl", "exit 0")
     return Kore()
+
+
+def test_the_bridge_of_chrome(kore):
+    shutil.copytree(ROOT / "integrations/chrome", kore.root / "integrations/chrome")
+    result = kore.run("install.sh", "--chrome")
+    assert result.returncode == 0 and "Cargar descomprimida" in result.stdout, result.stderr
+    bridge = kore.home / ".config/google-chrome/NativeMessagingHosts/com.kore.browser.json"
+    data = json.loads(bridge.read_text())
+    assert os.access(data["path"], os.X_OK) and Path(data["path"]).is_relative_to(kore.root)
+    key = base64.b64decode(json.loads((ROOT / "integrations/chrome/extension/manifest.json").read_text())["key"])
+    identity = "".join(chr(ord("a") + int(digit, 16)) for digit in hashlib.sha256(key).hexdigest()[:32])
+    assert data["allowed_origins"] == [f"chrome-extension://{identity}/"]
+    assert kore.run("uninstall.sh").returncode == 0 and not bridge.exists()
 
 
 def test_install_twice_and_uninstall(kore):
