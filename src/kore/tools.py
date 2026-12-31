@@ -7,7 +7,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
-from . import apps, hyprland, memory, reminders, workflows
+from . import apps, controls, hyprland, memory, reminders, workflows
 from .catalog import AppError
 from .commands import CommandAction
 from .config import load_memory_sharing, load_tool_sources
@@ -81,6 +81,14 @@ _ACTIONS = [
         programas={**_NAMES, "description": "Programas de esas ventanas. Vacío para la última ventana usada."},
         todas={"type": "boolean", "description": "Todas las ventanas de cada programa, no solo la más reciente."},
         escritorio=_NUMBER, monitor=_MONITOR),
+    _action_tool(
+        "controlar_sistema",
+        "Cambia el sonido, la música, el brillo, el wifi, el Bluetooth o el escritorio end-4. wifi_off puede cortar tu propia conexión.",
+        ("operacion",), operacion={"type": "string", "enum": list(controls.OPERATIONS)},
+        valor={"type": "integer", "description": "Porcentaje, de 0 a 100: el nivel en *_set, y cuánto cambia en *_up y *_down. "
+                                                 "Obligatorio en volume_* y brightness_*."},
+        nombre={"type": "string", "description": "En wifi_connect, una red guardada. En bluetooth_connect y _disconnect, un dispositivo "
+                                                 "emparejado. En panel_open y _close, uno de: " + ", ".join(controls.PANELS) + "."}),
     _action_tool("ejecutar_rutina", "Ejecuta una rutina que el usuario ya guardó.", ("nombre",), nombre=_TEXT),
     _action_tool(
         "cambiar_archivo",
@@ -203,6 +211,8 @@ def _action(name: str, arguments: dict, session_environment):
                                    **(place if operation == "move" else {}))
         step.preflight(session_environment)
         return step
+    if name == "controlar_sistema":
+        return controls.ControlStep(operation=values["operacion"], value=values.get("valor"), name=values.get("nombre") or None)
     if name == "ejecutar_rutina":
         return workflows.authorized(values["nombre"])
     if name == "cambiar_archivo":
