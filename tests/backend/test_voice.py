@@ -139,8 +139,13 @@ def test_manual_dictation_without_vosk(monkeypatch, case):
     monkeypatch.setattr(voice, "_load_vosk", lambda: pytest.fail("No se debe cargar Vosk"))
     monkeypatch.setattr(voice, "_session_active", lambda: case != "locked")
     monkeypatch.setattr(voice, "_emit", lambda event, **kw: events.append((event, kw)))
+    volume = []
+    ducker = SimpleNamespace(lower=lambda: volume.append("low"),
+                             restore=lambda: volume.append("back at " + (events[-1][0] if events else "start")))
     with httpx.Client(transport=httpx.MockTransport(handle), base_url="http://kore") as client:
-        voice._listen(None, None, audio, control, client)
+        voice._listen(None, None, audio, control, client, ducker)
+    # Low from the start of the dictation until the user stops talking, not until the API answers.
+    assert volume == ["back at start", "low", "back at ready"]
     if case in {"success", "offline"}:
         assert len(calls) == 1 and calls[0].content == voiced + silence * 2
         assert calls[0].headers["x-kore-stt-revision"] == "target"

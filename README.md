@@ -211,6 +211,12 @@ vacía conserva la anterior solo para el mismo modelo y URL. Para desactivar el 
 y borrar la clave, vacía los campos y guarda. También se admiten `KORE_STT_URL`,
 `KORE_STT_MODEL` y `KORE_STT_API_KEY` hasta el primer guardado de voz en el panel.
 
+### Baja el audio mientras te escucha
+
+Al decir «Oye Kore» o pulsar **🎙**, Kore baja la música, los videos y los juegos al 30 % de su volumen para oírte mejor. Lo devuelve cuando
+terminas de hablar, cancelas o apagas el micrófono. Cambia el volumen de cada programa y no el general, y respeta el que muevas tú mientras
+tanto. Necesita `pw-dump` y `wpctl`; si faltan, el dictado funciona igual.
+
 ### Kore responde en voz alta
 
 Kore puede leer sus respuestas con [Piper](https://github.com/OHF-Voice/piper1-gpl), que
