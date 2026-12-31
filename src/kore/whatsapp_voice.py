@@ -68,7 +68,7 @@ def _worker() -> list[str]:
 
 async def _panel(session: dict[str, str], seconds: int) -> str:
     """Ask the panel to release the microphone. Empty when there is no panel."""
-    return await run_helper(session, "/usr/bin/qs", "ipc", "--config", "kore", "call", "kore", "hold",
+    return await run_helper(session, "/usr/bin/qs", "ipc", "--any-display", "--config", "kore", "call", "kore", "hold",
                             str(seconds), limit=5)
 
 

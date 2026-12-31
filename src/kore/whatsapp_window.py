@@ -1,4 +1,4 @@
-"""Chats shown in a small window of the panel. A token fixes the chat: the window never chooses who gets a message."""
+"""Chats shown in the panel, beside Kore. A token fixes the chat: the panel never chooses who gets a message."""
 import asyncio
 import os
 import secrets
@@ -88,8 +88,9 @@ class Window:
 
 
 async def _show(token: str) -> str:
+    # The panel may be registered under another display than the one the service sees.
     session = await asyncio.to_thread(activity.session)
-    return await run_helper(session, "/usr/bin/qs", "ipc", "--config", "kore", "call", "kore", "reply", token, limit=5)
+    return await run_helper(session, "/usr/bin/qs", "ipc", "--any-display", "--config", "kore", "call", "kore", "reply", token, limit=5)
 
 
 class Windows:
@@ -101,7 +102,7 @@ class Windows:
 
     async def start(self, chat: str, name: str) -> None:
         self._expire()
-        token = secrets.token_urlsafe(24)
+        token = secrets.token_hex(24)  # Never starts with "-", which qs would take for an option.
         self.open[token] = Window(Chat(chat, name), time.monotonic(), media_folder() / secrets.token_hex(8))
         if await self.show(token) != "ok":
             self.close(token)
@@ -146,7 +147,7 @@ class Windows:
                 "messages": messages}
 
     async def send(self, token: str, text: str) -> tuple[bool, str]:
-        """Whether it was sent, and otherwise why. Writing it in this window is the permission."""
+        """Whether it was sent, and otherwise why. Writing it in this chat is the permission."""
         if not text.strip():
             raise WhatsAppError("Escribe un mensaje.")
         reply = await self.bridge.send(SendMessage(self._window(token).chat, text.strip()))

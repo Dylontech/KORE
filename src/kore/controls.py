@@ -138,7 +138,7 @@ def _bluetooth_device(operation: str, name: str, env) -> str:
 
 
 def _end4(target: str, function: str, env) -> None:
-    output = _run("qs", "-c", "ii", "ipc", "call", target, function, env=env,
+    output = _run("qs", "-c", "ii", "ipc", "--any-display", "call", target, function, env=env,
                   failure="end-4 no respondió. Comprueba que su barra está en marcha.")
     if "not found" in output:  # An unknown target still exits with success.
         raise AppError("Tu versión de end-4 no tiene esa función.")

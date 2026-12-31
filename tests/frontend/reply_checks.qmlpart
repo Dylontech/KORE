@@ -5,12 +5,12 @@
         property int step: 0
         property int waited: 0
         function w_state() {
-            const l = replyWindow.list
+            const l = replyPanel.list
             return [l.contentY, l.originY, l.contentHeight, l.height, l.atYEnd, l.itemAtIndex(0)?.height].join(" ")
         }
         function check(ok) {
             if (ok) return
-            console.error("Fallo en paso", step, w_state(), replyWindow.problem, JSON.stringify(replyWindow.files))
+            console.error("Fallo en paso", step, w_state(), replyPanel.problem, JSON.stringify(replyPanel.files))
             running = false
             Qt.quit()
             throw Error("Comprobación fallida")
@@ -21,10 +21,11 @@
             return false
         }
         onTriggered: {
-            const w = replyWindow
+            const w = replyPanel
             switch (step) {
             case 0:
-                check(panelIpc.reply("uno") === "ok" && w.visible && !w.composer.enabled)
+                check(panelIpc.reply("uno") === "ok" && w.visible && !w.composer.enabled && window.visible)
+                check(window.width === 820 && window.koreWidth === 420 && w.width === 400)
                 ++step
                 break
             case 1:
@@ -54,18 +55,27 @@
             case 5:
                 if (!wait(!w.playing && waited > 4)) return
                 check(w.problem === "" && w.list.atYEnd && w.list.itemAtIndex(0).height > 30)
-                w.contentItem.grabToImage(result => { result.saveToFile(Quickshell.env("TEST_SHOT")); ++step })
+                window.contentItem.grabToImage(result => { result.saveToFile(Quickshell.env("TEST_SHOT")); ++step })
                 break
             case 6: break
             case 7:
-                w.visible = false
-                check(!w.token && !w.rows.count)
+                window.goBack()
+                check(!w.shown && !w.token && !w.rows.count && window.visible && window.width === 420)
+                window.dismiss()
                 panelIpc.reply("dos")
                 ++step
                 break
             case 8:
                 if (!wait(w.loaded)) return
-                check(w.composer.text === "a medias")
+                check(w.composer.text === "a medias" && window.visible && w.composer.activeFocus)
+                window.regrown = true  // As in a window that cannot grow.
+                window.width = 420
+                break
+            case 9:
+                if (!wait(!window.beside)) return
+                check(w.width === 400 && window.koreWidth === 420)
+                window.dismiss()
+                check(!w.shown && !w.token && !window.visible)
                 console.log("PANEL_OK")
                 Qt.quit()
             }
