@@ -7,7 +7,7 @@ import Quickshell.Io
 Window {
     id: window
     visible: useMock || Quickshell.env("KORE_START_HIDDEN") !== "1"
-    width: wide ? 840 : 420
+    width: usualWidth
     height: 760
     minimumWidth: wide ? 840 : 360
     minimumHeight: 600
@@ -40,6 +40,9 @@ Window {
         window.dismiss()
     }
     onVisibleChanged: {
+        shift = 0
+        regrown = false
+        lastWidth = usualWidth
         if (visible) placement.restart()
         else if (ready) resetPanel()
     }
@@ -71,21 +74,22 @@ Window {
         // The microphone stays paused meanwhile, so Kore does not hear itself.
         function say(text: string, volume: real): string {
             if (window.useMock) return "mock"
-            if (holding.running || replyWindow.playing || speaker.speaking || (voice.listening && voice.mode === "dictate")) return "busy"
+            if (holding.running || replyPanel.playing || speaker.speaking || (voice.listening && voice.mode === "dictate")) return "busy"
             speaker.speak(text, volume)
             return "ok"
         }
-        // A chat of WhatsApp to answer in its own window.
+        // A chat of WhatsApp to answer, unfolded beside Kore.
         function reply(token: string): string {
             if (window.useMock) return "mock"
-            replyWindow.open(token)
+            replyPanel.open(token)
+            show()
             return "ok"
         }
         // The service talks with the user: this panel must not listen. It expires if the service dies.
         function hold(seconds: int): string {
             if (window.useMock) return "mock"
             if (seconds <= 0) { holding.stop(); return "ok" }
-            if (!holding.running && (replyWindow.playing || speaker.speaking || voice.manualPending
+            if (!holding.running && (replyPanel.playing || speaker.speaking || voice.manualPending
                 || (voice.listening && voice.mode === "dictate"))) return "busy"
             holding.interval = Math.min(seconds, 400) * 1000
             holding.restart()
@@ -96,7 +100,6 @@ Window {
     Timer { id: holding }
     Process { id: hush; command: ["korectl", "hush"] }
     Theme { id: theme }
-    WhatsappReply { id: replyWindow; colors: theme; palette: window.palette; transientParent: null }
     MockTransport { id: mock }
     CliTransport { id: cli }
     SpeechOutput {
@@ -107,7 +110,7 @@ Window {
         id: voice
         reviewing: !!window.approvalToken && window.approvalKind !== "routine"
             && approvalDialog.opened && window.visible && window.active
-        paused: holding.running || replyWindow.playing || speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
+        paused: holding.running || replyPanel.playing || speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
             || window.dialogOpen
         onWake: {
             window.visible = true
@@ -145,8 +148,13 @@ Window {
     // The chat on the left and Kore on the right, when the window is wide enough.
     readonly property bool wide: preferences.layout === "wide" && preferences.avatar !== "2d"
     property bool environment: false  // Full screen.
-    readonly property bool split: (wide || environment) && width >= 720
-    readonly property real chatWidth: split ? Math.min(560, width / 2) : width
+    readonly property int replyWidth: 400
+    readonly property int usualWidth: (wide ? 840 : 420) + (replyPanel.shown ? replyWidth : 0)
+    // What is left for Kore. In a window that cannot grow, the WhatsApp chat covers her instead.
+    readonly property bool beside: replyPanel.shown && width >= replyWidth + 360
+    readonly property real koreWidth: beside ? width - replyWidth : width
+    readonly property bool split: (wide || environment) && koreWidth >= 720
+    readonly property real chatWidth: split ? Math.min(560, koreWidth / 2) : koreWidth
     readonly property bool dialogOpen: settingsDialog.visible || chatsDialog.visible || memoryDialog.visible
         || clearDialog.visible || sourceDialog.visible || editDialog.visible || deleteDialog.visible
     property string spot: "room"
@@ -156,7 +164,7 @@ Window {
     property string roomFailure: ""
     property string game: ""  // The one taken from the shelf.
     property bool startingGame: false
-    readonly property bool typing: composer.activeFocus && composer.text !== ""
+    readonly property bool typing: replyPanel.composer.activeFocus || composer.activeFocus && composer.text !== ""
     function goTo(name) {
         spot = name
         spotOpen = name !== "room"
@@ -221,16 +229,39 @@ Window {
         visibility = environment ? Window.FullScreen : Window.Windowed
         placement.restart()
     }
-    onWideChanged: placement.restart()
+    property int lastWidth: 0
+    property real shift: 0  // What Hyprland moved Kore by growing from the center.
+    property bool regrown: false
+    onUsualWidthChanged: {
+        if (visible && !environment && lastWidth) shift += (usualWidth - lastWidth) / 2
+        lastWidth = usualWidth
+        regrown = false
+        placement.restart()
+    }
     // Hyprland grows a window from its center, which can leave the chat outside the screen, does not
     // shrink it, and keeps it maximized after full screen. This only touches this window.
     Timer {
         id: placement
         interval: 120  // The compositor needs to see the new size first.
-        onTriggered: if (Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") && window.visible && !window.environment) placing.running = true
+        onTriggered: {
+            if (!window.visible || window.environment) return
+            // A window that was hidden comes back with its previous size.
+            if (replyPanel.shown && !window.beside && !window.regrown) {
+                window.regrown = true  // Only once: a tiled window keeps its size.
+                window.shift += (window.usualWidth - window.width) / 2
+                window.width = Qt.binding(() => window.usualWidth)
+                restart()
+                return
+            }
+            if (!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")) return
+            placing.shift = window.shift
+            window.shift = 0
+            placing.running = true
+        }
     }
     Process {
         id: placing
+        property real shift: 0
         command: ["hyprctl", "eval", `for _, w in ipairs(hl.get_windows()) do
             if w.pid == ${Quickshell.processId} and w.title == "${window.title}" and w.floating then
                 if w.fullscreen ~= 0 then
@@ -238,27 +269,33 @@ Window {
                 elseif w.size.x ~= ${window.width} then
                     hl.dispatch(hl.dsp.window.resize({ window = w, x = ${window.width}, y = ${window.height} }))
                 end
-                local left = w.monitor.x + 12
-                if w.at.x < left then hl.dispatch(hl.dsp.window.move({ window = w, x = left, y = w.at.y })) end
+                local left, x = w.monitor.x + 12, w.at.x + ${shift}
+                local right = w.monitor.x + w.monitor.width / w.monitor.scale - 12 - ${window.width}
+                if ${shift} ~= 0 and x > right then x = right end
+                if x < left then x = left end
+                if x ~= w.at.x then hl.dispatch(hl.dsp.window.move({ window = w, x = x, y = w.at.y })) end
             end
         end`]
     }
     function dismiss() {
         const full = environment
         environment = false  // First, or it would come back in full screen.
+        replyPanel.close()
         visible = false
         if (!full) return
-        width = Qt.binding(() => wide ? 840 : 420)  // The compositor had no time to restore it.
+        width = Qt.binding(() => usualWidth)  // The compositor had no time to restore it.
         height = 760
     }
     Shortcut {
         sequence: "Escape"
-        enabled: window.environment && !window.dialogOpen && !approvalDialog.visible && !actionsMenu.visible
+        enabled: (window.environment || replyPanel.shown) && !window.dialogOpen && !approvalDialog.visible && !actionsMenu.visible
         onActivated: window.goBack()
         onActivatedAmbiguously: window.goBack()  // An open tooltip also takes Escape.
     }
     function goBack() {
-        if (spotOpen) spotOpen = false
+        if (replyPanel.enlarged) replyPanel.enlarged = ""
+        else if (replyPanel.shown) replyPanel.close()
+        else if (spotOpen) spotOpen = false
         else environment = false
     }
     // In a message with text, the arrows move its cursor.
@@ -860,6 +897,7 @@ Window {
         source: Qt.resolvedUrl(preferences.avatar === "2d" ? "AsciiAvatar.qml" : "Avatar3D.qml")
         anchors.fill: parent
         anchors.leftMargin: window.split ? window.chatWidth : 0
+        anchors.rightMargin: window.width - window.koreWidth
         clear: window.split
         spot: window.spot
         room: !window.environment ? null : ({
@@ -1346,6 +1384,15 @@ Window {
                 }
             }
         }
+    }
+
+    WhatsappReply {
+        id: replyPanel
+        anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+        width: Math.min(window.replyWidth, window.width)
+        colors: theme
+        mayFocus: !window.dialogOpen && !approvalDialog.visible && !actionsMenu.visible
+        onShownChanged: if (!shown) composer.forceActiveFocus()
     }
 
     Timer {

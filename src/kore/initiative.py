@@ -293,7 +293,7 @@ class Initiative:
             await self.scheduler.desktop.play(MESSAGE)
             return
         # The panel pauses the microphone while it speaks. Only without a panel does the daemon speak.
-        done = await self._run("/usr/bin/qs", "ipc", "--config", "kore", "call", "kore", "say",
+        done = await self._run("/usr/bin/qs", "ipc", "--any-display", "--config", "kore", "call", "kore", "say",
                                text, str(output.volume), limit=5)
         if done not in {"ok", "busy"}:
             await self._run(sys.executable, "-m", "kore.korectl", "speak", limit=60,

@@ -42,7 +42,7 @@
         function check(condition) {
             if (!condition) {
                 console.error("Fallo en paso", step - 1, approvalReason, approvalKind, errorMessage, chatsDialog.failure,
-                              approvalDialog.standardButton(Dialog.Ok).text)
+                              approvalDialog.standardButton(Dialog.Ok).text, messages.count ? messages.get(messages.count - 1).body : "")
                 running = false
                 Qt.quit()
                 throw Error("Comprobación fallida")
