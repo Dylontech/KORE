@@ -8,6 +8,7 @@ data="${XDG_DATA_HOME:-$HOME/.local/share}"
 unit="$config/systemd/user/kored.service"
 panel="$config/quickshell/kore"
 launcher="$HOME/.local/bin/kore-panel"
+bridge="$config/google-chrome/NativeMessagingHosts/com.kore.browser.json"
 mark="# Instalado por Kore desde $root"
 
 [ "$#" -eq 0 ] || { echo "Uso: ./uninstall.sh" >&2; exit 2; }
@@ -40,6 +41,11 @@ if ours "$launcher"; then
     remove "$launcher"
 elif [ -e "$launcher" ]; then
     echo "Se conserva $launcher: no lo creó el instalador de esta copia."
+fi
+if [ -f "$bridge" ] && grep -qF -- "\"$root/integrations/chrome/host\"" "$bridge"; then
+    rm -- "$bridge"
+    echo "Eliminado: $bridge"
+    echo "Quita la extensión Kore desde chrome://extensions."
 fi
 
 cat <<DONE

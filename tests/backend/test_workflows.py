@@ -194,6 +194,45 @@ async def test_direct_dispatch_needs_a_fresh_approval(local, message, expected):
         assert local == [expected]
 
 
+@pytest.mark.parametrize(("message", "target"), [
+    ("abre kitty en el escritorio 4", 'workspace = "4"'),
+    ("Kore, ¿puedes abrir kitty en el workspace cuatro, por favor?", 'workspace = "4"'),
+    ("abre otra ventana de kitty en el monitor dp-1", 'monitor = "DP-1"'),
+])
+@pytest.mark.parametrize("source", ["text", "voice"])
+async def test_open_on_a_workspace_without_a_model(local, message, target, source):
+    async with client() as api:
+        prompt = await request(api, "r", message, source=source)
+        assert prompt["approval_kind"] == "launch" and "Enfocar el" in prompt["approval_scope"] and not local
+        done = await request(api, "r", message, source=source, approval_id=prompt["approval_id"], decision="launch")
+    assert done["ok"] and len(local) == 2
+    assert local[0] == f"hl.dsp.focus({{ {target} }})" and "kitty" in local[1][-1]
+
+
+async def test_open_on_a_missing_place_opens_nothing(local):
+    async with client() as api:
+        assert not (await authorize(api, "r", "abre kitty en el monitor HDMI-9"))["ok"]
+        assert not (await request(api, "s", "abre kitty en el escritorio 0"))["ok"]
+    assert not local
+
+
+@pytest.mark.parametrize(("message", "names"), [
+    ("mueve a chrome a el escritorio 5", ("chrome",)),
+    ("Kore, mueve a Chrome y a la terminal al escritorio cinco", ("chrome", "terminal")),
+    ("pasa a la ventana de chrome en el escritorio 5", ("chrome",)),
+    ("manda a esta ventana hacia el escritorio 5", ()),
+    ("mueve audacity a escritorio 5", ("audacity",)),
+])
+def test_personal_a_is_not_part_of_the_name(message, names):
+    step = hyprland.parse_desktop(message)
+    assert (step.operation, step.apps, step.workspace) == ("move", names, 5)
+
+
+@pytest.mark.parametrize("message", ["cierra a esta pestaña", "mueve a el archivo notas al escritorio 5"])
+def test_personal_a_does_not_turn_other_things_into_programs(message):
+    assert hyprland.parse_desktop(message) is None
+
+
 @pytest.mark.parametrize("addresses", [[], ["0x12", "0x22"], ['0x1"; bad'], [None]])
 def test_window_requires_a_unique_verified_address(monkeypatch, addresses):
     def ipc(*args, session_environment=None):

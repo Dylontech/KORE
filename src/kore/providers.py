@@ -1,10 +1,13 @@
+import json
 import platform
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
+from .catalog import fold
 from .config import API_TIMEOUT, api_key_for, credential_key, default_endpoint
 from .personality import IDENTITY
 from .policy import endpoint_allowed
@@ -15,11 +18,21 @@ COPY_FORMAT = (
     "Deja las explicaciones fuera del bloque."
 )
 
+# What the model writes, and what the panel shows.
+_FEELINGS = {"neutral": "neutral", "alegria": "happy", "sorpresa": "surprised", "pena": "sad", "duda": "doubtful"}
+FEELING_PROMPT = (
+    " Empieza cada respuesta con [emoción: X], donde X es alegría, sorpresa, pena, duda o neutral: es la cara que pondrá "
+    "Kore al decirla. Elige lo que sentiría por lo que dices, según su forma de ser, y usa neutral si nada destaca. "
+    "El usuario no ve esa marca: no la menciones ni la repitas. "
+)
+_FEELING = re.compile(r"\s*\**\[\s*emoci[oó]n\s*:\s*([^\]\n]{0,40})\]\**[ \t]*\n*", re.IGNORECASE)
+
 SYSTEM_PROMPT = (
     IDENTITY + "Responde a la petición "
     "y pregunta solo si hace falta. Puedes discrepar con respeto. En este chat no puedes ejecutar acciones. "
     "Kore en Linux puede abrir, cerrar y mover aplicaciones entre escritorios (por ejemplo «abre Steam», "
-    "«cierra Steam» o «mueve Steam al escritorio 2»), cambiar archivos y ejecutar comandos del sistema "
+    "«cierra Steam» o «mueve Steam al escritorio 2»), controlar volumen, música, brillo, wifi y Bluetooth "
+    "(«sube el volumen», «siguiente canción», «apaga el wifi»), cambiar archivos y ejecutar comandos del sistema "
     "cuando el usuario lo pide de forma explícita. "
     "También crea recordatorios y alarmas locales con frases como «recuérdame mañana a las 5 pm pagar la luz», "
     "«pon una alarma a las 7 am» o «mis recordatorios», "
@@ -27,7 +40,7 @@ SYSTEM_PROMPT = (
     "Kore ofrece búsquedas en internet con /web. En este turno no tienes "
     "resultados web: no inventes búsquedas ni fuentes. No puedes ver la pantalla "
     "ni leer otras conversaciones. Kore guarda recuerdos en este equipo solo con «recuerda que…» y los muestra con «mis recuerdos». No afirmes haber realizado acciones. "
-    + COPY_FORMAT
+    + COPY_FORMAT + FEELING_PROMPT
 )
 
 
@@ -39,11 +52,85 @@ def _visible_reply(content: str) -> str:
     return content.strip()
 
 
+def _felt_reply(content: str) -> tuple[str, str]:
+    """The text without its mark, and the emotion of the mark. A mark further on is part of the answer."""
+    match = _FEELING.match(content)
+    if not match:
+        return content, "neutral"
+    return content[match.end():], _FEELINGS.get(fold(match[1].strip(" .*")), "neutral")
+
+
+OnEvent = Callable[[dict], None]  # {"event": "start"}, {"event": "emotion", …} and {"event": "text", …}.
+_THOUGHT = re.compile(r"\s*<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_MAYBE_FEELING = re.compile(r"\s*\**(?:\[[^\]\n]{0,60}(?:\]\**\s*)?)?")
+
+
+class _Live:
+    """Passes on the text the user will read, as it arrives. The start waits until it is clear what it is."""
+    def __init__(self, on_event: OnEvent):
+        self.on_event, self.held, self.open = on_event, "", False
+
+    def add(self, text: str) -> None:
+        if not self.open:
+            self.held += text
+            text = self._begin()
+            if not text:
+                return
+            self.open = True
+        self.on_event({"event": "text", "text": text})
+
+    def _begin(self) -> str:
+        if thought := _THOUGHT.match(self.held):
+            rest = self.held[thought.end():]
+        elif "<think>".startswith(self.held.lstrip()[:7].lower()):
+            return ""  # Still thinking, or not known yet.
+        else:
+            rest = self.held
+        feeling = _FEELING.match(rest)
+        if not rest.strip() or (feeling is None and _MAYBE_FEELING.fullmatch(rest)):
+            return ""
+        text, emotion = _felt_reply(rest)
+        if not text.strip():
+            return ""
+        if feeling:
+            self.on_event({"event": "emotion", "emotion": emotion})
+        return text.lstrip("\n")
+
+
 class ProviderError(Exception):
     def __init__(self, code: str, message: str):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+class RejectedError(ProviderError):
+    """The API does not accept this kind of request."""
+
+
+@dataclass(frozen=True)
+class Call:
+    id: str | None
+    name: str
+    arguments: dict | None  # None when the model did not write a valid object.
+
+
+@dataclass(frozen=True)
+class Step:
+    text: str
+    calls: tuple[Call, ...] = ()
+    echo: dict | None = None  # The message to send back before the results.
+    emotion: str = "neutral"
+
+
+def _call(number: str | None, function: dict) -> Call:
+    arguments = function.get("args", function.get("arguments")) or {}  # Gemini sends an object, the others its text.
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            arguments = None
+    return Call(number, function["name"], arguments if isinstance(arguments, dict) else None)
 
 
 def check_endpoint(url: str) -> None:
@@ -69,6 +156,13 @@ try:
 except OSError:
     _SYSTEM = "Linux"
 
+# Models know the syntax that Hyprland used before it moved to Lua.
+HYPRLAND_PROMPT = (
+    "hyprctl dispatch recibe Lua, entre comillas simples; la sintaxis antigua, como «dispatch exec» o «dispatch workspace 4», "
+    "falla. Ejemplos: hyprctl dispatch 'hl.dsp.focus({ workspace = \"4\" })' y, para abrir un programa en otro escritorio, "
+    "hyprctl dispatch 'hl.dsp.exec_cmd(\"kitty\", { workspace = \"4 silent\" })'; sin silent también cambia a ese escritorio. "
+)
+
 ADVANCED_PROMPT = (
     IDENTITY + "Te encargas de tareas complejas. No afirmes haber hecho cambios. "
     "Si el usuario pide crear o cambiar un archivo, propón UNA operación por turno "
@@ -88,6 +182,7 @@ ADVANCED_PROMPT = (
     f"Si pide un cambio o un dato del sistema ({_SYSTEM} con Hyprland, systemd y PipeWire), como volumen, "
     "brillo, red, servicios, paquetes, procesos o ajustes, propón UN comando de bash: "
     '{"action":"run","command":"wpctl set-volume @DEFAULT_AUDIO_SINK@ 50%","purpose":"Poner el volumen al 50 %"}. '
+    + HYPRLAND_PROMPT +
     "No hay terminal: usa opciones no interactivas como --noconfirm. El comando puede ejecutarse sin revisión, "
     "así que haz solo lo que se pidió. Si borraría datos, terminaría la sesión o sería difícil de revertir "
     "y el usuario no lo pidió de forma expresa, pide confirmación en texto en vez de proponerlo. "
@@ -116,57 +211,153 @@ class ExternalProvider:
             return {"x-goog-api-key": self.api_key}
         return {"authorization": f"Bearer {self.api_key}"}
 
-    async def complete(
-        self, turns: Sequence[dict[str, str]], *, prompt: str = SYSTEM_PROMPT,
-    ) -> tuple[str, str]:
+    def messages(self, turns: Sequence[dict[str, str]]) -> list[dict]:
+        """The conversation in the format of this API."""
+        if self.name == "gemini":
+            return [{"role": "user", "parts": [{"text": t["content"]}]} for t in turns]
+        return list(turns)
+
+    def _request(self, messages: list[dict], prompt: str, stream: bool, options: dict) -> tuple[str, dict]:
+        if self.name == "gemini":
+            method = "streamGenerateContent?alt=sse" if stream else "generateContent"
+            return f"{self.url}/models/{self.model}:{method}", {
+                "systemInstruction": {"parts": [{"text": prompt}]}, "contents": messages, **options}
+        return f"{self.url}/chat/completions", {
+            "model": self.model, "messages": [{"role": "system", "content": prompt}, *messages],
+            "stream": stream, **options}
+
+    async def _generate(self, messages: list[dict], prompt: str, on_event: OnEvent | None = None, **options) -> dict:
+        """One request. Returns the message of the model as the API wrote it. on_event follows it while it is written."""
         if not self.model:
             raise ProviderError("external_not_configured", "No hay un modelo de API externa configurado.")
         headers = self.headers()
+        url, body = self._request(messages, prompt, on_event is not None, options)
         try:
             async with httpx.AsyncClient(timeout=API_TIMEOUT) as client:
-                if self.name == "gemini":
-                    response = await client.post(
-                        f"{self.url}/models/{self.model}:generateContent",
-                        headers=headers,
-                        json={
-                            "systemInstruction": {"parts": [{"text": prompt}]},
-                            "contents": [{"role": "user", "parts": [{"text": t["content"]}]} for t in turns],
-                        },
-                    )
+                if on_event is None:
+                    response = await client.post(url, headers=headers, json=body)
+                    self._check(response.status_code)
+                    payload = response.json()
                 else:
-                    response = await client.post(
-                        f"{self.url}/chat/completions",
-                        headers=headers,
-                        json={
-                            "model": self.model,
-                            "messages": [{"role": "system", "content": prompt}, *turns],
-                            "stream": False,
-                        },
-                    )
+                    async with client.stream("POST", url, headers=headers, json=body) as response:
+                        self._check(response.status_code)
+                        if response.headers.get("content-type", "").startswith("text/event-stream"):
+                            return await self._follow(response, on_event)
+                        payload = json.loads(await response.aread())  # It ignored the request to stream.
+            message = payload["candidates"][0]["content"] if self.name == "gemini" else payload["choices"][0]["message"]
         except httpx.TimeoutException as exc:
             raise ProviderError("timeout", "La API externa tardó demasiado en responder.") from exc
         except httpx.HTTPError as exc:
             raise ProviderError("provider_unavailable", "La API externa no está disponible.") from exc
-        if response.status_code in {401, 403}:
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            raise ProviderError("invalid_response", "La API externa devolvió una respuesta inválida.") from exc
+        if not isinstance(message, dict):
+            raise ProviderError("invalid_response", "La API externa devolvió una respuesta inválida.")
+        return message
+
+    @staticmethod
+    def _check(status: int) -> None:
+        if status in {401, 403}:
             raise ProviderError("external_auth", "La API externa rechazó la autenticación.")
-        if response.status_code == 404:
+        if status == 404:
             raise ProviderError("model_missing", "El modelo de la API externa no está disponible.")
-        if response.status_code >= 400:
-            raise ProviderError("provider_unavailable", "La API externa rechazó la solicitud.")
-        try:
-            payload = response.json()
+        if status >= 400:
+            error = RejectedError if status in {400, 422} else ProviderError
+            raise error("provider_unavailable", "La API externa rechazó la solicitud.")
+
+    async def _follow(self, response, on_event: OnEvent) -> dict:
+        """Put together a message that arrives in pieces."""
+        live = _Live(on_event)
+        on_event({"event": "start"})
+        parts, texts, calls = [], {}, {}
+        async for line in response.aiter_lines():
+            data = line.removeprefix("data:").strip()
+            if not line.startswith("data:") or data == "[DONE]":
+                continue
+            piece = json.loads(data)
+            if piece.get("error"):
+                raise ProviderError("provider_unavailable", "La API externa interrumpió la respuesta.")
             if self.name == "gemini":
-                content = payload["candidates"][0]["content"]["parts"][0]["text"]
+                for candidate in (piece.get("candidates") or ())[:1]:
+                    for part in (candidate.get("content") or {}).get("parts") or ():
+                        parts.append(part)
+                        if part.get("text") and not part.get("thought"):
+                            live.add(part["text"])
+                continue
+            for choice in (piece.get("choices") or ())[:1]:
+                delta = choice.get("delta") or {}
+                for key in ("content", "reasoning_content"):
+                    if delta.get(key):
+                        texts[key] = texts.get(key, "") + delta[key]
+                if delta.get("content"):
+                    live.add(delta["content"])
+                for position, asked in enumerate(delta.get("tool_calls") or ()):
+                    function = asked.get("function") or {}
+                    call = calls.setdefault(asked.get("index", position), {
+                        "id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                    call["id"] = asked.get("id") or call["id"]
+                    call["function"]["name"] = function.get("name") or call["function"]["name"]
+                    call["function"]["arguments"] += function.get("arguments") or ""
+        if self.name == "gemini":
+            return {"role": "model", "parts": parts}
+        message = {"role": "assistant", "content": texts.pop("content", None), **texts}
+        return message | ({"tool_calls": [calls[index] for index in sorted(calls)]} if calls else {})
+
+    def _text(self, message: dict) -> tuple[str, str]:
+        """What the user reads, and its emotion."""
+        try:
+            if self.name == "gemini":
+                content = "".join(part["text"] for part in message["parts"] if "text" in part and not part.get("thought"))
             else:
-                content = payload["choices"][0]["message"]["content"]
-        except (IndexError, KeyError, TypeError, ValueError) as exc:
+                content = message["content"]
+        except (KeyError, TypeError) as exc:
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta inválida.") from exc
         if not isinstance(content, str) or not content.strip():
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta vacía.")
-        content = _visible_reply(content)
+        content, emotion = _felt_reply(_visible_reply(content))
         if not content:
             raise ProviderError("invalid_response", "La API externa devolvió una respuesta sin texto visible.")
-        return content, "neutral"
+        return content, emotion
+
+    async def complete(
+        self, turns: Sequence[dict[str, str]], *, prompt: str = SYSTEM_PROMPT, on_event: OnEvent | None = None,
+    ) -> tuple[str, str]:
+        return self._text(await self._generate(self.messages(turns), prompt, on_event))
+
+    async def step(self, messages: list[dict], *, prompt: str, tools: list[dict], final: bool = False,
+                   on_event: OnEvent | None = None) -> "Step":
+        """One request that may ask for tools instead of answering. A final one must answer."""
+        if self.name == "gemini":
+            options = {"tools": [{"functionDeclarations": tools}],
+                       "toolConfig": {"functionCallingConfig": {"mode": "NONE" if final else "AUTO"}}}
+        else:
+            options = {"tools": [{"type": "function", "function": tool} for tool in tools],
+                       "tool_choice": "none" if final else "auto"}
+        message = await self._generate(messages, prompt, on_event, **options)
+        try:
+            if self.name == "gemini":
+                calls = tuple(_call(part["functionCall"].get("id"), part["functionCall"])
+                              for part in message.get("parts") or () if "functionCall" in part)
+            else:
+                calls = tuple(_call(call["id"], call["function"]) for call in message.get("tool_calls") or ())
+        except (AttributeError, KeyError, TypeError) as exc:
+            raise ProviderError("invalid_response", "La API externa devolvió una consulta inválida.") from exc
+        if not calls:
+            text, emotion = self._text(message)
+            return Step(text, emotion=emotion)
+        if self.name == "gemini":  # Whole: its parts carry signatures that must come back.
+            return Step("", calls, {**message, "role": "model"})
+        # Some models require their reasoning back while they use tools.
+        echo = {key: message[key] for key in ("content", "tool_calls", "reasoning_content") if key in message}
+        return Step("", calls, {"role": "assistant", "content": None, **echo})
+
+    def results(self, results: Sequence[tuple["Call", str]]) -> list[dict]:
+        """What each tool returned, in the format of this API."""
+        if self.name == "gemini":
+            return [{"role": "user", "parts": [{"functionResponse": {
+                "name": call.name, "response": json.loads(result), **({"id": call.id} if call.id else {}),
+            }} for call, result in results]}]
+        return [{"role": "tool", "tool_call_id": call.id, "content": result} for call, result in results]
 
     async def list_models(self) -> list[str]:
         headers = self.headers()

@@ -51,6 +51,10 @@ la mano al auricular al escuchar y al mentón al pensar, levanta el índice al p
 las manos al hablar. Se ajustan en `gestures`; `Arms.js` calcula hombro, codo y muñeca. El
 pelo se mueve con la física del modelo (`HairPhysics.js`). La falda no, porque queda fuera del encuadre.
 
+**Emociones:** la API empieza cada respuesta con una marca como `[emoción: alegría]`, que `kored` quita antes de mostrarla, leerla o
+guardarla. Kore reacciona con cara y manos unos segundos y conserva una versión más suave mientras habla y hasta 7 s después. Sin marca,
+o en las respuestas que Kore da sin la API, la cara es la normal. Se ajustan en `feelings`. El avatar 2D no las muestra.
+
 `ToonMaterial.qml` y `OutlineMaterial.qml` pintan el brillo del pelo, las sombras y el contorno con
 los valores MToon del modelo, que `balsam` descarta y el conversor guarda en `avatar3d/Toon.js`. Si
 lo convertiste con una versión anterior, repite la conversión: sin ese archivo, o sin `avatar3d/Outfits.js`, se usa el avatar de texto.
@@ -166,11 +170,15 @@ Cualquier sustituto debe ser un `Item` con estas propiedades:
 | Propiedad | Valor |
 |---|---|
 | `mood` | `idle`, `listening`, `thinking`, `speaking`, `approval` u `offline` |
+| `emotion` | Opcional: `neutral`, `happy`, `surprised`, `sad` o `doubtful`, la de la última respuesta |
 | `running` | `false` con el panel oculto: detén animaciones y dibujo |
 | `mouth` | `{vowel, level}`: la vocal que suena (`""` si calla) y su apertura, de 0 a 1 |
 | `colors` | El `Theme` del panel |
 
 Para mostrar la habitación, declara también `room`, `spot` y la señal `used(string spot)`, como `Avatar3D.qml`.
+
+`korectl chat` acepta `"stream": true`: imprime una línea JSON por cada trozo (`event`: `start`, `emotion` o `text`) y termina con la
+respuesta de siempre, que es la que queda en el chat. `start` indica que empieza otro paso y que lo escrito antes no era la respuesta.
 
 La boca sigue el audio: `korectl speak` analiza cada frase en tu equipo antes de reproducirla y
 envía al panel la vocal aproximada y la apertura cada 40 ms.

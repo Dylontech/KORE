@@ -31,6 +31,10 @@ _SCHEMA = """
         chat_id TEXT NOT NULL, turn_id TEXT NOT NULL, memory INTEGER NOT NULL, version INTEGER NOT NULL,
         FOREIGN KEY(chat_id, turn_id) REFERENCES turns(chat_id, turn_id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS turn_sources (
+        chat_id TEXT NOT NULL, turn_id TEXT NOT NULL, source TEXT NOT NULL,
+        FOREIGN KEY(chat_id, turn_id) REFERENCES turns(chat_id, turn_id) ON DELETE CASCADE
+    );
 """
 
 
@@ -72,11 +76,13 @@ def create(title, entries, results, key):
                 entry.edited, key if trusted else None,
             ))
             if trusted:
-                _use(db, chat_id, entry.turn_id, turn.memories)
+                _use(db, chat_id, entry.turn_id, turn.memories, turn.sources)
     return chat_id
 
 
-def _use(db, chat_id, turn_id, memories):
+def _use(db, chat_id, turn_id, memories, sources):
+    db.executemany("INSERT INTO turn_sources VALUES (?, ?, ?)",
+                   [(chat_id, turn_id, source) for source in sources])
     db.executemany("INSERT INTO turn_memories VALUES (?, ?, ?, ?)",
                    [(chat_id, turn_id, number, version) for number, version in memories])
 
@@ -87,6 +93,15 @@ def used(chat_id) -> dict[str, frozenset]:
         found = {}
         for row in db.execute("SELECT * FROM turn_memories WHERE chat_id=?", (chat_id,)):
             found.setdefault(row["turn_id"], set()).add((row["memory"], row["version"]))
+    return {turn: frozenset(items) for turn, items in found.items()}
+
+
+def sources(chat_id) -> dict[str, frozenset]:
+    """What was looked up for each answer, also through earlier ones."""
+    with _database() as db:
+        found = {}
+        for row in db.execute("SELECT * FROM turn_sources WHERE chat_id=?", (chat_id,)):
+            found.setdefault(row["turn_id"], set()).add(row["source"])
     return {turn: frozenset(items) for turn, items in found.items()}
 
 
@@ -128,7 +143,7 @@ def recent(chat_id, after=None):
         return db.execute(sql + " ORDER BY rowid DESC LIMIT 10", params).fetchall()[::-1]
 
 
-def append(chat_id, turn_id, question, answer, resume_after, key, memories=()):
+def append(chat_id, turn_id, question, answer, resume_after, key, memories=(), sources=()):
     with _database() as db:
         _require(db, chat_id)
         # Only replace an edited branch once its answer is ready, in the same transaction.
@@ -137,7 +152,7 @@ def append(chat_id, turn_id, question, answer, resume_after, key, memories=()):
             db.execute("DELETE FROM turns WHERE chat_id=? AND rowid>?", (chat_id, anchor))
         db.execute("INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?)",
                    (chat_id, turn_id, question, answer, resume_after is not None, key))
-        _use(db, chat_id, turn_id, memories)
+        _use(db, chat_id, turn_id, memories, sources)
         db.execute("UPDATE chats SET updated=? WHERE chat_id=?", (time.time_ns(), chat_id))
 
 

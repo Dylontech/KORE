@@ -18,7 +18,7 @@ def _socket() -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="korectl")
-    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "memories", "room", "settings", "save-settings", "save-stt", "save-permissions", "save-mail", "save-initiative", "save-personality", "whatsapp", "save-whatsapp", "models", "voice", "speak", "converse", "hush", "whatsapp-chat", "whatsapp-media"))
+    parser.add_argument("operation", choices=("health", "chat", "chats", "clear", "stop", "memories", "room", "settings", "save-settings", "save-stt", "save-permissions", "save-mail", "save-initiative", "save-personality", "whatsapp", "save-whatsapp", "models", "voice", "speak", "converse", "hush", "whatsapp-chat", "whatsapp-media"))
     args = parser.parse_args()
     if args.operation == "voice":
         from . import voice
@@ -48,7 +48,17 @@ def main() -> None:
                     raise ValueError("Se esperaba una línea JSON válida.")
                 endpoint = "/v1/" + args.operation.removeprefix("save-").replace("whatsapp-", "whatsapp/")
                 method = client.put if args.operation.startswith("save-") else client.post
-                response = method(endpoint, content=line, headers={"content-type": "application/json"})
+                headers = {"content-type": "application/json"}
+                if args.operation == "chat":
+                    with client.stream("POST", endpoint, content=line, headers=headers) as response:
+                        data = {}
+                        for text in response.iter_lines():  # Several, if the request asked to follow the answer.
+                            data = json.loads(text)
+                            print(json.dumps(data, ensure_ascii=False, separators=(",", ":")), flush=True)
+                    if data.get("ok") is not True:
+                        raise SystemExit(1)
+                    return
+                response = method(endpoint, content=line, headers=headers)
             print(json.dumps(response.json(), ensure_ascii=False, separators=(",", ":")))
             if response.is_error:
                 raise SystemExit(1)

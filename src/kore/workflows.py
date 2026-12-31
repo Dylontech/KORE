@@ -10,9 +10,20 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .apps import MAX_LAUNCHES, Launch, LaunchGroup, launch_for, parse_launch, system_catalog
+from .apps import (
+    MAX_LAUNCHES,
+    Launch,
+    LaunchGroup,
+    SiteLaunch,
+    launch_for,
+    launch_site,
+    parse_launch,
+    system_catalog,
+)
+from .browser import Choice, Site
 from .catalog import AppError, normalize
 from .config import config_path, write_private
+from .controls import ControlStep, parse_control
 from .hyprland import DesktopStep, WindowStep, parse_desktop
 
 _NAME = r"[a-z0-9][a-z0-9 -]{0,39}"
@@ -29,30 +40,43 @@ class AppStep(BaseModel):
         return f"Abrir {self.name} · {self.desktop_id}.desktop"
 
 
+class SiteStep(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    label: str = Field(min_length=1, max_length=250)
+    url: str = Field(pattern=r"^https?://\S+$", max_length=2000)
+    account: str = Field("", max_length=80)
+
+    def summary(self) -> str:
+        return f"Abrir {self.label} en el navegador" + (f" con la cuenta «{self.account}»" if self.account else "")
+
+
 class Workflow(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     name: str = Field(pattern=f"^{_NAME}$")
-    steps: tuple[AppStep | DesktopStep | WindowStep, ...] = Field(min_length=1, max_length=MAX_LAUNCHES)
+    steps: tuple[AppStep | SiteStep | DesktopStep | WindowStep | ControlStep, ...] = Field(min_length=1, max_length=MAX_LAUNCHES)
 
     def preview(self) -> str:
         return "\n".join(f"{i}. {step.summary()}" for i, step in enumerate(self.steps, 1))
 
     def describe(self) -> tuple[str, str]:
-        return f"¿Ejecutar ahora la rutina dictada «{self.name}»?", self.preview()
+        return f"¿Ejecutar ahora la rutina «{self.name}»?", self.preview()
 
     def fingerprint(self) -> str:
         # Detect accidental changes to the reviewed plan, not attacks by the account owner.
         return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
 
-    def resolve(self) -> list[Launch | DesktopStep | WindowStep]:
+    def resolve(self) -> list[Launch | DesktopStep | WindowStep | ControlStep]:
         catalog = None
         plan = []
         for step in self.steps:
-            if isinstance(step, (DesktopStep, WindowStep)):
+            if isinstance(step, (DesktopStep, WindowStep, ControlStep)):
                 plan.append(step)
                 continue
             if catalog is None:
                 catalog = system_catalog()
+            if isinstance(step, SiteStep):
+                plan.append(launch_site(catalog, Site(step.label, step.url), Choice(step.account)))
+                continue
             entry = catalog.entries.get(step.desktop_id)
             if not entry or entry.identity != step.identity or entry.name != step.name:
                 raise AppError(f"Cambió {step.name}. Revoca y vuelve a guardar la rutina.")
@@ -108,6 +132,18 @@ def _load() -> dict[str, Workflow]:
     return entries
 
 
+def previews() -> dict[str, str]:
+    """The steps of each authorized routine, by name."""
+    return {name: routine.preview() for name, routine in _load().items()}
+
+
+def authorized(name: str) -> Workflow:
+    routine = _load().get(normalize(name))
+    if not routine:
+        raise AppError("Esa rutina no está autorizada. Consulta «mis rutinas».")
+    return routine
+
+
 @dataclass(frozen=True)
 class RoutineChange:
     workflow: Workflow
@@ -160,15 +196,23 @@ async def _prepare(name: str, actions: str, voice: bool) -> Workflow:
         if desktop := parse_desktop(part):
             steps.append(desktop)
             continue
+        control = parse_control(part)
+        if isinstance(control, ControlStep):
+            steps.append(control)
+            continue
         if catalog is None:
             catalog = await asyncio.to_thread(system_catalog)
         launch = await parse_launch(part, voice=voice, catalog=catalog)
         if not launch:
-            raise AppError("Solo se permiten abrir, cerrar y mover aplicaciones o escritorios.")
+            raise AppError("Solo se permiten abrir, cerrar y mover aplicaciones o escritorios, y controles como el volumen.")
         for app in launch.launches if isinstance(launch, LaunchGroup) else (launch,):
-            if app.new_window or app.desktop in seen:
+            key = app.site.url if isinstance(app, SiteLaunch) else app.desktop
+            if app.new_window or key in seen:
                 raise AppError("Usa aperturas normales sin repetir aplicaciones en una rutina.")
-            seen.add(app.desktop)
+            seen.add(key)
+            if isinstance(app, SiteLaunch):
+                steps.append(SiteStep(label=app.name, url=app.site.url, account=app.account))
+                continue
             steps.append(AppStep(desktop_id=app.desktop.stem, name=app.name, identity=app.identity))
     if len(steps) > MAX_LAUNCHES:
         raise AppError(f"Se admiten hasta {MAX_LAUNCHES} pasos por rutina, contando cada aplicación.")
@@ -178,8 +222,8 @@ async def _prepare(name: str, actions: str, voice: bool) -> Workflow:
 async def parse_workflow(message: str, *, voice: bool) -> RoutineChange | Workflow | str | None:
     text = re.sub(r"^(?:oye )?kore[, :]+", "", normalize(message).strip("¿?¡!. "))
     if text in {"mis rutinas", "lista mis rutinas"}:
-        entries = await asyncio.to_thread(_load)
-        return "\n\n".join(f"«{name}»\n{w.preview()}" for name, w in entries.items()) or "No hay rutinas autorizadas."
+        entries = await asyncio.to_thread(previews)
+        return "\n\n".join(f"«{name}»\n{steps}" for name, steps in entries.items()) or "No hay rutinas autorizadas."
     if not re.match(r"^(?:guarda|ejecuta|olvida) (?:la )?rutina\b", text):
         return None
     if match := re.fullmatch(rf"guarda (?:la )?rutina ({_NAME}?)(?:: *| para )(.+)", text):
@@ -187,8 +231,6 @@ async def parse_workflow(message: str, *, voice: bool) -> RoutineChange | Workfl
         return RoutineChange(await _prepare(name.strip(), actions, voice), revoke=False)
     if match := re.fullmatch(rf"(ejecuta|olvida) (?:la )?rutina ({_NAME})", text):
         operation, name = match.groups()
-        workflow = (await asyncio.to_thread(_load)).get(name)
-        if not workflow:
-            raise AppError("Esa rutina no está autorizada. Consulta «mis rutinas».")
+        workflow = await asyncio.to_thread(authorized, name)
         return RoutineChange(workflow, revoke=True) if operation == "olvida" else workflow
     raise AppError("Ejemplo: guarda rutina trabajo: ve al escritorio 2; abre la terminal")

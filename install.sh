@@ -9,16 +9,18 @@ panel="$config/quickshell/kore"
 launcher="$HOME/.local/bin/kore-panel"
 mark="# Instalado por Kore desde $root"
 venv="$root/.venv"
+bridge="$config/google-chrome/NativeMessagingHosts/com.kore.browser.json"
 models="$venv/share/kore"
 
 usage() {
     cat <<USAGE
-Uso: ./install.sh [--voice] [--tts] [--whatsapp] [--all]
+Uso: ./install.sh [--voice] [--tts] [--whatsapp] [--chrome] [--all]
 
 Sin opciones instala el servicio y el panel. Puedes añadir lo demás después:
   --voice     «Oye Kore» y permisos por voz (Vosk; descarga 39 MB)
   --tts       Respuestas en voz alta (Piper; descarga el modelo de voz)
   --whatsapp  Puente de WhatsApp (Node 22.13 o posterior; lee antes su riesgo en el README)
+  --chrome    Permite que la extensión de Chrome hable con Kore (la extensión se carga a mano)
   --all       Todo lo anterior
 USAGE
 }
@@ -27,13 +29,14 @@ warn() { printf 'Aviso: %s\n' "$*" >&2; }
 step() { printf '\n==> %s\n' "$*"; }
 need() { command -v "$1" >/dev/null || die "falta $1${2:+ ($2)}."; }
 
-voice=0 tts=0 whatsapp=0
+voice=0 tts=0 whatsapp=0 chrome=0
 for option in "$@"; do
     case "$option" in
         --voice) voice=1 ;;
         --tts) tts=1 ;;
         --whatsapp) whatsapp=1 ;;
-        --all) voice=1 tts=1 whatsapp=1 ;;
+        --chrome) chrome=1 ;;
+        --all) voice=1 tts=1 whatsapp=1 chrome=1 ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -135,6 +138,21 @@ place() {  # Writes stdin to $1 with mode $2. Keeps a file that this installer d
     mv -f -- "$1.kore-new" "$1"
 }
 
+if ((chrome)); then
+    step "Extensión de Chrome"
+    mkdir -p "$(dirname "$bridge")"
+    # The checks above leave no character in the path that JSON has to escape.
+    cat > "$bridge" <<BRIDGE
+{
+  "name": "com.kore.browser",
+  "description": "Kore",
+  "type": "stdio",
+  "path": "$root/integrations/chrome/host",
+  "allowed_origins": ["chrome-extension://$(cat "$root/integrations/chrome/extension-id")/"]
+}
+BRIDGE
+fi
+
 step "Servicio y panel"
 if [ ! -L "$panel" ]; then
     mkdir -p "$(dirname "$panel")"
@@ -185,6 +203,13 @@ Kore está instalado y en ejecución.
   Primer paso:     configura tu API en ⚙ → Chat
   Desinstalar:     $root/uninstall.sh
 
+$( ((!chrome)) || cat <<CHROME
+Falta cargar la extensión, una vez en cada cuenta de Chrome donde la quieras:
+  1. Abre chrome://extensions y activa «Modo de desarrollador».
+  2. Pulsa «Cargar descomprimida» y elige $root/integrations/chrome/extension
+
+CHROME
+)
 Kore se ejecuta desde esta carpeta: no la muevas ni la borres sin desinstalar antes.
 Para el atajo Ctrl+Super+Alt+K, añade tú la línea a tu configuración de Hyprland:
   Lua:   hl.bind("CTRL + SUPER + ALT + K", hl.dsp.exec_cmd("~/.local/bin/kore-panel"))

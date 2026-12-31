@@ -5,12 +5,13 @@ import re
 import stat
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .apps import window_names
+from .apps import Launch, LaunchGroup, parse_launch, window_names
 from .catalog import AppError, normalize
 from .desktop import launch_environment
 
@@ -26,17 +27,18 @@ _COMMANDS = (
 )
 _APP = r"[^\W_][\w .+-]{0,79}"
 _WINDOWS = (
-    r"(?:(?P<active>(?:esta|la) ventana(?: activa| actual)?)"
+    r"(?:a )?(?:(?P<active>(?:esta|la) ventana(?: activa| actual)?)"
     r"|(?:(?P<one>(?:la |una )?ventana de )|(?:todas )?las ventanas de )?"
     r"(?:el programa |la aplicacion |la app |el |la )?"
-    r"(?P<apps>(?!(?:el |la )?(?:escritorio|workspace|monitor|ventanas?|sesion|archivos? |pestanas?|carpetas?|"
+    r"(?P<apps>(?!(?:a |al |el |la )*(?:escritorio|workspace|monitor|ventanas?|sesion|archivos? |pestanas?|carpetas?|"
     r"sistema|chat|panel|conexion|puerto|procesos?|esta|este|esto|tod[oa]s?|l[oa]s)\b)[\w .,+-]+?))"
 )
+_OPEN_AT = re.compile(rf"(?P<open>.+?),? en (?:el )?(?:{_SPACE}|{_OUTPUT})(?:,? (?:por favor|porfa))?")
 _ASK = r"(?:por favor[, ]+)?(?:(?:me )?(?:puedes|podrias) |quiero que |quiero )?"
 _WINDOW_COMMANDS = (
     ("close", rf"{_ASK}(?:cierra|cierrame|cerrar|cierres) {_WINDOWS}(?:,? (?:por favor|porfa))?"),
     ("move", (rf"{_ASK}(?:mueve|mover|muevas|pasa|pasar|manda|mandar|lleva|llevar|envia|enviar) {_WINDOWS} "
-              rf"(?:al|a el) (?:{_SPACE}|{_OUTPUT})(?:,? (?:por favor|porfa))?")),
+              rf"(?:al?|a el|en|en el|hacia el) (?:{_SPACE}|{_OUTPUT})(?:,? (?:por favor|porfa))?")),
 )
 
 
@@ -75,6 +77,18 @@ def _query(resource: str, session_environment: dict[str, str] | None = None) -> 
     except ValueError:
         pass
     raise AppError("Respuesta de Hyprland no válida.")
+
+
+def open_windows(session_environment: dict[str, str] | None = None) -> list[dict]:
+    """The visible windows, the active one first."""
+    def recent(row) -> int:
+        order = row.get("focusHistoryID")
+        return order if isinstance(order, int) and order >= 0 else 10**6
+
+    rows = sorted((row for row in _query("clients", session_environment) if row.get("mapped") is True), key=recent)
+    return [{"class": str(row.get("class") or ""), "title": str(row.get("title") or ""),
+             "workspace": str((row.get("workspace") or {}).get("name", "")), "active": recent(row) == 0}
+            for row in rows]
 
 
 def _monitor(name: str, session_environment: dict[str, str] | None = None) -> str:
@@ -228,11 +242,31 @@ class WindowStep(BaseModel):
         return "Solicitud enviada a Hyprland: " + self.summary()
 
 
+@dataclass(frozen=True)
+class LaunchAt:
+    """Go to a workspace or monitor and open applications there."""
+    launch: Launch | LaunchGroup
+    place: DesktopStep
+
+    def describe(self) -> tuple[str, str]:
+        reason, scope = self.launch.describe()
+        return reason, f"{self.place.summary()}\n{scope}"
+
+    def apply(self, *, session_environment: dict[str, str] | None = None) -> str:
+        for launch in self.launch.launches if isinstance(self.launch, LaunchGroup) else (self.launch,):
+            launch.validate(session_environment)
+        moved = self.place.apply(session_environment=session_environment)
+        try:
+            return f"{moved}\n{self.launch.apply(session_environment=session_environment)}"
+        except AppError as exc:
+            raise AppError(f"{exc} {moved}") from exc
+
+
 def _parse_windows(text: str) -> WindowStep | None:
     for operation, pattern in _WINDOW_COMMANDS:
         if match := re.fullmatch(pattern, text):
             names = re.split(r"\s*,\s*(?:(?:y|e) )?| (?:y|e) ", match["apps"] or "")
-            apps = tuple(re.sub(r"^(?:el|la) ", "", name.strip()) for name in names if name.strip())
+            apps = tuple(re.sub(r"^(?:a |al )?(?:(?:el|la) )?", "", name.strip()) for name in names if name.strip())
             if len(apps) > 8 or not all(re.fullmatch(_APP, app) for app in apps):
                 raise AppError("Indica hasta ocho aplicaciones por su nombre.")
             place = match.groupdict()
@@ -244,11 +278,24 @@ def _parse_windows(text: str) -> WindowStep | None:
     return None
 
 
-def parse_desktop(message: str) -> DesktopStep | WindowStep | None:
-    text = re.sub(r"^(?:oye )?kore[, :]+[¿¡]?", "", normalize(message).strip("¿?¡!. "))
+def _digits(text: str) -> str:
     # Vosk spells out numbers. Only translate a workspace ID, never a window class.
-    text = re.sub(r"\b(escritorio|workspace) (" + "|".join(_NUMBERS) + r")\b",
+    return re.sub(r"\b(escritorio|workspace) (" + "|".join(_NUMBERS) + r")\b",
                   lambda m: f"{m[1]} {_NUMBERS.index(m[2]) + 1}", text)
+
+
+async def parse_open(message: str, **options) -> Launch | LaunchGroup | LaunchAt | None:
+    """Open applications, perhaps «en el escritorio 4»."""
+    match = _OPEN_AT.fullmatch(_digits(normalize(message).strip("¿?¡!., ")))
+    if not match:
+        return await parse_launch(message, **options)
+    launch = await parse_launch(match["open"], **options)
+    workspace = int(match["workspace"]) if match["workspace"] else None
+    return launch and LaunchAt(launch, DesktopStep(workspace=workspace, monitor=match["monitor"]))
+
+
+def parse_desktop(message: str) -> DesktopStep | WindowStep | None:
+    text = _digits(re.sub(r"^(?:oye )?kore[, :]+[¿¡]?", "", normalize(message).strip("¿?¡!. ")))
     for pattern in _COMMANDS:
         if match := re.fullmatch(pattern, text):
             values = {k: v for k, v in match.groupdict().items() if v}

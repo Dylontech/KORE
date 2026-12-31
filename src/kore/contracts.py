@@ -24,6 +24,7 @@ class ChatRequest(StrictModel):
     # Both together answer a question with one of the options it offered.
     question_id: str | None = Field(None, min_length=1, max_length=128)
     answer: str | None = Field(None, min_length=1, max_length=255)
+    stream: StrictBool = False  # Lines with the answer as it is written, and the usual response as the last one.
 
     @field_validator("desktop_session")
     @classmethod
@@ -37,6 +38,11 @@ class ChatRequest(StrictModel):
 
 class ClearRequest(StrictModel):
     session_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+
+class StopRequest(StrictModel):
+    session_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    request_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class QuestionOption(StrictModel):
@@ -57,7 +63,7 @@ class ChatResponse(StrictModel):
     reply: str
     provider: Literal["fake", "deepseek", "gemini", "gpt", "grok", "external"]
     mode: Literal["natural"] = "natural"
-    emotion: Literal["neutral", "happy"]
+    emotion: Literal["neutral", "happy", "surprised", "sad", "doubtful"]
     requires_approval: bool = False
     approval_reason: str | None = None
     approval_scope: str | None = None
@@ -65,6 +71,7 @@ class ChatResponse(StrictModel):
     approval_kind: Capability | None = None
     question: Question | None = None
     memories: list[int] = []  # Sent to the API with this message.
+    consulted: list[Literal["reminders", "memories", "routines", "windows"]] = []  # Looked up by the API.
     speak_volume: float | None = None  # Set only when the panel should read the reply aloud.
 
 
@@ -174,6 +181,14 @@ class PersonalitySettings(StrictModel):
     intensity: Literal["normal", "subtle", "intense"] = "normal"
 
 
+class ToolSettings(StrictModel):
+    reminders: StrictBool = False
+    memories: StrictBool = False
+    routines: StrictBool = False
+    windows: StrictBool = False
+    actions: StrictBool = False
+
+
 class SettingsResponse(StrictModel):
     ok: Literal[True] = True
     provider: Literal["fake", "deepseek", "gemini", "gpt", "grok"]
@@ -186,6 +201,7 @@ class SettingsResponse(StrictModel):
     advanced_key_set: bool = False
     speech: SpeechResponse
     sudo_only: bool = False
+    tools: ToolSettings = ToolSettings()
     mail: MailResponse = MailResponse()
     whatsapp: WhatsAppResponse = WhatsAppResponse()
     initiative: InitiativeSettings
@@ -194,6 +210,7 @@ class SettingsResponse(StrictModel):
 
 class PermissionsUpdate(StrictModel):
     sudo_only: StrictBool
+    tools: ToolSettings | None = None  # Older clients leave it unchanged.
 
 
 class ModelsRequest(StrictModel):

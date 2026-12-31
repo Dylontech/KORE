@@ -5,7 +5,8 @@ import Quickshell.Io
 Item {
     id: bridge
     signal healthFinished(bool available, string provider)
-    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories)
+    signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories, var consulted, string emotion)
+    signal chatProgress(string sessionId, string requestId, var data)  // The answer while it is written.
     signal speechSaved(var speech)
     signal chatFailed(string requestId, string message)
     signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
@@ -14,7 +15,8 @@ Item {
     signal chatsFinished(var data)
     signal memoriesFinished(var data)
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
-    signal permissionsFinished(bool sudoOnly, bool saved)
+    signal stopFinished(string requestId, bool stopped)
+    signal permissionsFinished(bool sudoOnly, var tools, bool saved)
     signal mailFinished(var mail, bool saved)
     signal whatsappFinished(var whatsapp, bool saved, string warning)
     signal initiativeFinished(var initiative, bool saved)
@@ -61,8 +63,8 @@ Item {
         command: ["korectl", bridge.operation]
         stdinEnabled: true
         onStarted: {
-            // Allow korectl's 125 s chat deadline to report the underlying error first.
-            deadline.interval = bridge.operation === "chat" ? 127000 : 67000
+            // Allow korectl's 305 s chat deadline to report the underlying error first.
+            deadline.interval = bridge.operation === "chat" ? 307000 : 67000
             deadline.restart()
             if (bridge.inputLine) write(bridge.inputLine)
             bridge.inputLine = ""
@@ -75,6 +77,10 @@ Item {
                     data = JSON.parse(line)
                 } catch (error) {
                     bridge.fail("El puente devolvió JSON inválido.")
+                    return
+                }
+                if (bridge.operation === "chat" && typeof data?.event === "string") {
+                    bridge.chatProgress(bridge.pendingSessionId, bridge.pendingRequestId, data)
                     return
                 }
                 if (!data || typeof data.ok !== "boolean") {
@@ -91,7 +97,7 @@ Item {
                 bridge.responseReceived = true
                 if (data.ok === true) {
                     if (bridge.operation === "settings") {
-                        bridge.permissionsFinished(data.sudo_only === true, false)
+                        bridge.permissionsFinished(data.sudo_only === true, data.tools || {}, false)
                         bridge.mailFinished(data.mail || {}, false)
                         bridge.initiativeFinished(data.initiative || {}, false)
                         bridge.personalityFinished(data.personality || {}, false)
@@ -104,7 +110,7 @@ Item {
                         bridge.whatsappFinished(data.whatsapp || {}, bridge.operation === "save-whatsapp", data.warning || "")
                     else if (bridge.operation === "save-initiative") bridge.initiativeFinished(data.initiative || {}, true)
                     else if (bridge.operation === "save-personality") bridge.personalityFinished(data.personality || {}, true)
-                    else if (bridge.operation === "save-permissions") bridge.permissionsFinished(data.sudo_only === true, true)
+                    else if (bridge.operation === "save-permissions") bridge.permissionsFinished(data.sudo_only === true, data.tools || {}, true)
                     else if (bridge.operation === "settings" || bridge.operation === "save-settings") bridge.settingsFinished(data.provider, data.model || "", data.endpoint || "", data.api_key_set === true, {
                         provider: data.advanced_provider || "", model: data.advanced_model || "",
                         endpoint: data.advanced_endpoint || "", keySet: data.advanced_key_set === true
@@ -122,7 +128,7 @@ Item {
                                                     data.approval_scope, data.approval_kind, data.approval_id)
                         } else {
                             bridge.chatFinished(data.session_id, data.request_id, data.reply, data.provider,
-                                                data.speak_volume ?? null, data.memories || [])
+                                                data.speak_volume ?? null, data.memories || [], data.consulted || [], data.emotion || "neutral")
                             if (data.question?.id && Array.isArray(data.question.options))
                                 bridge.questionAsked(data.session_id, data.request_id, data.question)
                         }
@@ -140,6 +146,30 @@ Item {
             bridge.operation = ""
             Qt.callLater(bridge.flush)
         }
+    }
+
+    // Apart from the other process, which is still waiting for the answer to stop.
+    Process {
+        id: stopper
+        property string requestId: ""
+        property string line: ""
+        property bool stopped: false
+        command: ["korectl", "stop"]
+        stdinEnabled: true
+        onStarted: write(line)
+        stdout: SplitParser {
+            onRead: function(line) {
+                try { stopper.stopped = JSON.parse(line).stopped === true } catch (error) {}
+            }
+        }
+        onExited: bridge.stopFinished(requestId, stopped)
+    }
+    function stop(sessionId, requestId) {
+        if (stopper.running) return
+        stopper.requestId = requestId
+        stopper.stopped = false
+        stopper.line = JSON.stringify({session_id: sessionId, request_id: requestId}) + "\n"
+        stopper.running = true
     }
 
     function call(name, payload) {
@@ -164,7 +194,7 @@ Item {
             return
         }
         const payload = {session_id: sessionId, request_id: requestId, message: message,
-                         source: source || "text", decision: decision || null, approval_id: token || null}
+                         source: source || "text", decision: decision || null, approval_id: token || null, stream: true}
         payload.desktop_session = desktopSession()
         if (typeof resumeAfter === "string") payload.resume_after = resumeAfter
         if (answer) {
@@ -202,7 +232,7 @@ Item {
     }
     function saveInitiative(values) { call("save-initiative", values) }
     function savePersonality(values) { call("save-personality", values) }
-    function savePermissions(sudoOnly) { call("save-permissions", {sudo_only: sudoOnly}) }
+    function savePermissions(sudoOnly, tools) { call("save-permissions", {sudo_only: sudoOnly, tools}) }
     function saveSettings(provider, model, endpoint, apiKey, advancedOnly) {
         call("save-settings", {provider: provider, model: model, endpoint: endpoint, advanced_only: advancedOnly === true, api_key: apiKey === "" ? null : apiKey})
     }

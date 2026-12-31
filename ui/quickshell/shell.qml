@@ -7,7 +7,7 @@ import Quickshell.Io
 Window {
     id: window
     visible: useMock || Quickshell.env("KORE_START_HIDDEN") !== "1"
-    width: wide ? 840 : 420
+    width: usualWidth
     height: 760
     minimumWidth: wide ? 840 : 360
     minimumHeight: 600
@@ -40,6 +40,9 @@ Window {
         window.dismiss()
     }
     onVisibleChanged: {
+        shift = 0
+        regrown = false
+        lastWidth = usualWidth
         if (visible) {
             placement.restart()
             if (ready && !intro.interrupted) intro.play()
@@ -81,21 +84,22 @@ Window {
         // The microphone stays paused meanwhile, so Kore does not hear itself.
         function say(text: string, volume: real): string {
             if (window.useMock) return "mock"
-            if (holding.running || replyWindow.playing || speaker.speaking || (voice.listening && voice.mode === "dictate")) return "busy"
+            if (holding.running || replyPanel.playing || speaker.speaking || (voice.listening && voice.mode === "dictate")) return "busy"
             speaker.speak(text, volume)
             return "ok"
         }
-        // A chat of WhatsApp to answer in its own window.
+        // A chat of WhatsApp to answer, unfolded beside Kore.
         function reply(token: string): string {
             if (window.useMock) return "mock"
-            replyWindow.open(token)
+            replyPanel.open(token)
+            show()
             return "ok"
         }
         // The service talks with the user: this panel must not listen. It expires if the service dies.
         function hold(seconds: int): string {
             if (window.useMock) return "mock"
             if (seconds <= 0) { holding.stop(); return "ok" }
-            if (!holding.running && (replyWindow.playing || speaker.speaking || voice.manualPending
+            if (!holding.running && (replyPanel.playing || speaker.speaking || voice.manualPending
                 || (voice.listening && voice.mode === "dictate"))) return "busy"
             holding.interval = Math.min(seconds, 400) * 1000
             holding.restart()
@@ -106,7 +110,6 @@ Window {
     Timer { id: holding }
     Process { id: hush; command: ["korectl", "hush"] }
     Theme { id: theme }
-    WhatsappReply { id: replyWindow; colors: theme; palette: window.palette; transientParent: null }
     MockTransport { id: mock }
     CliTransport { id: cli }
     SpeechOutput {
@@ -117,7 +120,7 @@ Window {
         id: voice
         reviewing: !!window.approvalToken && window.approvalKind !== "routine"
             && approvalDialog.opened && window.visible && window.active
-        paused: holding.running || replyWindow.playing || speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
+        paused: holding.running || replyPanel.playing || speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
             || window.dialogOpen
         onWake: {
             window.visible = true
@@ -162,7 +165,7 @@ Window {
     onDictatingChanged: if (dictating) endGreeting()
     function greet() {
         if (greeting || pending || approvalToken || messages.count || savedId || dialogOpen || dictating
-            || holding.running || replyWindow.playing || speaker.speaking) return false
+            || holding.running || replyPanel.shown || speaker.speaking) return false
         greetingText = ""
         greetingSettings = null
         greetingTries = 0
@@ -214,8 +217,13 @@ Window {
     // The chat on the left and Kore on the right, when the window is wide enough.
     readonly property bool wide: preferences.layout === "wide" && preferences.avatar !== "2d"
     property bool environment: false  // Full screen.
-    readonly property bool split: (wide || environment) && width >= 720
-    readonly property real chatWidth: split ? Math.min(560, width / 2) : width
+    readonly property int replyWidth: 400
+    readonly property int usualWidth: (wide ? 840 : 420) + (replyPanel.shown ? replyWidth : 0)
+    // What is left for Kore. In a window that cannot grow, the WhatsApp chat covers her instead.
+    readonly property bool beside: replyPanel.shown && width >= replyWidth + 360
+    readonly property real koreWidth: beside ? width - replyWidth : width
+    readonly property bool split: (wide || environment) && koreWidth >= 720
+    readonly property real chatWidth: split ? Math.min(560, koreWidth / 2) : koreWidth
     readonly property bool dialogOpen: settingsDialog.visible || chatsDialog.visible || memoryDialog.visible
         || clearDialog.visible || sourceDialog.visible || editDialog.visible || deleteDialog.visible
     property string spot: "room"
@@ -225,7 +233,7 @@ Window {
     property string roomFailure: ""
     property string game: ""  // The one taken from the shelf.
     property bool startingGame: false
-    readonly property bool typing: composer.activeFocus && composer.text !== ""
+    readonly property bool typing: replyPanel.composer.activeFocus || composer.activeFocus && composer.text !== ""
     function goTo(name) {
         spot = name
         spotOpen = name !== "room"
@@ -290,16 +298,39 @@ Window {
         visibility = environment ? Window.FullScreen : Window.Windowed
         placement.restart()
     }
-    onWideChanged: placement.restart()
+    property int lastWidth: 0
+    property real shift: 0  // What Hyprland moved Kore by growing from the center.
+    property bool regrown: false
+    onUsualWidthChanged: {
+        if (visible && !environment && lastWidth) shift += (usualWidth - lastWidth) / 2
+        lastWidth = usualWidth
+        regrown = false
+        placement.restart()
+    }
     // Hyprland grows a window from its center, which can leave the chat outside the screen, does not
     // shrink it, and keeps it maximized after full screen. This only touches this window.
     Timer {
         id: placement
         interval: 120  // The compositor needs to see the new size first.
-        onTriggered: if (Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") && window.visible && !window.environment) placing.running = true
+        onTriggered: {
+            if (!window.visible || window.environment) return
+            // A window that was hidden comes back with its previous size.
+            if (replyPanel.shown && !window.beside && !window.regrown) {
+                window.regrown = true  // Only once: a tiled window keeps its size.
+                window.shift += (window.usualWidth - window.width) / 2
+                window.width = Qt.binding(() => window.usualWidth)
+                restart()
+                return
+            }
+            if (!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")) return
+            placing.shift = window.shift
+            window.shift = 0
+            placing.running = true
+        }
     }
     Process {
         id: placing
+        property real shift: 0
         command: ["hyprctl", "eval", `for _, w in ipairs(hl.get_windows()) do
             if w.pid == ${Quickshell.processId} and w.title == "${window.title}" and w.floating then
                 if w.fullscreen ~= 0 then
@@ -307,27 +338,33 @@ Window {
                 elseif w.size.x ~= ${window.width} then
                     hl.dispatch(hl.dsp.window.resize({ window = w, x = ${window.width}, y = ${window.height} }))
                 end
-                local left = w.monitor.x + 12
-                if w.at.x < left then hl.dispatch(hl.dsp.window.move({ window = w, x = left, y = w.at.y })) end
+                local left, x = w.monitor.x + 12, w.at.x + ${shift}
+                local right = w.monitor.x + w.monitor.width / w.monitor.scale - 12 - ${window.width}
+                if ${shift} ~= 0 and x > right then x = right end
+                if x < left then x = left end
+                if x ~= w.at.x then hl.dispatch(hl.dsp.window.move({ window = w, x = x, y = w.at.y })) end
             end
         end`]
     }
     function dismiss() {
         const full = environment
         environment = false  // First, or it would come back in full screen.
+        replyPanel.close()
         visible = false
         if (!full) return
-        width = Qt.binding(() => wide ? 840 : 420)  // The compositor had no time to restore it.
+        width = Qt.binding(() => usualWidth)  // The compositor had no time to restore it.
         height = 760
     }
     Shortcut {
         sequence: "Escape"
-        enabled: window.environment && !intro.running && !window.dialogOpen && !approvalDialog.visible && !actionsMenu.visible
+        enabled: (window.environment || replyPanel.shown) && !intro.running && !window.dialogOpen && !approvalDialog.visible && !actionsMenu.visible
         onActivated: window.goBack()
         onActivatedAmbiguously: window.goBack()  // An open tooltip also takes Escape.
     }
     function goBack() {
-        if (spotOpen) spotOpen = false
+        if (replyPanel.enlarged) replyPanel.enlarged = ""
+        else if (replyPanel.shown) replyPanel.close()
+        else if (spotOpen) spotOpen = false
         else environment = false
     }
     // In a message with text, the arrows move its cursor.
@@ -341,6 +378,8 @@ Window {
     property string currentTitle: ""
     readonly property string sessionId: savedId || temporaryId
     property var sharedMemories: ({})  // By request, for this panel only.
+    property var consultedSources: ({})  // The same, for what the API looked up.
+    readonly property var sourceNames: ({reminders: "recordatorios", memories: "recuerdos", routines: "rutinas", windows: "ventanas"})
     property var views: ({})
     property var dismissedChats: null
     property string provider: useMock ? "fake" : "desconocido"
@@ -359,10 +398,31 @@ Window {
         onTriggered: window.waitingSeconds = Math.floor((Date.now() - window.sentAt) / 1000)
     }
     readonly property bool busy: pending || (!useMock && cli.busy)
-    readonly property string avatarMood: approvalToken ? "approval" : pending ? "thinking"
-        : greeting ? greeting
-        : speaker.speaking ? "speaking"
+    readonly property string avatarMood: approvalToken ? "approval" : greeting ? greeting
+        : speaker.speaking ? "speaking" : pending && !liveText ? "thinking"
         : voice.listening && voice.mode === "dictate" ? "listening" : serviceAvailable ? "idle" : "offline"
+    property string liveText: ""  // The answer while it is written. The final one takes its place.
+    property string arriving: ""  // Shown a few times per second: each change lays out the whole message.
+    property string spokenRequest: ""  // The request that Kore began to read before it was complete.
+    Timer {
+        interval: 80
+        running: window.arriving !== window.liveText
+        onTriggered: {
+            const follow = history.atYEnd
+            window.liveText = window.arriving
+            if (follow) Qt.callLater(history.showLatest)
+        }
+    }
+    function endLive() {
+        arriving = ""
+        liveText = ""
+    }
+    property string emotion: "neutral"  // Of the last reply, while it is fresh.
+    Timer {  // Starts again when Kore stops speaking.
+        interval: 7000
+        running: window.emotion !== "neutral" && !speaker.speaking && !window.pending
+        onTriggered: window.emotion = "neutral"
+    }
     readonly property bool canRetry: retryingService || (messages.count > 0 && messages.get(messages.count - 1).error)
     property string pendingRequestId: ""
     property var pendingResumeAfter: null
@@ -410,6 +470,7 @@ Window {
         endGreeting()
         greetingText = ""
         speaker.stop()
+        emotion = "neutral"
         voice.cancelDictation()
         if (messages.count || views[temporaryId])
             dismissedChats = {action: "dismiss", source_id: temporaryId, chat_id: savedId || null}
@@ -434,6 +495,7 @@ Window {
         chatsDialog.items = []
         memoryDialog.forget()
         sharedMemories = {}
+        consultedSources = {}
         chatName.clear()
         views = {}
         temporaryId = newTemporaryId()
@@ -543,6 +605,9 @@ Window {
         greeting = ""
         greetingText = ""
         speaker.stop()
+        emotion = "neutral"
+        spokenRequest = ""
+        endLive()
         question = null
         pendingAnswer = answer || null
         pendingSource = source || "text"
@@ -563,6 +628,7 @@ Window {
     function addReply(session, requestId, reply, speakVolume) {
         if (session !== sessionId || requestId !== pendingRequestId) return
         const follow = history.atYEnd
+        endLive()
         if (savedId && pendingResumeAfter !== null) {
             // Keep the old branch visible until the edited request has an answer.
             const last = messages.count - 1
@@ -580,11 +646,16 @@ Window {
         retryingService = false
         errorMessage = ""
         if (environment) askRoom({})
-        if (typeof speakVolume === "number" && !useMock) speaker.speak(reply, speakVolume)
+        if (spokenRequest === requestId) speaker.finish()
+        else if (typeof speakVolume === "number" && !useMock) speaker.speak(reply, speakVolume)
         if (follow) Qt.callLater(history.showLatest)
     }
     function failMessage(requestId, message) {
         if (!pending || requestId !== pendingRequestId) return
+        endLive()
+        if (spokenRequest === requestId) speaker.stop()
+        spokenRequest = ""
+        emotion = "neutral"
         if (messages.count > 0) {
             messages.setProperty(messages.count - 1, "pending", false)
             messages.setProperty(messages.count - 1, "error", true)
@@ -595,6 +666,7 @@ Window {
         pending = false
     }
     function failService(message) {
+        endLive()
         serviceAvailable = false
         provider = "sin conexión"
         errorMessage = message
@@ -716,7 +788,8 @@ Window {
             copyNotice = useMock ? "Configuración simulada" : "Personalidad guardada"
             copyNoticeTimer.restart()
         }
-        function onPermissionsFinished(sudoOnly, saved) {
+        function onPermissionsFinished(sudoOnly, tools, saved) {
+            toolForm.fill(tools)
             sudoOnlyBox.checked = sudoOnly
             if (!saved) return
             savingSettings = false
@@ -769,15 +842,40 @@ Window {
                 retryingService = false
             }
         }
-        function onChatFinished(session, requestId, reply, _source, speakVolume, memories) {
+        function onChatFinished(session, requestId, reply, _source, speakVolume, memories, consulted, felt) {
+            if (consulted?.length) consultedSources = Object.assign({}, consultedSources,
+                {[requestId]: consulted.map(source => sourceNames[source] || source).join(", ")})
             if (memories?.length) sharedMemories = Object.assign({}, sharedMemories, {[requestId]: memories.join(", ")})
+            if (session === sessionId && requestId === pendingRequestId) emotion = felt
             addReply(session, requestId, reply, speakVolume)
+        }
+        function onChatProgress(session, requestId, data) {
+            if (session !== sessionId || requestId !== pendingRequestId || !pending) return
+            if (data.event === "start") {  // Another step: what was written before it is not the answer.
+                arriving = ""
+                if (spokenRequest === requestId) speaker.feed("\n")
+            } else if (data.event === "emotion") {
+                emotion = data.emotion
+            } else if (data.event === "text") {
+                arriving += data.text
+                if (typeof data.speak_volume !== "number") return
+                if (spokenRequest !== requestId) {
+                    spokenRequest = requestId
+                    speaker.begin(data.speak_volume)
+                }
+                speaker.feed(data.text)
+            }
         }
         function onMemoriesFinished(data) { if (memoryDialog.visible) memoryDialog.finish(data) }
         function onQuestionAsked(session, requestId, asked) {
             if (session !== sessionId || requestId !== pendingRequestId) return
             question = {id: asked.id, requestId, options: asked.options, suggested: asked.suggested}
             Qt.callLater(history.showLatest)
+        }
+        function onStopFinished(requestId, stopped) {
+            if (stopped || !pending || requestId !== pendingRequestId) return
+            copyNotice = "Hay una acción en curso y no se puede interrumpir."
+            copyNoticeTimer.restart()
         }
         function onChatFailed(requestId, message) { failMessage(requestId, message) }
         function onChatsFinished(data) {
@@ -808,6 +906,9 @@ Window {
         function onApprovalRequired(session, requestId, reason, scope, kind, token) {
             if (session !== sessionId || requestId !== pendingRequestId || !pending) return
             messages.setProperty(messages.count - 1, "pending", false)
+            endLive()
+            if (spokenRequest === requestId) speaker.finish()
+            spokenRequest = ""
             approvalReason = reason
             approvalScope = scope
             approvalKind = kind
@@ -871,6 +972,7 @@ Window {
         source: Qt.resolvedUrl(preferences.avatar === "2d" ? "AsciiAvatar.qml" : "Avatar3D.qml")
         anchors.fill: parent
         anchors.leftMargin: window.split ? window.chatWidth : 0
+        anchors.rightMargin: window.width - window.koreWidth
         clear: window.split
         spot: window.spot
         room: !window.environment ? null : ({
@@ -888,6 +990,7 @@ Window {
         outfit: preferences.outfit
         colors: theme
         mood: window.avatarMood
+        emotion: window.emotion
         running: window.visible
         mouth: speaker.mouth
         // Keep the conversation readable over the avatar.
@@ -1148,6 +1251,29 @@ Window {
                     radius: width / 2
                 }
             }
+            footer: Item {
+                width: history.width - history.barSpace
+                height: window.liveText ? livePanel.height + history.spacing : 0
+                visible: window.liveText !== ""
+                NeonPanel {
+                    id: livePanel
+                    y: history.spacing
+                    width: parent.width
+                    height: liveBody.implicitHeight + 22
+                    cut: theme.radius
+                    color: theme.surface
+                    borderColor: theme.accent
+                    MessageBody {
+                        id: liveBody
+                        x: 11
+                        y: 11
+                        width: parent.width - 22
+                        sourceText: window.liveText
+                        sender: "Kore"
+                        colors: theme
+                    }
+                }
+            }
             delegate: NeonPanel {
                 id: messageRow
                 required property string author
@@ -1204,6 +1330,16 @@ Window {
                             sourceDialog.address = address
                             sourceDialog.open()
                         }
+                    }
+                    Label {
+                        objectName: "consulted"
+                        width: parent.width
+                        visible: messageRow.author === "Kore" && text !== ""
+                        text: window.consultedSources[messageRow.turnId]
+                            ? "Consultó y envió a la API: " + window.consultedSources[messageRow.turnId] : ""
+                        color: theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
                     }
                     Label {
                         width: parent.width
@@ -1316,10 +1452,26 @@ Window {
                         }
                     }
                     NeonButton { text: "Limpiar"; enabled: !busy && messages.count > 0; Accessible.name: "Limpiar conversación"; onClicked: clearConversation() }
+                    NeonButton {
+                        // kored only stops the wait for the API: a running action is never interrupted.
+                        visible: pending && !window.useMock
+                        text: "Detener"
+                        Accessible.name: "Detener la respuesta"
+                        onClicked: cli.stop(sessionId, pendingRequestId)
+                    }
                     NeonButton { text: pending ? "Enviando…" : "Enviar"; enabled: !busy && composer.text.trim() !== ""; Accessible.name: "Enviar mensaje"; onClicked: sendMessage() }
                 }
             }
         }
+    }
+
+    WhatsappReply {
+        id: replyPanel
+        anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+        width: Math.min(window.replyWidth, window.width)
+        colors: theme
+        mayFocus: !window.dialogOpen && !approvalDialog.visible && !actionsMenu.visible
+        onShownChanged: if (!shown) composer.forceActiveFocus()
     }
 
     Timer {
@@ -1576,7 +1728,7 @@ Window {
                 transport().saveSpeech(audioForm.modelName.trim(),
                     audioForm.endpoint.trim(), audioForm.apiKey.trim(), audioForm.output)
             } else if (editingPermissions) {
-                transport().savePermissions(sudoOnlyBox.checked)
+                transport().savePermissions(sudoOnlyBox.checked, toolForm.values)
             } else if (editingMail) {
                 transport().saveMail(mailForm.address.trim(), mailForm.password, mailForm.notify)
             } else if (editingInitiative) {
@@ -1692,6 +1844,11 @@ Window {
                         textFormat: Text.PlainText
                         color: sudoOnlyBox.checked ? theme.danger : theme.muted
                         wrapMode: Text.Wrap
+                    }
+                    ToolSettingsForm {
+                        id: toolForm
+                        Layout.fillWidth: true
+                        colors: theme
                     }
                 }
                 MailSettingsForm {
@@ -2004,7 +2161,7 @@ Window {
     AsciiIntro {
         id: intro
         // What needs the user now is never covered.
-        readonly property bool interrupted: window.dialogOpen || !!window.approvalToken || window.pending
+        readonly property bool interrupted: window.dialogOpen || !!window.approvalToken || window.pending || replyPanel.shown
         onInterruptedChanged: if (interrupted) skip()
         anchors.fill: parent
         colors: theme

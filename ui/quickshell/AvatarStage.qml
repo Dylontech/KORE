@@ -7,6 +7,7 @@ Item {
     id: stage
     required property Theme colors
     property string mood: "idle"
+    property string emotion: "neutral"  // "happy", "surprised", "sad", "doubtful". Only for avatars that declare it.
     property bool running: true
     property bool clear: false  // Nothing is drawn over the avatar. Only for avatars that declare it.
     property var mouth: ({vowel: "", level: 0})
@@ -46,6 +47,7 @@ Item {
     Binding { target: loader.item; when: !!loader.item; property: "mood"; value: stage.mood }
     Binding { target: loader.item; when: !!loader.item; property: "running"; value: stage.running }
     Binding { target: loader.item; when: !!loader.item; property: "mouth"; value: stage.mouth }
+    Binding { target: loader.item; when: loader.item?.emotion !== undefined; property: "emotion"; value: stage.emotion }
     Binding { target: loader.item; when: loader.item?.clear !== undefined; property: "clear"; value: stage.clear }
     Binding { target: loader.item; when: loader.item?.room !== undefined; property: "room"; value: stage.room }
     Binding { target: loader.item; when: loader.item?.spot !== undefined; property: "spot"; value: stage.spot }

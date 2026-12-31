@@ -32,6 +32,7 @@ Después abre el panel con `~/.local/bin/kore-panel` y configura tu API en **⚙
 | `--voice` | «Oye Kore» y permisos por voz | PipeWire, `curl` y `unzip` |
 | `--tts` | [Respuestas en voz alta](#kore-responde-en-voz-alta) | PipeWire y `curl` |
 | `--whatsapp` | Puente de [WhatsApp](#whatsapp); lee antes su riesgo | Node 22.13 o posterior, `npm` y `qrencode` |
+| `--chrome` | [Controlar las páginas](#controlar-las-páginas) de Chrome | Google Chrome 121 o posterior; la extensión se carga a mano |
 | `--all` | Todo lo anterior | |
 
 Puedes repetir el instalador para añadir opciones. Fuera de la carpeta del proyecto solo crea el servicio
@@ -63,10 +64,26 @@ ejecuta `~/.local/bin/kore-panel --greet` con el chat vacío. Si instalaste Kore
 - **Avatar 3D:** Kore respira, gesticula con las manos y mueve los labios con su voz, también en el avatar 2D. Elige entre
   3D y 2D en **⚙ → Estilo**. El modelo no se distribuye con el proyecto: sin él verás el 2D.
   [Cómo añadirlo y cuánto consume](ui/quickshell/README.md#avatar).
+- **Respuestas al momento:** el texto aparece mientras la API lo escribe, y si contestas por voz Kore empieza a hablar con la primera frase, sin
+  esperar el resto.
+- **Emociones:** la API elige con qué cara dice Kore cada respuesta: alegría, sorpresa, pena o duda. El avatar 3D la muestra en la cara, la cabeza y
+  las manos, también mientras habla.
 - **Vista ancha:** en **⚙ → Estilo → Vista** puedes poner a Kore a la derecha y el chat a la izquierda.
 - **Habitación:** el botón **⛶** abre la habitación de Kore en pantalla completa, con clóset, librero, escritorio y cama.
   Cada zona [hace algo distinto](ui/quickshell/README.md#habitación): tus juegos instalados en el librero, recuerdos, figuras por conseguir, pendientes, rutinas, alarmas
   y un modo de descanso. Los muebles tienen texturas con relieve y sombras de contacto. Sal con **Esc**.
+- **Ropa:** elige el atuendo de Kore en el clóset de su habitación. Se guarda y se ve también en el panel. Necesita el avatar 3D y
+  [un modelo con atuendos](ui/quickshell/README.md#habitación).
+- **[Consultas al responder](#consultas-al-responder):** Kore puede mirar tus recordatorios, recuerdos, rutinas y ventanas para contestar, y combinar
+  varias consultas. Viene desactivado y eliges cada fuente en **⚙ → Permisos**.
+- **[Tareas de varios pasos](#tareas-de-varios-pasos):** Kore encadena programas, ventanas, rutinas, archivos y comandos en una sola petición, y usa
+  el resultado de cada paso para el siguiente. Viene desactivado y mantiene los permisos.
+- **[Controlar las páginas](#controlar-las-páginas):** con la extensión de Chrome, «pon Dark en Netflix» lo reproduce, y puedes pausar, adelantar,
+  pulsar botones, escribir, desplazarte y manejar pestañas.
+- **[Sitios web y cuentas de Chrome](#abrir-sitios-web):** «abre Netflix», «busca lofi en YouTube» o «abre Gmail con la cuenta farmacia»,
+  sin extensión y sin pasar por «¿Quién usa Chrome?».
+- **Chat de WhatsApp al lado de Kore:** **Abrir** ya no crea otra ventana: el chat se despliega a la derecha de Kore, en su panel.
+- **Detener:** mientras Kore piensa, el botón **Detener** corta la espera. No interrumpe una acción que ya autorizaste.
 - **Menú de acciones:** el botón **+** sustituye a **Web**. Reúne búsquedas, programas, comandos, recordatorios, recuerdos,
   WhatsApp, correo y archivos. Los permisos no cambian.
 - **Animación de entrada:** al abrir el panel, una lluvia de caracteres forma una K. Se salta con un clic, con **Esc** o al escribir.
@@ -122,6 +139,7 @@ python3 -m venv .venv
 .venv/bin/python -m pytest -q tests/backend
 .venv/bin/python -m pytest -q tests/frontend  # Requiere Quickshell.
 (cd integrations/whatsapp && node --test)
+.venv/bin/python -m pytest -q tests/chrome  # Requiere Chrome for Testing; indica otro con KORE_TEST_CHROME.
 ```
 
 ## Ejecutar con fake
@@ -216,6 +234,12 @@ vacía conserva la anterior solo para el mismo modelo y URL. Para desactivar el 
 y borrar la clave, vacía los campos y guarda. También se admiten `KORE_STT_URL`,
 `KORE_STT_MODEL` y `KORE_STT_API_KEY` hasta el primer guardado de voz en el panel.
 
+### Baja el audio mientras te escucha
+
+Al decir «Oye Kore» o pulsar **🎙**, Kore baja la música, los videos y los juegos al 30 % de su volumen para oírte mejor. Lo devuelve cuando
+terminas de hablar, cancelas o apagas el micrófono. Cambia el volumen de cada programa y no el general, y respeta el que muevas tú mientras
+tanto. Necesita `pw-dump` y `wpctl`; si faltan, el dictado funciona igual.
+
 ### Kore responde en voz alta
 
 Kore puede leer sus respuestas con [Piper](https://github.com/OHF-Voice/piper1-gpl), que
@@ -226,6 +250,8 @@ genera la voz en tu equipo: ni el texto ni el audio salen a internet para hablar
 - Solo contesta en voz alta a lo que dictas. Lo escrito se responde por escrito.
 - Lee el principio de la respuesta, hasta unos 400 caracteres, sin código, tablas ni enlaces.
   El texto completo queda en el chat.
+- Empieza con la primera frase completa, mientras la API escribe las demás. Si la respuesta se interrumpe o pulsas **Detener**, se calla.
+  Antes de consultar tus datos puede decir algo como «déjame ver»; lo que venga después sigue la regla de los datos privados.
 - Mientras habla, el micrófono queda en pausa para que no se active ni apruebe permisos con su
   propia voz. No puedes interrumpirla hablando: pulsa **Callar**, envía otro mensaje u oculta el panel.
 - No lee correos, recordatorios ni resultados de comandos, salvo que marques esa opción.
@@ -323,9 +349,47 @@ no cambia el proveedor ni las políticas de retención de una API externa.
 Selecciona el proveedor en el panel. **Todas las conversaciones** se envían a esa API sin
 pedir permiso cada vez, y las solicitudes de archivos, código, cambios del sistema o tareas complejas van a la
 API avanzada si configuraste una. Con el mensaje van los recuerdos relacionados, si no lo
-desactivas en [Memoria](#memoria). No incluyas secretos. Kore sí pide autorización antes
+desactivas en [Memoria](#memoria), y lo que Kore consulte si activas las [consultas al responder](#consultas-al-responder) o las [tareas de varios pasos](#tareas-de-varios-pasos). No incluyas secretos. Kore sí pide autorización antes
 de cambiar archivos, abrir aplicaciones, cerrar o mover ventanas, ejecutar comandos o guardar
 rutinas, salvo que actives el modo siguiente.
+
+### Consultas al responder
+
+En **⚙ → Permisos** eliges qué puede consultar Kore por su cuenta para contestar en el chat. Todo viene desactivado.
+
+| Fuente | Qué recibe tu API de chat si la consulta |
+|---|---|
+| Recordatorios y alarmas | Los pendientes, con su fecha y repetición. |
+| Recuerdos | Los que coinciden con lo que busca, o los más recientes. Necesita también **Enviar a la API los relacionados**, en [Memoria](#memoria). |
+| Rutinas | Sus nombres y pasos. |
+| Ventanas abiertas | Programa, título y escritorio. **Los títulos pueden incluir datos privados**, como el asunto de un correo o el nombre de un archivo. |
+
+- **Solo lee.** No abre, cambia ni envía nada. Para actuar están las [tareas de varios pasos](#tareas-de-varios-pasos).
+- **Tiene límites:** cuatro peticiones a la API (diez en una tarea) y ocho consultas por mensaje, con 6000 caracteres por consulta.
+- **Lo ves:** debajo de la respuesta aparece qué consultó. Esas respuestas solo se leen en voz alta si permites leer datos privados.
+- **Al desactivar una fuente**, las respuestas que la usaron dejan de enviarse como contexto, también en los chats guardados. Lo que la API
+  ya recibió no se puede retirar.
+
+El modelo debe admitir herramientas (*function calling*). Si la API rechaza la petición, Kore repite el mensaje sin ellas. No se
+usan en las órdenes que Kore reconoce por sí misma, en las búsquedas web ni en lo que va a una API avanzada distinta de la del chat. El correo y
+WhatsApp no se pueden consultar así. Los ajustes se guardan en `$XDG_CONFIG_HOME/kore/tools.toml`; si no se puede leer, no se consulta nada.
+
+### Tareas de varios pasos
+
+Marca **Hacer tareas de varios pasos** en **⚙ → Permisos** para pedir cosas como «abre kitty, pásala al escritorio 2 y baja el volumen».
+Kore puede abrir programas, cerrar y mover ventanas, [controlar el equipo](#controlar-el-equipo-y-end-4), ejecutar tus rutinas, cambiar archivos y ejecutar comandos, hasta seis acciones por
+petición. No puede enviar mensajes, leer correo, crear recordatorios ni guardar rutinas de esta forma.
+
+- **Permisos:** cada paso pide autorización por separado e indica qué se hizo antes. Si cancelas uno, la tarea termina ahí.
+- **Con «solo para sudo»**, los pasos se ejecutan sin preguntar. Pero si el modelo ya leyó títulos de ventanas o la salida de un comando, Kore
+  vuelve a pedir permiso para comandos y archivos: ese texto puede ser de otra persona y contener órdenes.
+- **Qué sale de tu equipo:** el resultado de cada paso y **la salida de los comandos**, hasta 4000 caracteres, van a la API que hace la tarea.
+  Es la avanzada para archivos, código y sistema, si configuraste una, y la del chat para lo demás.
+- **Al terminar**, la respuesta incluye la lista de pasos realizados, tomada de su resultado y no de lo que diga el modelo.
+- **Si algo falla o pulsas Detener**, los pasos hechos no se deshacen ni se repiten al reintentar.
+
+Las órdenes sencillas, como «abre Steam», se siguen resolviendo en tu equipo sin usar la API. Por voz, una frase que empiece por «abre» y
+combine otra cosa todavía puede hacer que Kore pregunte a qué aplicación te refieres.
 
 ### Pedir autorización solo para sudo
 
@@ -338,10 +402,31 @@ Un comando sin sudo puede borrar tus archivos personales: el modelo tiene la ins
 preguntar antes de algo difícil de revertir que no pediste, pero eso no es una garantía.
 Se guarda en `$XDG_CONFIG_HOME/kore/permissions.toml`; si no se puede leer, Kore vuelve a preguntar siempre.
 
+### Controlar el equipo y end-4
+
+Kore reconoce estas órdenes en tu equipo, por texto o por voz, sin usar la API. También funcionan sin internet.
+
+| Qué | Ejemplos | Usa |
+|---|---|---|
+| Volumen | «sube el volumen», «bájale un poco», «volumen al 40», «silencia», «silencia el micrófono», «¿cuánto volumen hay?» | `wpctl` |
+| Música | «pausa la música», «pon música», «cambia la canción», «canción anterior», «¿qué canción está sonando?» | `playerctl` |
+| Brillo y luz | «sube el brillo», «brillo al 60», «activa la luz nocturna» | `brightnessctl`, `hyprsunset` |
+| Wifi | «apaga el wifi», «¿qué redes hay?», «¿a qué red estoy conectado?», «conéctate a la red Casa» | `nmcli` |
+| Bluetooth | «enciende el bluetooth», «conecta WH-1000XM4 por bluetooth», «desconecta WH-1000XM4 del bluetooth» | `bluetoothctl` |
+| end-4 | «abre el panel derecho», «abre el buscador», «cierra la barra», «abre el menú de sesión», «pon el modo oscuro», «haz una captura», «bloquea la pantalla» | `qs -c ii ipc` |
+
+- **Permisos:** cada cambio pide autorización, salvo con [solo para sudo](#pedir-autorización-solo-para-sudo). Las preguntas solo leen y no la piden.
+- **Rutinas:** sirven como pasos: «guarda rutina estudio: volumen al 20; activa la luz nocturna; abre la terminal».
+- **Redes nuevas:** Kore solo se conecta a redes guardadas y a dispositivos ya emparejados. La primera vez usa el panel derecho de end-4: así
+  la contraseña del wifi no pasa por el chat.
+- **Música:** actúa sobre el reproductor que está sonando. No busca ni elige canciones por su nombre.
+- **Brillo:** cambia la pantalla integrada, no los monitores externos. La barra de end-4 no se entera del cambio, así que sus teclas de brillo
+  parten del último valor que ella puso.
+
 ### Comandos del sistema
 
-Pide el cambio con tus palabras: «sube el volumen al 60 %», «apaga el bluetooth», «ejecuta el
-comando df -h» o «actualiza el sistema». La API avanzada propone un comando de bash.
+Para lo demás, pide el cambio con tus palabras: «ejecuta el comando df -h» o
+«actualiza el sistema». La API avanzada propone un comando de bash.
 
 - Los comandos sin sudo se ejecutan con `no_new_privs`: aunque Kore no detecte un `sudo`
   oculto, el kernel impide que obtenga permisos de administrador por esa vía. Algunos servicios
@@ -349,7 +434,7 @@ comando df -h» o «actualiza el sistema». La API avanzada propone un comando d
 - Con sudo, tras aprobar el comando, `pkexec` pide la contraseña en el diálogo del escritorio.
   Kore no la recibe. Necesitas un agente polkit activo (end-4 incluye uno).
 - No hay terminal interactiva. La respuesta muestra el código de salida y el final de la salida,
-  que no se envía a la API. Si tarda más de 45 s, sigue en segundo plano y Kore indica dónde queda su registro.
+  que no se envía a la API salvo en una [tarea de varios pasos](#tareas-de-varios-pasos). Si tarda más de 45 s, sigue en segundo plano y Kore indica dónde queda su registro.
 
 ### Buscar en internet
 
@@ -403,7 +488,7 @@ También sirve para WhatsApp: «manda mensaje a mi hermana que ya llegué» busc
 se llame «Mi hermana» tiene prioridad, y si hay varias personas posibles Kore pregunta. La confirmación
 muestra siempre el nombre.
 
-**Qué sale de tu equipo.** Con cada mensaje, tu API de chat recibe como máximo ocho recuerdos: los que comparten palabras
+**Qué sale de tu equipo.** Con cada mensaje, tu API de chat recibe como máximo ocho recuerdos, sin contar los que [consulte por su cuenta](#consultas-al-responder) si lo activas: los que comparten palabras
 con él y los de las personas o proyectos a los que llevan. Si preguntas con otras palabras, puede que Kore no los encuentre.
 El panel indica cuáles se enviaron. Desmarca **Enviar a la API los relacionados** para no enviar ninguno. No se añaden
 a las búsquedas web, a los resúmenes de correo y WhatsApp ni a los mensajes que van a la API avanzada. Si esa API es la misma del
@@ -524,7 +609,8 @@ mensajes, o 1 minuto desde el primero, muestra el total. Si ya leíste o contest
 o retira la notificación. WhatsApp solo informa de mensajes leídos, no de chats abiertos, así que un aviso puede adelantarse
 si esa señal tarda más de 5 s.
 
-**Ventana de respuesta:** pulsa **Abrir** en la notificación. Muestra los últimos 30 mensajes de esa persona, con fotos,
+**Chat al lado de Kore:** pulsa **Abrir** en la notificación. Se despliega a la derecha de Kore, también en pantalla completa,
+y se cierra con **✕**, **Esc** o al ocultar el panel; lo que no enviaste queda como borrador. Si la ventana no puede crecer, tapa a Kore mientras está abierto. Muestra los últimos 30 mensajes de esa persona, con fotos,
 stickers, audios y videos, y un cuadro para responder. Ahí **Enviar** o Enter envían sin otro permiso, solo a ese chat;
 Mayús+Enter salta de línea. Necesita el panel de Kore en ejecución. Lo que llegó antes de esta versión puede verse solo como
 «[foto]». Los documentos, los stickers de tipo Lottie y lo que se ve una sola vez se abren en el teléfono.
@@ -553,8 +639,8 @@ como leído. Los mensajes se guardan sin cifrar en `~/.local/share/kore/whatsapp
 200 por chat; las credenciales, en `~/.local/share/kore/whatsapp/`. Quien copie esa carpeta puede usar tu cuenta: no la
 incluyas en copias de seguridad compartidas. El contenido de un mensaje no ejecuta acciones ni pasa a mensajes
 posteriores. Si consultas WhatsApp en un chat guardado, la respuesta queda en su historial local. Las fotos
-y los stickers se descargan solo al verlos en la ventana; los audios y videos, al pulsarlos o pedirlos. Se guardan en
-`$XDG_RUNTIME_DIR/kore/` y se borran al cerrarla. **Desvincular** cierra la sesión y borra las credenciales y los mensajes de este equipo.
+y los stickers se descargan solo al verlos en el chat; los audios y videos, al pulsarlos o pedirlos. Se guardan en
+`$XDG_RUNTIME_DIR/kore/` y se borran al cerrarlo. **Desvincular** cierra la sesión y borra las credenciales y los mensajes de este equipo.
 
 El puente se ejecuta con el modelo de permisos de Node: solo accede a su código y a sus credenciales, no puede
 iniciar programas y no recibe tus claves. Al actualizar Baileys, revisa sus avisos de seguridad y comprueba que
@@ -586,11 +672,57 @@ pedir una ventana nueva. Si la aplicación controla sus propias instancias, como
 el aviso indica que podría reutilizar la existente. Si se indica `WAYLAND_DISPLAY`,
 Kore comprueba el socket antes de abrir; si falta, reinicia el servicio en la sesión actual.
 
+### Abrir sitios web
+
+Para abrir y buscar no hace falta ninguna extensión. Kore abre el navegador con la dirección y, en Chrome, con la cuenta que corresponda:
+
+- `abre Netflix`, `abre YouTube y Gmail`, `abre github.com` o `abre Netflix en el escritorio 4`.
+- `busca lofi en YouTube`, `pon Dark en Netflix` o `busca gatos en el navegador`: abre los resultados. Con [la extensión](#controlar-las-páginas), «pon» reproduce el primero en YouTube y Netflix.
+- `abre Netflix con la cuenta farmacia`: basta una palabra del nombre de la cuenta o de su correo.
+- `usa la cuenta farmacia para Netflix`, `usa la cuenta farmacia por defecto` o `mis cuentas de Chrome`.
+
+Si no dices otra, usa la cuenta principal de Chrome, también con `abre Chrome`. Si hay un programa instalado con ese nombre, como
+Spotify, abre el programa; para la web añade «en el navegador». «Busca … en Google» y «busca … en internet» siguen
+respondiéndose en el chat. Los sitios conocidos están en `src/kore/browser.py`; para los demás, di su dirección.
+Las cuentas solo se pueden elegir en Chrome. Sin Chrome se usa otro navegador instalado: Chromium, Brave o Firefox.
+
+Piden el mismo permiso que abrir un programa y sirven como pasos de una rutina. Kore lee de Chrome solo los nombres y correos de
+las cuentas, sin enviarlos a ninguna API, y guarda tu elección en `~/.config/kore/browser.json`.
+
+### Controlar las páginas
+
+Necesita la extensión de Kore, que está en esta carpeta y no en la tienda de Chrome:
+
+1. Ejecuta `./install.sh --chrome`.
+2. En Chrome abre `chrome://extensions` y activa **Modo de desarrollador**.
+3. Pulsa **Cargar descomprimida** y elige `integrations/chrome/extension`. Repite los pasos 2 y 3 en cada cuenta de Chrome donde la quieras.
+
+| Para | Ejemplos |
+|---|---|
+| Ver algo | «pon Dark en Netflix», «pon lofi en YouTube», «abre el segundo video» |
+| Video | «pausa el video», «continúa la película», «adelanta 30 segundos», «regresa 2 minutos», «salta la intro», «siguiente capítulo» |
+| Página | «haz clic en Iniciar sesión», «pulsa el botón Aceptar», «elige el perfil Ana», «baja en la página», «ve al final», «vuelve atrás», «recarga la página» |
+| Escribir | «busca zapatos en esta página», «escribe hola en la página» |
+| Pestañas | «cierra Netflix», «cierra la pestaña», «cambia a la pestaña de GitHub», «siguiente pestaña», «abre una pestaña nueva», «reabre la pestaña», «silencia la pestaña» |
+
+Kore actúa en la última ventana de Chrome que usaste. Busca los videos y las pestañas que nombras también en las demás cuentas con la extensión.
+
+- **Permisos:** piden el mismo permiso que los demás cambios. Con «solo para sudo» no preguntan, salvo los botones que parecen comprar, pagar,
+  enviar, publicar, borrar o aceptar algo: esos muestran siempre el texto real del botón y la página. La lista de palabras no cubre todos los casos.
+- **Escribir** no envía nada, salvo en un buscador, y nunca usa campos de contraseña ni de tarjeta.
+- **Privacidad:** la extensión puede leer y cambiar las páginas `http` y `https`, pero solo actúa cuando se lo pides y no guarda ni envía su contenido.
+  Habla con Kore por un programa local que solo ella puede iniciar, sin abrir puertos. Los títulos y textos de botones no llegan a ninguna API.
+- **Límites:** no funciona en páginas internas de Chrome, su tienda ni los visores de PDF, y no pone los videos en pantalla completa. Netflix y YouTube
+  cambian a menudo y algo puede dejar de funcionar. Si Chrome bloquea la reproducción automática, haz clic una vez en la página.
+- **Al actualizar Kore,** pulsa ↻ en su tarjeta de `chrome://extensions`.
+
+
 ### Hyprland y rutinas con permiso persistente
 
 En el panel real puedes enviar, por ejemplo:
 
 - `ve al escritorio 2` o `enfoca el monitor DP-1`.
+- `abre kitty en el escritorio 4` o `abre kitty y Chrome en el monitor DP-1`: va ahí y luego los abre.
 - `mueve el workspace 2 al monitor DP-1`.
 - `mueve la ventana de kitty al escritorio 2` o `mueve la ventana de kitty al monitor DP-1`.
 - `mueve Chrome y kitty al escritorio 3` o `manda esta ventana al escritorio 4`.

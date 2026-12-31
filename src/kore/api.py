@@ -1,11 +1,12 @@
 import asyncio
+import json
 import secrets
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import deadlines, games, mail, memory, personality, room, whatsapp
 from .catalog import AppError
@@ -13,6 +14,7 @@ from .config import (
     SpeechOutput,
     SpeechSettings,
     Suggestions,
+    ToolSources,
     api_key_for,
     credential_key,
     default_endpoint,
@@ -20,11 +22,13 @@ from .config import (
     load_permissions,
     load_speech_output,
     load_speech_settings,
+    load_tool_sources,
     save_memory_sharing,
     save_permissions,
     save_settings,
     save_speech_output,
     save_speech_settings,
+    save_tool_sources,
 )
 from .contracts import (
     ChatRequest,
@@ -47,6 +51,8 @@ from .contracts import (
     SpeechOutputSettings,
     SpeechResponse,
     SpeechUpdate,
+    StopRequest,
+    ToolSettings,
     WhatsAppChat,
     WhatsAppMedia,
     WhatsAppResponse,
@@ -55,6 +61,12 @@ from .contracts import (
 from .core import Approval, ConversationStore
 from .providers import ProviderError
 from .stt import DEEPSEEK_ASR_ENDPOINT, MAX_BYTES, SpeechAPI
+
+
+def error_body(code: str, message: str) -> dict:
+    return {"ok": False, "request_id": None, "error": {
+        "code": code, "message": message, "retryable": code in {"busy", "provider_unavailable", "timeout"},
+    }}
 
 
 def create_app(provider) -> FastAPI:
@@ -91,13 +103,15 @@ def create_app(provider) -> FastAPI:
                               api_key_set=bool(speech.api_key),
                               output=SpeechOutputSettings(**asdict(speech_output)))
 
-    def spoken_volume(request: ChatRequest) -> float | None:
-        if (request.source != "voice" or not speech_output.enabled
-                or store.silent(request.session_id, request.request_id)):
-            return None
-        if store.private(request.session_id, request.request_id) and not speech_output.read_private:
+    def volume(request: ChatRequest, private: bool) -> float | None:
+        if request.source != "voice" or not speech_output.enabled or (private and not speech_output.read_private):
             return None
         return speech_output.volume
+
+    def spoken_volume(request: ChatRequest) -> float | None:
+        if store.silent(request.session_id, request.request_id):
+            return None
+        return volume(request, store.private(request.session_id, request.request_id))
 
     async def public_mail() -> MailResponse:
         try:
@@ -142,6 +156,7 @@ def create_app(provider) -> FastAPI:
         return SettingsResponse(
             speech=public_speech(),
             sudo_only=store.sudo_only,
+            tools=ToolSettings(**asdict(load_tool_sources())),
             mail=await public_mail(),
             whatsapp=await public_whatsapp(),
             initiative=InitiativeSettings(**asdict(store.assistant.initiative.settings)),
@@ -198,6 +213,8 @@ def create_app(provider) -> FastAPI:
     @app.put("/v1/permissions", response_model=SettingsResponse)
     async def update_permissions(request: PermissionsUpdate):
         try:
+            if request.tools:
+                save_tool_sources(ToolSources(**request.tools.model_dump()))
             save_permissions(request.sudo_only)
         except OSError as exc:
             raise HTTPException(500, {"code": "save_failed", "message": "No pude guardar los permisos.", "retryable": True}) from exc
@@ -383,6 +400,8 @@ def create_app(provider) -> FastAPI:
                 raise ProviderError("app_error", str(exc)) from exc
         return {"ok": True, "resting": initiative.resting(), **await asyncio.to_thread(room.state)}
 
+    working = set()  # A request goes on without its client: an approved action is never cut short.
+
     @app.post("/v1/chat", response_model=ChatResponse)
     async def chat(request: ChatRequest):
         message = request.message.strip()
@@ -390,11 +409,42 @@ def create_app(provider) -> FastAPI:
             raise HTTPException(status_code=422, detail={"code": "invalid_request", "message": "El mensaje no puede estar vacío.", "retryable": False})
         if request.external_approved:
             raise ProviderError("approval_invalid", "Actualiza el cliente: se requiere un permiso con token.")
+        if not request.stream:
+            return await respond(request, message)
+        lines = asyncio.Queue()
+
+        def on_event(event: dict) -> None:
+            private = event.pop("private")
+            if event["event"] == "text":
+                event["speak_volume"] = volume(request, private)
+            lines.put_nowait((False, json.dumps(event, ensure_ascii=False)))
+
+        async def work():
+            last = error_body("internal_error", "Kore tuvo un error interno. Revisa el registro del servicio.")
+            try:
+                last = (await respond(request, message, on_event)).model_dump(mode="json")
+            except ProviderError as exc:
+                last = error_body(exc.code, exc.message)
+            finally:
+                lines.put_nowait((True, json.dumps(last, ensure_ascii=False)))
+
+        async def follow():
+            done = False
+            while not done:
+                done, line = await lines.get()
+                yield line + "\n"
+
+        task = asyncio.create_task(work())
+        working.add(task)
+        task.add_done_callback(working.discard)
+        return StreamingResponse(follow(), media_type="application/x-ndjson")
+
+    async def respond(request: ChatRequest, message: str, on_event=None) -> ChatResponse:
         result = await store.chat(
             request.session_id, request.request_id, message, voice=request.source == "voice",
             approval_id=request.approval_id, decision=request.decision, resume_after=request.resume_after,
             desktop_session=request.desktop_session,
-            question_id=request.question_id, answer=request.answer,
+            question_id=request.question_id, answer=request.answer, on_event=on_event,
         )
         if isinstance(result, Approval):
             reason, scope = result.describe()
@@ -408,7 +458,12 @@ def create_app(provider) -> FastAPI:
         return ChatResponse(session_id=request.session_id, request_id=request.request_id, reply=reply, provider=source, emotion=emotion,
                             question=store.question(request.session_id, request.request_id),
                             memories=store.memories(request.session_id, request.request_id),
+                            consulted=store.consulted(request.session_id, request.request_id),
                             speak_volume=spoken_volume(request))
+
+    @app.post("/v1/stop")
+    async def stop(request: StopRequest):
+        return {"ok": True, "stopped": store.stop(request.session_id, request.request_id)}
 
     @app.post("/v1/clear", response_model=ClearResponse)
     async def clear(request: ClearRequest):
@@ -420,14 +475,11 @@ def create_app(provider) -> FastAPI:
         status = {
             "voice_disabled": 403, "app_error": 409, "approval_invalid": 409, "file_error": 409, "busy": 409,
             "reminder_error": 409, "mail_error": 409, "initiative_error": 409, "whatsapp_error": 409, "memory_error": 409,
-            "request_conflict": 409, "model_missing": 503, "provider_unavailable": 503,
+            "request_conflict": 409, "cancelled": 409, "model_missing": 503, "provider_unavailable": 503,
             "timeout": 504, "invalid_response": 502, "external_not_configured": 503,
             "external_auth": 502, "chat_missing": 404, "invalid_request": 422,
         }.get(exc.code, 500)
-        return JSONResponse(status_code=status, content={"ok": False, "request_id": None, "error": {
-            "code": exc.code, "message": exc.message,
-            "retryable": exc.code in {"busy", "provider_unavailable", "timeout"},
-        }})
+        return JSONResponse(status_code=status, content=error_body(exc.code, exc.message))
 
     @app.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException):

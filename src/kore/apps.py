@@ -4,15 +4,18 @@ import json
 import os
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from . import browser
 from .catalog import AppCatalog, AppEntry, AppError, identity, normalize
 from .config import write_private
 from .desktop import launch_environment
 from .speech_aliases import SPEECH_ALIASES
 
 MAX_LAUNCHES = 8
+_ANYWHERE = browser.Choice()
+_CHROME = "/usr/bin/google-chrome-stable"
 # Only system launchers, not .desktop files a chat request can create in HOME.
 _DIRECTORIES = (Path("/usr/share/applications"), Path("/usr/local/share/applications"))
 _ALIASES = {
@@ -25,6 +28,7 @@ _ALIASES = {
     "calculadora": ("org.kde.kcalc", "org.gnome.Calculator"),
     "chrome": ("google-chrome", "com.google.Chrome"),
     "brave": ("brave-browser", "brave-origin-nightly"),
+    "navegador": tuple(key for ids in browser.BROWSERS.values() for key, _ in ids),
 }
 # Only fixed executable/argument pairs, selected by the installed desktop ID.
 _NEW_WINDOWS = {
@@ -101,6 +105,26 @@ class Launch:
         except (OSError, subprocess.CalledProcessError) as exc:
             raise AppError(f"No se pudo iniciar {self.name}. Revisa el lanzador y la sesión gráfica.") from exc
         return f"Envié al escritorio la solicitud de abrir {self.name}."
+
+
+@dataclass(frozen=True)
+class SiteLaunch(Launch):
+    """A web page in an installed browser."""
+    site: browser.Site
+    account: str = ""  # As the user said it.
+    profile: str = ""
+    play: bool = False
+
+    def describe(self) -> tuple[str, str]:
+        where = self.desktop.stem + (f" · cuenta «{self.profile}»" if self.profile else "")
+        return f"¿Autorizas abrir {self.name}?", f"Abrir {self.site.url}" + (" y reproducir el primer resultado" if self.play else "") + f"\n\nNavegador: {where}"
+
+    def apply(self, *, session_environment: dict[str, str] | None = None) -> str:
+        from . import pages  # It needs the modules that import this one.
+        super().apply(session_environment=session_environment)
+        if self.play and (played := pages.play_first(self.site.url)):
+            return played
+        return f"Abriendo {self.name}" + (f" con la cuenta «{self.profile}»." if self.profile else ".")
 
 
 @dataclass(frozen=True)
@@ -217,11 +241,59 @@ def _resolve(
     )
 
 
-def launch_for(app: AppEntry, new_window: bool = False) -> Launch:
+def launch_site(catalog: AppCatalog, site: browser.Site, choice: browser.Choice = _ANYWHERE,
+                new_window: bool = False) -> SiteLaunch:
+    options = [choice.browser] if choice.browser else browser.BROWSERS
+    app, program = next(((catalog.entries[key], program) for name in options for key, program in browser.BROWSERS[name]
+                         if key in catalog.entries and os.access(program, os.X_OK)), (None, ""))
+    if app is None:
+        raise AppError(f"No encontré {choice.browser.capitalize() or 'un navegador'} para abrir {site.label}.")
+    profile = None
+    if program == _CHROME:
+        profile = browser.profile_for(choice.account, site.label)
+    elif choice.account:
+        raise AppError("Solo puedo elegir la cuenta en Chrome.")
+    command = (program, *([f"--profile-directory={profile.folder}"] if profile else []),
+               *(["--new-window"] if new_window else []), site.url)
+    return SiteLaunch(site.label, app.desktop, app.identity, new_window, command, site, choice.account,
+                      profile.name if profile else "", choice.play and site.label.split(":")[0] in browser.PLAYABLE)
+
+
+def open_site(label: str, search: str = "", account: str = "") -> SiteLaunch:
+    """For the API: only a site of the list."""
+    site = next((site for site in browser.SITES.values() if site.label == label), None)
+    if site is None:
+        raise AppError("No conozco ese sitio.")
+    return launch_site(system_catalog(), site.find(search) if search.strip() else site, browser.Choice(account))
+
+
+async def parse_site_search(message: str) -> SiteLaunch | None:
+    if not (found := browser.parse_search(message)):
+        return None
+    return launch_site(await asyncio.to_thread(system_catalog), *found)
+
+
+def launch_for(app: AppEntry, new_window: bool = False, account: str = "") -> Launch:
     command = _NEW_WINDOWS.get(app.desktop.stem) if new_window else None
+    # Without an account, Chrome stops at «¿Quién usa Chrome?».
+    if app.desktop.stem in {key for key, _ in browser.BROWSERS["chrome"]} and os.access(_CHROME, os.X_OK):
+        if profile := browser.profile_for(account):
+            command = (*(command or (_CHROME,)), f"--profile-directory={profile.folder}")
+    elif account:
+        raise AppError("Solo puedo elegir la cuenta en Chrome.")
     if not command or not os.access(command[0], os.X_OK):
         command = ("/usr/bin/gio", "launch", str(app.desktop))
     return Launch(app.name, app.desktop, app.identity, new_window, command)
+
+
+def launch_named(names: list[str]) -> Launch | LaunchGroup:
+    """Applications by the names of the menu. An unknown or ambiguous one opens nothing."""
+    if not 1 <= len(names) <= MAX_LAUNCHES:
+        raise AppError(f"Puedes abrir de 1 a {MAX_LAUNCHES} aplicaciones por solicitud.")
+    catalog = system_catalog()
+    found = {app.desktop: app for app in (_resolve(catalog, normalize(name), voice=False) for name in names)}
+    launches = tuple(launch_for(app) for app in found.values())
+    return launches[0] if len(launches) == 1 else LaunchGroup(launches)
 
 
 def resolve_app_answer(catalog: AppCatalog, answer: str) -> AppEntry | None:
@@ -275,12 +347,27 @@ def _variant_prefix(catalog: AppCatalog, text: str) -> str:
 
 def _parse_targets(
     catalog: AppCatalog, target: str, new_window: bool, voice: bool, confirmed: dict[str, str],
+    choice: browser.Choice = _ANYWHERE,
 ) -> Launch | LaunchGroup:
     aliases = {**_learned_aliases(), **confirmed} if voice else {}
-    if new_window:
-        return launch_for(_resolve(catalog, target, voice=voice, aliases=aliases), True)
 
-    names = catalog.names.keys() | catalog.ids.keys() | _ALIASES.keys()
+    def launch(name: str) -> Launch:
+        site = browser.SITES.get(name)
+        # An installed application goes first, unless the user asked for the browser.
+        if site and (choice.explicit or not (catalog.exact(name) or len(catalog.variants(name)) == 1)) and name not in aliases:
+            return launch_site(catalog, site, choice, new_window)
+        try:
+            app = _resolve(catalog, name, voice=voice, aliases=aliases)
+        except UnknownAppError:
+            if site := browser.similar(name):
+                return launch_site(catalog, site, choice, new_window)
+            raise
+        return launch_for(app, new_window, choice.account)
+
+    if new_window:
+        return launch(target)
+
+    names = catalog.names.keys() | catalog.ids.keys() | _ALIASES.keys() | browser.SITES.keys()
     if voice:
         names.update(SPEECH_ALIASES)
         names.update(aliases)
@@ -301,11 +388,12 @@ def _parse_targets(
             if not voice:
                 raise AppError("No encontré una aplicación de la lista. Usa los nombres del menú del sistema.")
             candidate = re.split(r"\s+(?:y|e|and)\s+|,", remaining, maxsplit=1)[0].strip()
-        app = _resolve(catalog, candidate, voice=voice, aliases=aliases)
+        found = launch(candidate)
         # Several names for one application open it once.
-        if app.desktop not in seen:
-            seen.add(app.desktop)
-            launches.append(launch_for(app))
+        key = found.site.url if isinstance(found, SiteLaunch) else found.desktop
+        if key not in seen:
+            seen.add(key)
+            launches.append(found)
         remaining = remaining[len(candidate):].lstrip()
         if remaining:
             # Also allow space-separated names, as Vosk often omits punctuation.
@@ -331,7 +419,14 @@ async def parse_launch(
     window = _NEW.fullmatch(target)
     if window:
         target = window[1] or window[2]
-    target = re.sub(r"^(?:la (?:aplicacion|app) (?:de )?|el programa |el |la |una? )", "", target)
+    target = re.sub(r"^(?:la (?:aplicacion|app|pagina|web) (?:de )?|el (?:programa|sitio(?: de)?) |el |la |una? )", "", target)
     if catalog is None:
         catalog = await asyncio.to_thread(system_catalog)
-    return _parse_targets(catalog, target, bool(window), voice, confirmed or {})
+    whole, (target, choice) = target, browser.split_choice(target)
+    if whole in catalog.names or whole in catalog.ids:
+        target, choice = whole, browser.Choice()
+    if not catalog.exact(target) and (site := browser.address(target, message)):
+        return launch_site(catalog, site, choice, bool(window))
+    if (search := re.fullmatch(r"(.+?) (?:y|e) (?:(?:busca|buscame)|(pon|ponme|reproduce)) (.+)", target)) and search[1] in browser.SITES:
+        return launch_site(catalog, browser.SITES[search[1]].find(search[3]), replace(choice, play=bool(search[2])), bool(window))
+    return _parse_targets(catalog, target, bool(window), voice, confirmed or {}, choice)

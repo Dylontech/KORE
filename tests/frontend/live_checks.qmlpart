@@ -1,0 +1,36 @@
+    Timer {
+        interval: 50
+        running: true
+        repeat: true
+        property int step: 0
+        property int ticks: 0
+        function check(condition) {
+            if (condition) return
+            console.error("Fallo en paso", step, liveText, errorMessage)
+            running = false
+            Qt.quit()
+            throw Error("Comprobación fallida")
+        }
+        onTriggered: {
+            check(++ticks < 400)
+            if (step === 0 && serviceAvailable && !window.busy) {
+                submitMessage("Hola", null, "voice")
+                step++
+            } else if (step === 1 && speaker.speaking) {
+                check(pending && avatarMood === "speaking" && voice.paused)  // Before the answer is complete.
+                step++
+            } else if (step === 2 && !pending) {
+                check(!liveText && messages.count === 2 && messages.get(1).body === "Hola. Adiós.")
+                step++
+            } else if (step === 3 && !speaker.speaking && !window.busy) {
+                submitMessage("falla", null, "voice")
+                step++
+            } else if (step === 4 && !pending) {
+                check(errorMessage === "se cortó" && !liveText && !speaker.following && messages.count === 3)
+                step++
+            } else if (step === 5 && !speaker.speaking) {
+                console.log("PANEL_OK")
+                Qt.quit()
+            }
+        }
+    }
