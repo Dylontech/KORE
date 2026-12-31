@@ -626,6 +626,7 @@ Kore comprueba el socket antes de abrir; si falta, reinicia el servicio en la se
 En el panel real puedes enviar, por ejemplo:
 
 - `ve al escritorio 2` o `enfoca el monitor DP-1`.
+- `abre kitty en el escritorio 4` o `abre kitty y Chrome en el monitor DP-1`: va ahí y luego los abre.
 - `mueve el workspace 2 al monitor DP-1`.
 - `mueve la ventana de kitty al escritorio 2` o `mueve la ventana de kitty al monitor DP-1`.
 - `mueve Chrome y kitty al escritorio 3` o `manda esta ventana al escritorio 4`.

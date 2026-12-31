@@ -18,6 +18,7 @@ from .providers import (
     _SYSTEM,
     COPY_FORMAT,
     FEELING_PROMPT,
+    HYPRLAND_PROMPT,
     SYSTEM_PROMPT,
     Call,
     ExternalProvider,
@@ -50,8 +51,9 @@ TASK_PROMPT = (
     "Haz solo lo que se pidió. Kore pide permiso al usuario por ti cuando corresponde: no lo pidas en el texto, salvo que "
     "la acción borre datos, termine la sesión o sea difícil de revertir y no se haya pedido de forma expresa. "
     "Prefiere la herramienta más específica y deja los comandos para lo demás. "
-    f"El sistema es {_SYSTEM} con Hyprland, systemd y PipeWire. No hay terminal: usa opciones no interactivas como "
-    "--noconfirm. Escribe sudo delante de cada orden que necesite administrador, y solo de esas; no uses sudo -S ni -E. "
+    f"El sistema es {_SYSTEM} con Hyprland, systemd y PipeWire. " + HYPRLAND_PROMPT +
+    "No hay terminal: usa opciones no interactivas como --noconfirm. "
+    "Escribe sudo delante de cada orden que necesite administrador, y solo de esas; no uses sudo -S ni -E. "
     "Con yay añade --sudo pkexec. Las rutas pueden ser relativas a la carpeta personal, como Documentos/notas.txt. "
     "Al terminar, resume en pocas palabras qué lograste y qué no. No afirmes haber hecho algo que ninguna herramienta hizo. "
     "No puedes enviar mensajes, leer correo ni crear recordatorios aquí: el usuario lo pide con frases como "
@@ -70,7 +72,8 @@ def _action_tool(name: str, description: str, required: tuple[str, ...], **prope
 
 
 _ACTIONS = [
-    _action_tool("abrir_programas", "Abre programas instalados, por su nombre en el menú.", ("programas",), programas=_NAMES),
+    _action_tool("abrir_programas", "Abre programas instalados, por su nombre en el menú. Con escritorio o monitor, va ahí primero.",
+                 ("programas",), programas=_NAMES, escritorio=_NUMBER, monitor=_MONITOR),
     _action_tool("ir_a", "Enfoca un escritorio o un monitor. Indica solo uno.", (), escritorio=_NUMBER, monitor=_MONITOR),
     _action_tool(
         "cambiar_ventanas", "Cierra ventanas, o las mueve a un escritorio o a un monitor.", ("operacion",),
@@ -185,11 +188,13 @@ def _action(name: str, arguments: dict, session_environment):
     if not isinstance(names, list) or not all(isinstance(item, str) for item in names):
         raise ValueError
     place = {"workspace": values.get("escritorio"), "monitor": values.get("monitor") or None}
+    if name in ("abrir_programas", "ir_a") and place["workspace"] and place["monitor"]:
+        raise ValueError  # Both would move the workspace.
     if name == "abrir_programas":
-        return apps.launch_named(names)
+        launch = apps.launch_named(names)
+        return hyprland.LaunchAt(launch, hyprland.DesktopStep(**place)) if any(
+            value is not None for value in place.values()) else launch
     if name == "ir_a":
-        if place["workspace"] and place["monitor"]:  # Both would move the workspace.
-            raise ValueError
         return hyprland.DesktopStep(**place)
     if name == "cambiar_ventanas":
         operation = {"cerrar": "close", "mover": "move"}[values["operacion"]]

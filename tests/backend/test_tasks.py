@@ -86,9 +86,22 @@ async def test_programs_and_windows(server, monkeypatch):
     assert reply.count("\n- ") == 3
 
 
+async def test_programs_open_on_a_workspace(server, monkeypatch):
+    opened = []
+    monkeypatch.setattr("kore.apps.run_detached", lambda command, env: opened.append(len(server.local)))
+    server.store.sudo_only = True
+    server.queue = [act("abrir_programas", programas=["kitty"], escritorio=4), says("Listo.")]
+    assert (await ask(server))[0].startswith("Listo.")
+    assert server.local == ['hl.dsp.focus({ workspace = "4" })'] and opened == [1]  # The workspace goes first.
+    for request in (server.requests[0]["messages"][0]["content"], ADVANCED_PROMPT):
+        assert """hyprctl dispatch 'hl.dsp.exec_cmd("kitty", { workspace = "4 silent" })'""" in request
+
+
 @pytest.mark.parametrize("name, arguments", [
     ("abrir_programas", {"programas": ["no existe"]}), ("abrir_programas", {"programas": []}),
     ("abrir_programas", {"programas": "kitty"}), ("abrir_programas", {}),
+    ("abrir_programas", {"programas": ["kitty"], "escritorio": 0}),
+    ("abrir_programas", {"programas": ["kitty"], "escritorio": 2, "monitor": "DP-1"}),
     ("ir_a", {}), ("ir_a", {"escritorio": 2, "monitor": "DP-1"}), ("ir_a", {"monitor": 'x" })'}),
     ("cambiar_ventanas", {"operacion": "mover"}), ("cambiar_ventanas", {"operacion": "matar"}),
     ("cambiar_ventanas", {"operacion": "cerrar", "programas": ['kitty" })']}),
