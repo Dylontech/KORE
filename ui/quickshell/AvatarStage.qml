@@ -1,8 +1,8 @@
 import QtQuick
 
 // Background layer for Kore's body. An avatar is any Item with the properties
-// mood ("idle", "listening", "thinking", "speaking", "approval", "offline"), running, colors
-// and mouth ({vowel: "a", "e", "i", "o", "u" or "", level: 0 to 1}).
+// mood ("idle", "listening", "thinking", "speaking", "approval", "offline", and at login "asleep"
+// and "greeting"), running, colors and mouth ({vowel: "a", "e", "i", "o", "u" or "", level: 0 to 1}).
 Item {
     id: stage
     required property Theme colors

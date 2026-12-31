@@ -88,7 +88,9 @@ Item {
         thinking: {face: {Fcl_ALL_Sorrow: 0.12}, head: [-3, 9, 6]},
         speaking: {face: {Fcl_ALL_Fun: 0.2}, head: [0, 0, 0]},
         approval: {face: {Fcl_ALL_Angry: 0.2, Fcl_ALL_Surprised: 0.3}, head: [2, 0, 0]},
-        offline: {face: {Fcl_EYE_Close: 1}, head: [14, 3, 6]}
+        offline: {face: {Fcl_EYE_Close: 1}, head: [14, 3, 6]},
+        asleep: {face: {Fcl_EYE_Close: 1}, head: [14, 3, 6]},
+        greeting: {face: {Fcl_ALL_Fun: 0.35}, head: [0, 0, -4]}
     })
 
     // Hands: the wrist from the head in meters, seen from the side of each arm (x goes
@@ -150,6 +152,7 @@ Item {
         if (mood === "listening") return gestures.ear
         if (mood === "thinking") return gestures.chin
         if (mood === "approval") return gestures.wait
+        if (mood === "greeting") return gestures.wave
         if (mood === "speaking") {
             if (phase > nextGesture) {
                 nextGesture = phase + 1.4 + Math.random() * 1.8
@@ -237,7 +240,7 @@ Item {
     }
     function step(seconds) {
         const pose = resting && mood === "idle" ? poses.offline : poses[mood] || poses.idle
-        const ease = 1 - Math.exp(-seconds * 6)
+        const ease = 1 - Math.exp(-seconds * (mood === "greeting" ? 2.2 : 6))  // She wakes up slowly.
         head = head.map((value, axis) => value + (pose.head[axis] - value) * ease)
         const breath = Math.sin(phase * 1.7), sway = Math.sin(phase * 0.55)
         turn("C_Hips", 0, 0, -sway * 0.6)

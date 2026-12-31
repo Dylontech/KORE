@@ -36,11 +36,25 @@ Después abre el panel con `~/.local/bin/kore-panel` y configura tu API en **⚙
 
 Puedes repetir el instalador para añadir opciones. Fuera de la carpeta del proyecto solo crea el servicio
 `kored`, el lanzador `kore-panel` y un enlace al panel en `~/.config/quickshell/kore`; si ya tenías un servicio o
-lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muestra la línea para el atajo.
+lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muestra las líneas para el atajo y para el [saludo de inicio](#saludo-al-iniciar-sesión).
 
 - **Actualizar:** `git pull` y `./install.sh` con las mismas opciones. Reinicia el servicio; si el panel está abierto, ciérralo y ábrelo.
 - **Desinstalar:** `./uninstall.sh`. Conserva tus ajustes, claves, chats y modelos, y muestra dónde están.
 - Kore se ejecuta desde la carpeta clonada: desinstala antes de moverla o borrarla.
+
+### Saludo al iniciar sesión
+
+Kore puede abrirse al entrar en Hyprland: aparece dormida, despierta, te saluda por tu nombre y pregunta qué van a hacer hoy.
+Añade una de estas líneas a tu configuración, y bórrala para quitarlo:
+
+```text
+Lua:   hl.on("hyprland.start", function () hl.exec_cmd("~/.local/bin/kore-panel --greet") end)
+.conf: exec-once = ~/.local/bin/kore-panel --greet
+```
+
+Usa el nombre de **⚙ → Estilo** o, si está vacío, tu usuario del sistema. Dice «Buenos días», «Buenas tardes» o «Buenas noches»
+según la hora, en voz alta solo si la activaste en **⚙ → Voz y audio**. No se envía nada a tu API. Para verlo sin reiniciar,
+ejecuta `~/.local/bin/kore-panel --greet` con el chat vacío. Si instalaste Kore antes, repite `./install.sh`.
 
 ## Novedades
 
@@ -55,6 +69,7 @@ lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muest
   y un modo de descanso. Los muebles tienen texturas con relieve y sombras de contacto. Sal con **Esc**.
 - **Menú de acciones:** el botón **+** sustituye a **Web**. Reúne búsquedas, programas, comandos, recordatorios, recuerdos,
   WhatsApp, correo y archivos. Los permisos no cambian.
+- **Saludo al iniciar sesión:** Kore puede abrirse, despertar y saludarte por tu nombre. [Cómo activarlo](#saludo-al-iniciar-sesión).
 
 ### 0.1.1
 

@@ -267,6 +267,41 @@ else:
         assert (directory / "spoken").read_text() == "cancelada 0.5\nprueba 1\n"
 
 
+@pytest.mark.skipif(not shutil.which("qs"), reason="Quickshell no instalado")
+def test_greeting_at_login():
+    with TemporaryDirectory() as temp:
+        directory = Path(temp)
+        bridge = directory / "korectl"
+        bridge.write_text(f"#!{sys.executable}\n" + """
+import json, pathlib, sys, time
+here = pathlib.Path(__file__).parent
+operation = sys.argv[1]
+if operation == "speak":
+    data = json.loads(sys.stdin.readline())
+    with (here / "spoken").open("a") as log:
+        print(data["text"], data["volume"], file=log)
+    time.sleep(5)
+elif operation == "settings":
+    with (here / "asked").open("a") as log:
+        log.write("x")
+    asked = (here / "asked").stat().st_size
+    if asked == 1:  # The service is still starting.
+        print(json.dumps({"ok": False, "error": {"message": "sin servicio"}}))
+    else:
+        print(json.dumps({"ok": True, "personality": {"name": "Ana" if asked == 2 else ""},
+                          "speech": {"output": {"enabled": asked == 2, "volume": 0.5}}}))
+else:
+    print(json.dumps({"ok": True, "api_version": 1, "provider": "fake"}))
+""")
+        bridge.chmod(0o700)
+        env = dict(os.environ, XDG_RUNTIME_DIR=temp, XDG_CONFIG_HOME=temp, XDG_DATA_HOME=temp, USER="usuario",
+                   QT_QPA_PLATFORM="offscreen", KORE_UI_MOCK="0", KORE_START_HIDDEN="1",
+                   PATH=temp + os.pathsep + os.environ["PATH"])
+        run_panel(directory, "greeting_checks.qmlpart", env)
+        spoken = (directory / "spoken").read_text()
+        assert re.fullmatch(r"Buen[oa]s (días|tardes|noches), Ana\. ¿Qué vamos a hacer hoy\? 0\.5\n", spoken)
+
+
 @pytest.mark.skipif(not shutil.which("qs") or not shutil.which("ffmpeg"), reason="Quickshell o ffmpeg no instalado")
 def test_whatsapp_reply_window():
     with TemporaryDirectory() as temp:

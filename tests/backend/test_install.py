@@ -69,6 +69,15 @@ def test_the_launcher_starts_the_real_panel(kore, tmp_path):
     assert kore.log.read_text().splitlines()[-1] == f"0 {kore.root}/.venv/bin/korectl --no-duplicate --config kore"
 
 
+def test_the_launcher_greets_at_login(kore, tmp_path):
+    kore.run("install.sh")
+    script(tmp_path / "bin/qs", f'echo "$KORE_UI_MOCK $(command -v korectl) $*" >> "{kore.log}"')
+    subprocess.run([str(kore.launcher), "--greet"], env={"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin"}, check=True)
+    start = f"0 {kore.root}/.venv/bin/korectl"
+    assert kore.log.read_text().splitlines()[-2:] == [
+        f"{start} --no-duplicate --daemonize --config kore", f"{start} ipc --config kore call kore greet"]
+
+
 def test_files_of_the_user_come_back(kore):
     for path in (kore.unit, kore.launcher):
         path.parent.mkdir(parents=True)

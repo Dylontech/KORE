@@ -12,7 +12,7 @@ Item {
     property real nextBlink: 2.5
     property var mouth: ({vowel: "", level: 0})
     readonly property bool mouthOpen: mouth.level > 0.35
-    readonly property bool eyesClosed: mood === "offline" || phase > nextBlink
+    readonly property bool eyesClosed: mood === "offline" || mood === "asleep" || phase > nextBlink
     readonly property color neon: mood === "offline" ? colors.muted
         : mood === "approval" ? colors.danger : mood === "listening" ? colors.secondary : colors.accent
     readonly property real pulse: 0.5 + 0.5 * Math.sin(phase * (mood === "listening" ? 5 : 1.6))

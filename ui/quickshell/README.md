@@ -122,6 +122,12 @@ no hacen falta.
 
 Con el avatar 2D no se dibuja la habitación, pero sus tarjetas funcionan igual.
 
+### Saludo de inicio
+
+`kore-panel --greet` llama a `greet` por IPC. El avatar pasa por los estados `asleep` y `greeting`, y la frase queda en el chat vacío
+hasta el primer mensaje. Espera a `kored` hasta 10 segundos; sin respuesta, saluda sin voz y con el usuario del sistema. No saluda si
+hay un chat con mensajes u otra cosa en curso.
+
 ### Menú de acciones
 
 **+**, junto a **Enviar**, está en el modo real. Casi todas las acciones preparan el mensaje para que lo completes.

@@ -145,6 +145,10 @@ place "$launcher" 755 <<LAUNCHER
 $mark
 export KORE_UI_MOCK=0
 export PATH=$(printf %q "$venv/bin"):"\$PATH"
+if [ "\${1:-}" = --greet ]; then  # At login.
+    qs --no-duplicate --daemonize --config kore
+    exec qs ipc --config kore call kore greet
+fi
 qs ipc --config kore call kore toggle >/dev/null 2>&1 && exit 0
 exec qs --no-duplicate --config kore
 LAUNCHER
@@ -185,4 +189,7 @@ Kore se ejecuta desde esta carpeta: no la muevas ni la borres sin desinstalar an
 Para el atajo Ctrl+Super+Alt+K, añade tú la línea a tu configuración de Hyprland:
   Lua:   hl.bind("CTRL + SUPER + ALT + K", hl.dsp.exec_cmd("~/.local/bin/kore-panel"))
   .conf: bind = CTRL SUPER ALT, K, exec, ~/.local/bin/kore-panel
+Para que Kore se abra y te salude al iniciar sesión:
+  Lua:   hl.on("hyprland.start", function () hl.exec_cmd("~/.local/bin/kore-panel --greet") end)
+  .conf: exec-once = ~/.local/bin/kore-panel --greet
 DONE

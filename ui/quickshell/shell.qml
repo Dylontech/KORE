@@ -68,6 +68,11 @@ Window {
             window.requestActivate()
         }
         function hide() { window.dismiss() }
+        // At login: Kore wakes up and says hello. It never interrupts something in progress.
+        function greet(): string {
+            show()
+            return window.useMock ? "mock" : window.greet() ? "ok" : "busy"
+        }
         // The microphone stays paused meanwhile, so Kore does not hear itself.
         function say(text: string, volume: real): string {
             if (window.useMock) return "mock"
@@ -140,6 +145,65 @@ Window {
             else approvalDialog.reject()
         }
         onFailureChanged: if (failure) window.visible = true
+    }
+
+    // The greeting at login: "asleep", then "greeting", then "" again. The text stays in the empty chat.
+    property string greeting: ""
+    property string greetingText: ""
+    property var greetingSettings: null  // Until they arrive, Kore sleeps.
+    property int greetingTries: 0
+    property double greetedAt: 0
+    readonly property bool dictating: voice.listening && voice.mode === "dictate"
+    onDictatingChanged: if (dictating) endGreeting()
+    function greet() {
+        if (greeting || pending || approvalToken || messages.count || savedId || dialogOpen || dictating
+            || holding.running || replyWindow.playing || speaker.speaking) return false
+        greetingText = ""
+        greetingSettings = null
+        greetingTries = 0
+        greeting = "asleep"
+        greetingService.call("settings", null)
+        return true
+    }
+    function greetingFor(hour, name) {
+        const hello = hour >= 5 && hour < 12 ? "Buenos días" : hour >= 12 && hour < 19 ? "Buenas tardes" : "Buenas noches"
+        return hello + (name ? ", " + name : "") + ". ¿Qué vamos a hacer hoy?"
+    }
+    function wakeUp() {
+        greetingText = greetingFor(new Date().getHours(), greetingSettings.personality?.name || Quickshell.env("USER"))
+        greetedAt = Date.now()
+        greeting = "greeting"
+        const output = greetingSettings.speech?.output
+        if (output?.enabled) speaker.speak(greetingText, output.volume)
+    }
+    function endGreeting() {
+        if (greeting === "greeting") speaker.stop()
+        greeting = ""
+    }
+    Korectl {
+        id: greetingService
+        onFinished: (request, data) => {
+            if (window.greeting !== "asleep") return
+            if (data.ok) window.greetingSettings = data
+            else if (++window.greetingTries < 10) greetingRetry.restart()  // The service may still be starting.
+            else window.greetingSettings = {}
+        }
+    }
+    Timer {
+        id: greetingRetry
+        interval: 1000
+        onTriggered: if (window.greeting === "asleep") greetingService.call("settings", null)
+    }
+    Timer {
+        interval: 1500
+        running: window.greeting === "asleep" && !!window.greetingSettings && !!avatarStage.avatar
+        onTriggered: window.wakeUp()
+    }
+    Timer {
+        interval: 250
+        repeat: true
+        running: window.greeting === "greeting"
+        onTriggered: if (Date.now() - window.greetedAt >= 4000 && !speaker.speaking) window.greeting = ""
     }
 
     // The chat on the left and Kore on the right, when the window is wide enough.
@@ -291,6 +355,7 @@ Window {
     }
     readonly property bool busy: pending || (!useMock && cli.busy)
     readonly property string avatarMood: approvalToken ? "approval" : pending ? "thinking"
+        : greeting ? greeting
         : speaker.speaking ? "speaking"
         : voice.listening && voice.mode === "dictate" ? "listening" : serviceAvailable ? "idle" : "offline"
     readonly property bool canRetry: retryingService || (messages.count > 0 && messages.get(messages.count - 1).error)
@@ -337,6 +402,8 @@ Window {
         transport().chats(payload)
     }
     function resetPanel() {
+        endGreeting()
+        greetingText = ""
         speaker.stop()
         voice.cancelDictation()
         if (messages.count || views[temporaryId])
@@ -468,6 +535,8 @@ Window {
         submitMessage(option.label, null, "text", {question: question.id, option: option.id})
     }
     function submitMessage(message, resumeAfter, source, answer) {
+        greeting = ""
+        greetingText = ""
         speaker.stop()
         question = null
         pendingAnswer = answer || null
@@ -997,7 +1066,11 @@ Window {
             Label {
                 id: emptyChatLabel
                 Layout.fillWidth: true
-                text: savedId ? "Este chat está vacío" : "¿En qué trabajamos hoy?"
+                text: savedId ? "Este chat está vacío" : greetingText || "¿En qué trabajamos hoy?"
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                opacity: window.greeting === "asleep" ? 0 : 1
+                Behavior on opacity { NumberAnimation { duration: 600 } }
                 color: theme.text
                 padding: 6
                 background: Rectangle { color: theme.window; radius: theme.radius }  // Over the avatar.
