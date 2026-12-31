@@ -27,10 +27,10 @@ _COMMANDS = (
 )
 _APP = r"[^\W_][\w .+-]{0,79}"
 _WINDOWS = (
-    r"(?:(?P<active>(?:esta|la) ventana(?: activa| actual)?)"
+    r"(?:a )?(?:(?P<active>(?:esta|la) ventana(?: activa| actual)?)"
     r"|(?:(?P<one>(?:la |una )?ventana de )|(?:todas )?las ventanas de )?"
     r"(?:el programa |la aplicacion |la app |el |la )?"
-    r"(?P<apps>(?!(?:el |la )?(?:escritorio|workspace|monitor|ventanas?|sesion|archivos? |pestanas?|carpetas?|"
+    r"(?P<apps>(?!(?:a |al |el |la )*(?:escritorio|workspace|monitor|ventanas?|sesion|archivos? |pestanas?|carpetas?|"
     r"sistema|chat|panel|conexion|puerto|procesos?|esta|este|esto|tod[oa]s?|l[oa]s)\b)[\w .,+-]+?))"
 )
 _OPEN_AT = re.compile(rf"(?P<open>.+?),? en (?:el )?(?:{_SPACE}|{_OUTPUT})(?:,? (?:por favor|porfa))?")
@@ -38,7 +38,7 @@ _ASK = r"(?:por favor[, ]+)?(?:(?:me )?(?:puedes|podrias) |quiero que |quiero )?
 _WINDOW_COMMANDS = (
     ("close", rf"{_ASK}(?:cierra|cierrame|cerrar|cierres) {_WINDOWS}(?:,? (?:por favor|porfa))?"),
     ("move", (rf"{_ASK}(?:mueve|mover|muevas|pasa|pasar|manda|mandar|lleva|llevar|envia|enviar) {_WINDOWS} "
-              rf"(?:al|a el) (?:{_SPACE}|{_OUTPUT})(?:,? (?:por favor|porfa))?")),
+              rf"(?:al?|a el|en|en el|hacia el) (?:{_SPACE}|{_OUTPUT})(?:,? (?:por favor|porfa))?")),
 )
 
 
@@ -266,7 +266,7 @@ def _parse_windows(text: str) -> WindowStep | None:
     for operation, pattern in _WINDOW_COMMANDS:
         if match := re.fullmatch(pattern, text):
             names = re.split(r"\s*,\s*(?:(?:y|e) )?| (?:y|e) ", match["apps"] or "")
-            apps = tuple(re.sub(r"^(?:el|la) ", "", name.strip()) for name in names if name.strip())
+            apps = tuple(re.sub(r"^(?:a |al )?(?:(?:el|la) )?", "", name.strip()) for name in names if name.strip())
             if len(apps) > 8 or not all(re.fullmatch(_APP, app) for app in apps):
                 raise AppError("Indica hasta ocho aplicaciones por su nombre.")
             place = match.groupdict()
