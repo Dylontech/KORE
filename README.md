@@ -69,6 +69,7 @@ ejecuta `~/.local/bin/kore-panel --greet` con el chat vacío. Si instalaste Kore
   y un modo de descanso. Los muebles tienen texturas con relieve y sombras de contacto. Sal con **Esc**.
 - **Menú de acciones:** el botón **+** sustituye a **Web**. Reúne búsquedas, programas, comandos, recordatorios, recuerdos,
   WhatsApp, correo y archivos. Los permisos no cambian.
+- **Animación de entrada:** al abrir el panel, una lluvia de caracteres forma una K. Se salta con un clic, con **Esc** o al escribir.
 - **Saludo al iniciar sesión:** Kore puede abrirse, despertar y saludarte por tu nombre. [Cómo activarlo](#saludo-al-iniciar-sesión).
 
 ### 0.1.1

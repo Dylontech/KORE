@@ -122,6 +122,12 @@ no hacen falta.
 
 Con el avatar 2D no se dibuja la habitación, pero sus tarjetas funcionan igual.
 
+### Animación de entrada
+
+Cada vez que se muestra el panel, `AsciiIntro.qml` lo cubre unos 2 segundos con una lluvia de caracteres que forma una K. Se salta con un
+clic, con Esc o al escribir, y termina sola si se abre un diálogo o una autorización. La forma de la letra y los tiempos de la lluvia están en
+`AsciiRain.js`.
+
 ### Saludo de inicio
 
 `kore-panel --greet` llama a `greet` por IPC. El avatar pasa por los estados `asleep` y `greeting`, y la frase queda en el chat vacío

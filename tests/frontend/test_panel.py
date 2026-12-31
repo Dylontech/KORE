@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -112,6 +113,32 @@ console.log(JSON.stringify({still, swing, end, gap}))
     assert values["still"] < 1e-9 and values["end"] < 1e-6  # Rest is stable.
     assert values["swing"] > 1e-4  # The hair arrives after the head.
     assert values["gap"] > 0.02  # A sphere pushes it away.
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node no instalado")
+@pytest.mark.parametrize("columns, rows", [(46, 39), (108, 49), (150, 68), (10, 5)])
+def test_the_rain_leaves_a_whole_k(columns, rows):
+    source = (Path(__file__).resolve().parents[2] / "ui/quickshell/AsciiRain.js").read_text()
+    check = f"""
+const rain = create({columns}, {rows}, Math.random), times = [0, 0.4, 0.8, 1.1, formed, 1.9]
+console.log(JSON.stringify(times.map(time => frame(rain, time))))
+"""
+    result = subprocess.run(["node", "-e", source.removeprefix(".pragma library") + check],
+                            timeout=20, capture_output=True, text=True, check=True)
+    frames = json.loads(result.stdout)
+    for frame in frames:
+        for layer in frame.values():
+            assert len(layer) == rows and {len(row) for row in layer} == {columns}
+    cells = [{(x, y) for y, row in enumerate(frame["solid"]) for x, char in enumerate(row) if char != " "} for frame in frames]
+    assert not cells[0] and all(before <= after for before, after in pairwise(cells))
+    assert cells[-2] == cells[-1] and cells[-1]  # Complete in time.
+    if columns < 14:
+        return  # Too small for the whole letter, but it does not fail.
+    (left, right), (top, bottom) = ((min(axis), max(axis)) for axis in zip(*cells[-1], strict=True))
+    assert abs(left - (columns - 1 - right)) <= 1 and abs(top - (rows - 1 - bottom)) <= 1
+    size = (bottom - top + 1) // 7
+    assert ["".join("#" if (left + 2 * size * x, top + size * y) in cells[-1] else "." for x in range(7)) for y in range(7)] == [
+        "##...##", "##..##.", "##.##..", "####...", "##.##..", "##..##.", "##...##"]
 
 
 @pytest.mark.skipif(not shutil.which("qs"), reason="Quickshell no instalado")

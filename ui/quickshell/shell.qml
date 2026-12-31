@@ -40,8 +40,13 @@ Window {
         window.dismiss()
     }
     onVisibleChanged: {
-        if (visible) placement.restart()
-        else if (ready) resetPanel()
+        if (visible) {
+            placement.restart()
+            if (ready && !intro.interrupted) intro.play()
+        } else {
+            intro.skip()
+            if (ready) resetPanel()
+        }
     }
 
     IpcHandler {
@@ -196,7 +201,7 @@ Window {
     }
     Timer {
         interval: 1500
-        running: window.greeting === "asleep" && !!window.greetingSettings && !!avatarStage.avatar
+        running: window.greeting === "asleep" && !!window.greetingSettings && !!avatarStage.avatar && !intro.running
         onTriggered: window.wakeUp()
     }
     Timer {
@@ -317,7 +322,7 @@ Window {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: window.environment && !window.dialogOpen && !approvalDialog.visible && !actionsMenu.visible
+        enabled: window.environment && !intro.running && !window.dialogOpen && !approvalDialog.visible && !actionsMenu.visible
         onActivated: window.goBack()
         onActivatedAmbiguously: window.goBack()  // An open tooltip also takes Escape.
     }
@@ -839,6 +844,7 @@ Window {
 
     Component.onCompleted: {
         ready = true
+        if (visible) intro.play()
         transport().health()
         if (!useMock) askRoom({})  // Kore may be resting since before.
     }
@@ -1993,5 +1999,24 @@ Window {
         }
         onAccepted: window.decideApproval(window.approvalKind)
         onRejected: window.decideApproval("cancel")
+    }
+
+    AsciiIntro {
+        id: intro
+        // What needs the user now is never covered.
+        readonly property bool interrupted: window.dialogOpen || !!window.approvalToken || window.pending
+        onInterruptedChanged: if (interrupted) skip()
+        anchors.fill: parent
+        colors: theme
+    }
+    Connections {
+        target: composer
+        function onTextChanged() { if (composer.text) intro.skip() }
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: intro.running
+        onActivated: intro.skip()
+        onActivatedAmbiguously: intro.skip()
     }
 }
