@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Chrome runs this for the extension of Kore. It must not print anything of its own.
+root="$(cd "$(dirname "$(readlink -f -- "${BASH_SOURCE[0]}")")/../.." && pwd -P)"
+PYTHONPATH="$root/src" exec "$root/.venv/bin/python" -m kore.browser_host

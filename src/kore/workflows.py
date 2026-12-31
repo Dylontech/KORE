@@ -10,7 +10,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .apps import MAX_LAUNCHES, Launch, LaunchGroup, launch_for, parse_launch, system_catalog
+from .apps import (
+    MAX_LAUNCHES,
+    Launch,
+    LaunchGroup,
+    SiteLaunch,
+    launch_for,
+    launch_site,
+    parse_launch,
+    system_catalog,
+)
+from .browser import Choice, Site
 from .catalog import AppError, normalize
 from .config import config_path, write_private
 from .controls import ControlStep, parse_control
@@ -30,10 +40,20 @@ class AppStep(BaseModel):
         return f"Abrir {self.name} · {self.desktop_id}.desktop"
 
 
+class SiteStep(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    label: str = Field(min_length=1, max_length=250)
+    url: str = Field(pattern=r"^https?://\S+$", max_length=2000)
+    account: str = Field("", max_length=80)
+
+    def summary(self) -> str:
+        return f"Abrir {self.label} en el navegador" + (f" con la cuenta «{self.account}»" if self.account else "")
+
+
 class Workflow(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     name: str = Field(pattern=f"^{_NAME}$")
-    steps: tuple[AppStep | DesktopStep | WindowStep | ControlStep, ...] = Field(min_length=1, max_length=MAX_LAUNCHES)
+    steps: tuple[AppStep | SiteStep | DesktopStep | WindowStep | ControlStep, ...] = Field(min_length=1, max_length=MAX_LAUNCHES)
 
     def preview(self) -> str:
         return "\n".join(f"{i}. {step.summary()}" for i, step in enumerate(self.steps, 1))
@@ -54,6 +74,9 @@ class Workflow(BaseModel):
                 continue
             if catalog is None:
                 catalog = system_catalog()
+            if isinstance(step, SiteStep):
+                plan.append(launch_site(catalog, Site(step.label, step.url), Choice(step.account)))
+                continue
             entry = catalog.entries.get(step.desktop_id)
             if not entry or entry.identity != step.identity or entry.name != step.name:
                 raise AppError(f"Cambió {step.name}. Revoca y vuelve a guardar la rutina.")
@@ -183,9 +206,13 @@ async def _prepare(name: str, actions: str, voice: bool) -> Workflow:
         if not launch:
             raise AppError("Solo se permiten abrir, cerrar y mover aplicaciones o escritorios, y controles como el volumen.")
         for app in launch.launches if isinstance(launch, LaunchGroup) else (launch,):
-            if app.new_window or app.desktop in seen:
+            key = app.site.url if isinstance(app, SiteLaunch) else app.desktop
+            if app.new_window or key in seen:
                 raise AppError("Usa aperturas normales sin repetir aplicaciones en una rutina.")
-            seen.add(app.desktop)
+            seen.add(key)
+            if isinstance(app, SiteLaunch):
+                steps.append(SiteStep(label=app.name, url=app.site.url, account=app.account))
+                continue
             steps.append(AppStep(desktop_id=app.desktop.stem, name=app.name, identity=app.identity))
     if len(steps) > MAX_LAUNCHES:
         raise AppError(f"Se admiten hasta {MAX_LAUNCHES} pasos por rutina, contando cada aplicación.")

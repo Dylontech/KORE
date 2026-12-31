@@ -32,6 +32,7 @@ Después abre el panel con `~/.local/bin/kore-panel` y configura tu API en **⚙
 | `--voice` | «Oye Kore» y permisos por voz | PipeWire, `curl` y `unzip` |
 | `--tts` | [Respuestas en voz alta](#kore-responde-en-voz-alta) | PipeWire y `curl` |
 | `--whatsapp` | Puente de [WhatsApp](#whatsapp); lee antes su riesgo | Node 22.13 o posterior, `npm` y `qrencode` |
+| `--chrome` | [Controlar las páginas](#controlar-las-páginas) de Chrome | Google Chrome 121 o posterior; la extensión se carga a mano |
 | `--all` | Todo lo anterior | |
 
 Puedes repetir el instalador para añadir opciones. Fuera de la carpeta del proyecto solo crea el servicio
@@ -63,6 +64,11 @@ lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muest
   varias consultas. Viene desactivado y eliges cada fuente en **⚙ → Permisos**.
 - **[Tareas de varios pasos](#tareas-de-varios-pasos):** Kore encadena programas, ventanas, rutinas, archivos y comandos en una sola petición, y usa
   el resultado de cada paso para el siguiente. Viene desactivado y mantiene los permisos.
+- **[Controlar las páginas](#controlar-las-páginas):** con la extensión de Chrome, «pon Dark en Netflix» lo reproduce, y puedes pausar, adelantar,
+  pulsar botones, escribir, desplazarte y manejar pestañas.
+- **[Sitios web y cuentas de Chrome](#abrir-sitios-web):** «abre Netflix», «busca lofi en YouTube» o «abre Gmail con la cuenta farmacia»,
+  sin extensión y sin pasar por «¿Quién usa Chrome?».
+- **Chat de WhatsApp al lado de Kore:** **Abrir** ya no crea otra ventana: el chat se despliega a la derecha de Kore, en su panel.
 - **Detener:** mientras Kore piensa, el botón **Detener** corta la espera. No interrumpe una acción que ya autorizaste.
 - **Menú de acciones:** el botón **+** sustituye a **Web**. Reúne búsquedas, programas, comandos, recordatorios, recuerdos,
   WhatsApp, correo y archivos. Los permisos no cambian.
@@ -117,6 +123,7 @@ python3 -m venv .venv
 .venv/bin/python -m pytest -q tests/backend
 .venv/bin/python -m pytest -q tests/frontend  # Requiere Quickshell.
 (cd integrations/whatsapp && node --test)
+.venv/bin/python -m pytest -q tests/chrome  # Requiere Chrome for Testing; indica otro con KORE_TEST_CHROME.
 ```
 
 ## Ejecutar con fake
@@ -648,6 +655,51 @@ y GIO. Para programas compatibles como VS Code, Chrome, Kitty y Dolphin se puede
 pedir una ventana nueva. Si la aplicación controla sus propias instancias, como Steam,
 el aviso indica que podría reutilizar la existente. Si se indica `WAYLAND_DISPLAY`,
 Kore comprueba el socket antes de abrir; si falta, reinicia el servicio en la sesión actual.
+
+### Abrir sitios web
+
+Para abrir y buscar no hace falta ninguna extensión. Kore abre el navegador con la dirección y, en Chrome, con la cuenta que corresponda:
+
+- `abre Netflix`, `abre YouTube y Gmail`, `abre github.com` o `abre Netflix en el escritorio 4`.
+- `busca lofi en YouTube`, `pon Dark en Netflix` o `busca gatos en el navegador`: abre los resultados. Con [la extensión](#controlar-las-páginas), «pon» reproduce el primero en YouTube y Netflix.
+- `abre Netflix con la cuenta farmacia`: basta una palabra del nombre de la cuenta o de su correo.
+- `usa la cuenta farmacia para Netflix`, `usa la cuenta farmacia por defecto` o `mis cuentas de Chrome`.
+
+Si no dices otra, usa la cuenta principal de Chrome, también con `abre Chrome`. Si hay un programa instalado con ese nombre, como
+Spotify, abre el programa; para la web añade «en el navegador». «Busca … en Google» y «busca … en internet» siguen
+respondiéndose en el chat. Los sitios conocidos están en `src/kore/browser.py`; para los demás, di su dirección.
+Las cuentas solo se pueden elegir en Chrome. Sin Chrome se usa otro navegador instalado: Chromium, Brave o Firefox.
+
+Piden el mismo permiso que abrir un programa y sirven como pasos de una rutina. Kore lee de Chrome solo los nombres y correos de
+las cuentas, sin enviarlos a ninguna API, y guarda tu elección en `~/.config/kore/browser.json`.
+
+### Controlar las páginas
+
+Necesita la extensión de Kore, que está en esta carpeta y no en la tienda de Chrome:
+
+1. Ejecuta `./install.sh --chrome`.
+2. En Chrome abre `chrome://extensions` y activa **Modo de desarrollador**.
+3. Pulsa **Cargar descomprimida** y elige `integrations/chrome/extension`. Repite los pasos 2 y 3 en cada cuenta de Chrome donde la quieras.
+
+| Para | Ejemplos |
+|---|---|
+| Ver algo | «pon Dark en Netflix», «pon lofi en YouTube», «abre el segundo video» |
+| Video | «pausa el video», «continúa la película», «adelanta 30 segundos», «regresa 2 minutos», «salta la intro», «siguiente capítulo» |
+| Página | «haz clic en Iniciar sesión», «pulsa el botón Aceptar», «elige el perfil Ana», «baja en la página», «ve al final», «vuelve atrás», «recarga la página» |
+| Escribir | «busca zapatos en esta página», «escribe hola en la página» |
+| Pestañas | «cierra Netflix», «cierra la pestaña», «cambia a la pestaña de GitHub», «siguiente pestaña», «abre una pestaña nueva», «reabre la pestaña», «silencia la pestaña» |
+
+Kore actúa en la última ventana de Chrome que usaste. Busca los videos y las pestañas que nombras también en las demás cuentas con la extensión.
+
+- **Permisos:** piden el mismo permiso que los demás cambios. Con «solo para sudo» no preguntan, salvo los botones que parecen comprar, pagar,
+  enviar, publicar, borrar o aceptar algo: esos muestran siempre el texto real del botón y la página. La lista de palabras no cubre todos los casos.
+- **Escribir** no envía nada, salvo en un buscador, y nunca usa campos de contraseña ni de tarjeta.
+- **Privacidad:** la extensión puede leer y cambiar las páginas `http` y `https`, pero solo actúa cuando se lo pides y no guarda ni envía su contenido.
+  Habla con Kore por un programa local que solo ella puede iniciar, sin abrir puertos. Los títulos y textos de botones no llegan a ninguna API.
+- **Límites:** no funciona en páginas internas de Chrome, su tienda ni los visores de PDF, y no pone los videos en pantalla completa. Netflix y YouTube
+  cambian a menudo y algo puede dejar de funcionar. Si Chrome bloquea la reproducción automática, haz clic una vez en la página.
+- **Al actualizar Kore,** pulsa ↻ en su tarjeta de `chrome://extensions`.
+
 
 ### Hyprland y rutinas con permiso persistente
 

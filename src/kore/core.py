@@ -5,13 +5,15 @@ from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import history, memory, personality, tools
+from . import browser, history, memory, pages, personality, tools
 from .apps import (
     AppError,
     Launch,
     LaunchGroup,
+    SiteLaunch,
     UnknownAppError,
     learn_alias,
+    parse_site_search,
     resolve_app_answer,
     system_catalog,
 )
@@ -75,7 +77,7 @@ class Approval:
     proposal: Proposal | None = None
     model: str = ""  # Who wrote the proposal.
     local_action: (Launch | LaunchGroup | LaunchAt | DesktopStep | WindowStep | ControlStep | RoutineChange | Workflow
-                   | CommandAction | SendMessage | None) = None
+                   | pages.PageStep | CommandAction | SendMessage | None) = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
     desktop_session: dict[str, str] = field(default_factory=dict)
@@ -94,7 +96,7 @@ class Approval:
             return "command"
         if isinstance(self.local_action, SendMessage):
             return "message"
-        if isinstance(self.local_action, (DesktopStep, WindowStep, ControlStep, Workflow)):
+        if isinstance(self.local_action, (DesktopStep, WindowStep, ControlStep, pages.PageStep, Workflow)):
             return "desktop"
         if self.local_action:
             return "launch"
@@ -102,9 +104,11 @@ class Approval:
 
     @property
     def needs_consent(self) -> bool:
-        """What still asks in sudo-only mode: root, speaking for the user, and lasting permissions."""
+        """What still asks in sudo-only mode: root, speaking for the user, serious buttons, and lasting permissions."""
         if isinstance(self.local_action, CommandAction):
             return self.local_action.elevated
+        if isinstance(self.local_action, pages.PageStep):
+            return self.local_action.serious
         return isinstance(self.local_action, (RoutineChange, SendMessage))
 
     def matches(self, request_id, message, decision, token):
@@ -478,6 +482,16 @@ class ConversationStore:
         api = getattr(self.provider, "chat", None)
         allowed = await asyncio.to_thread(tools.enabled) if isinstance(api, ExternalProvider) else ()
         if isinstance(self.provider, RoutedProvider):
+            try:
+                if (reply := await asyncio.to_thread(browser.obey, message)) is not None:
+                    return Turn(message, (reply, "neutral", self.provider.name), False)
+                if page := await asyncio.to_thread(pages.parse, message, lambda name: system_catalog().exact(name)):
+                    page = await asyncio.to_thread(page.prepare)
+                    return Approval(request_id, message, local_action=page, desktop_session=desktop_session)
+                if search := await parse_site_search(message):
+                    return Approval(request_id, message, local_action=search, desktop_session=desktop_session)
+            except AppError as exc:
+                raise ProviderError("app_error", str(exc)) from exc
             query = search_query(message)
             if query:
                 searcher = self.provider.require_external()
@@ -590,7 +604,8 @@ class ConversationStore:
             approval = Approval(request_id, message, model=f"{task.api.name} · {task.api.model}",
                                 desktop_session=desktop_session, job=job, **local)
             if (not self.sudo_only or approval.needs_consent
-                    or (job.untrusted and approval.kind in {"command", "apply"})):
+                    # A search also sends text out.
+                    or (job.untrusted and (approval.kind in {"command", "apply"} or isinstance(step, SiteLaunch)))):
                 return approval
             if deadline - clock() < _ACTION_TIME:
                 if not task.done:
@@ -682,7 +697,7 @@ class ConversationStore:
             if wait and isinstance(action, (DesktopStep, WindowStep)):  # For the window of a program just opened.
                 reply = await asyncio.to_thread(action.apply, wait=True, session_environment=desktop_session or {})
             elif isinstance(action, (Launch, LaunchGroup, LaunchAt, DesktopStep, WindowStep, ControlStep,
-                                     Workflow, CommandAction)):
+                                     pages.PageStep, Workflow, CommandAction)):
                 reply = await asyncio.to_thread(
                     action.apply, session_environment=desktop_session or {},
                 )

@@ -7,7 +7,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
-from . import apps, controls, hyprland, memory, reminders, workflows
+from . import apps, browser, controls, hyprland, memory, reminders, workflows
 from .catalog import AppError
 from .commands import CommandAction
 from .config import load_memory_sharing, load_tool_sources
@@ -74,6 +74,11 @@ def _action_tool(name: str, description: str, required: tuple[str, ...], **prope
 _ACTIONS = [
     _action_tool("abrir_programas", "Abre programas instalados, por su nombre en el menú. Con escritorio o monitor, va ahí primero.",
                  ("programas",), programas=_NAMES, escritorio=_NUMBER, monitor=_MONITOR),
+    _action_tool(
+        "abrir_sitio", "Abre una página web conocida en el navegador del usuario, o los resultados de buscar algo en ella.",
+        ("sitio",), sitio={"type": "string", "enum": list(browser.LABELS)},
+        busqueda={"type": "string", "description": "Qué buscar en el sitio. Vacío para abrir su portada."},
+        cuenta={"type": "string", "description": "Cuenta de Chrome, solo si el usuario la nombra."}),
     _action_tool("ir_a", "Enfoca un escritorio o un monitor. Indica solo uno.", (), escritorio=_NUMBER, monitor=_MONITOR),
     _action_tool(
         "cambiar_ventanas", "Cierra ventanas, o las mueve a un escritorio o a un monitor.", ("operacion",),
@@ -202,6 +207,8 @@ def _action(name: str, arguments: dict, session_environment):
         launch = apps.launch_named(names)
         return hyprland.LaunchAt(launch, hyprland.DesktopStep(**place)) if any(
             value is not None for value in place.values()) else launch
+    if name == "abrir_sitio":
+        return apps.open_site(*(str(values.get(key) or "") for key in ("sitio", "busqueda", "cuenta")))
     if name == "ir_a":
         return hyprland.DesktopStep(**place)
     if name == "cambiar_ventanas":
