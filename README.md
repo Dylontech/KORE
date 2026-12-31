@@ -7,7 +7,9 @@ con «Oye Kore» puede:
 
 - conversar mediante la API que elijas, [con el estilo que prefieras](#personalidad), y [recordar lo que le pidas](#memoria);
 - [abrir programas](#abrir-programas-localmente), [mover ventanas y ejecutar rutinas](#hyprland-y-rutinas-con-permiso-persistente);
-- [cambiar archivos](#cambios-de-archivos-con-autorización) y [ejecutar comandos](#comandos-del-sistema), con tu autorización;
+- [controlar el volumen, la música, el brillo, las redes y end-4](#controlar-el-equipo-y-end-4);
+- [abrir sitios web](#abrir-sitios-web) y [controlar las páginas](#controlar-las-páginas) de Chrome;
+- [cambiar archivos](#cambios-de-archivos-con-autorización) y [ejecutar comandos](#comandos-del-sistema), con tu autorización, y encadenar [varios pasos](#tareas-de-varios-pasos);
 - crear [recordatorios y alarmas](#recordatorios-y-alarmas), consultar [Gmail](#gmail-en-solo-lectura) y usar [WhatsApp](#whatsapp).
 
 El servicio, tus datos y la voz de Kore están en tu equipo. El chat y el dictado usan API externas: consulta
@@ -78,6 +80,10 @@ ejecuta `~/.local/bin/kore-panel --greet` con el chat vacío. Si instalaste Kore
   varias consultas. Viene desactivado y eliges cada fuente en **⚙ → Permisos**.
 - **[Tareas de varios pasos](#tareas-de-varios-pasos):** Kore encadena programas, ventanas, rutinas, archivos y comandos en una sola petición, y usa
   el resultado de cada paso para el siguiente. Viene desactivado y mantiene los permisos.
+- **[Control del equipo](#controlar-el-equipo-y-end-4):** volumen, música, brillo, luz nocturna, wifi, Bluetooth y paneles de end-4, por texto
+  o voz, sin usar la API. También sirven como pasos de una rutina.
+- **[Baja el audio mientras te escucha](#baja-el-audio-mientras-te-escucha):** la música, los videos y los juegos bajan mientras hablas y después
+  recuperan su volumen.
 - **[Controlar las páginas](#controlar-las-páginas):** con la extensión de Chrome, «pon Dark en Netflix» lo reproduce, y puedes pausar, adelantar,
   pulsar botones, escribir, desplazarte y manejar pestañas.
 - **[Sitios web y cuentas de Chrome](#abrir-sitios-web):** «abre Netflix», «busca lofi en YouTube» o «abre Gmail con la cuenta farmacia»,
@@ -88,6 +94,7 @@ ejecuta `~/.local/bin/kore-panel --greet` con el chat vacío. Si instalaste Kore
   WhatsApp, correo y archivos. Los permisos no cambian.
 - **Animación de entrada:** al abrir el panel, una lluvia de caracteres forma una K. Se salta con un clic, con **Esc** o al escribir.
 - **Saludo al iniciar sesión:** Kore puede abrirse, despertar y saludarte por tu nombre. [Cómo activarlo](#saludo-al-iniciar-sesión).
+- **Corrección:** si el servicio arranca después del panel o se reinicia, el panel vuelve a conectarse solo.
 
 ### 0.1.1
 
@@ -377,7 +384,7 @@ WhatsApp no se pueden consultar así. Los ajustes se guardan en `$XDG_CONFIG_HOM
 ### Tareas de varios pasos
 
 Marca **Hacer tareas de varios pasos** en **⚙ → Permisos** para pedir cosas como «abre kitty, pásala al escritorio 2 y baja el volumen».
-Kore puede abrir programas, cerrar y mover ventanas, [controlar el equipo](#controlar-el-equipo-y-end-4), ejecutar tus rutinas, cambiar archivos y ejecutar comandos, hasta seis acciones por
+Kore puede abrir programas y [sitios conocidos](#abrir-sitios-web), cerrar y mover ventanas, [controlar el equipo](#controlar-el-equipo-y-end-4), ejecutar tus rutinas, cambiar archivos y ejecutar comandos, hasta seis acciones por
 petición. No puede enviar mensajes, leer correo, crear recordatorios ni guardar rutinas de esta forma.
 
 - **Permisos:** cada paso pide autorización por separado e indica qué se hizo antes. Si cancelas uno, la tarea termina ahí.
@@ -744,8 +751,9 @@ el nombre de un monitor conectado y una aplicación con ventanas abiertas. Puede
    para abrir terminal y luego mueve la ventana de kitty al escritorio dos».
    Admite hasta ocho acciones, contando cada aplicación.
 2. Revisa el plan y confirma el permiso persistente **con el botón del panel**.
-   Guardar no ejecuta nada. Solo admite aperturas normales sin duplicados y las
-   acciones de escritorio anteriores. No autoriza web, archivos, correo ni otras rutinas.
+   Guardar no ejecuta nada. Admite aperturas normales sin duplicados, las acciones de
+   escritorio anteriores, [sitios web](#abrir-sitios-web) y [controles del equipo](#controlar-el-equipo-y-end-4).
+   No autoriza búsquedas en internet, control de páginas, archivos, comandos, correo ni otras rutinas.
 3. Al escribir y enviar `ejecuta rutina trabajo` se ejecutan esos pasos **sin pedir otro permiso**,
    también después de reiniciar. Si la dictas, Kore muestra los pasos y pide confirmación
    cada vez, porque la voz no identifica a quien habla. Si un lanzador
@@ -833,8 +841,16 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 - El panel incluye copiar respuestas, confirmación de limpieza, scroll, nombres accesibles y reintento de mensajes/servicio.
 - La fase de integración end-4 tiene un staging opcional, informe de compatibilidad y reversión protegida; no modifica la configuración activa.
 - El dock de notificaciones es opcional y sí cambia la configuración activa de end-4: sustituye su popup y guarda el original.
-- Siguen pendientes el resto de la integración activa con end-4, el aprendizaje automático de hábitos y el calendario.
 - Las pruebas de acciones usan carpetas temporales, API simulada y dobles de Hyprland, del llavero, de Gmail y de WhatsApp. No prueban el micrófono ni reorganizan el escritorio real.
+
+## Hoja de ruta
+
+La siguiente meta es la **0.6.0, desarrollo y herramientas**: recibir diagnósticos de VS Code, encargar una tarea a Claude Code con límites claros,
+seguir su estado, y revisar el diff y las pruebas antes de aceptar los cambios. Todavía no está disponible.
+
+También siguen pendientes una voz mexicana, integrar el panel en la configuración activa de end-4, la tienda de la habitación, y la copia de
+seguridad y migración de los datos. El estado de cada meta y sus condiciones están en
+[Versiones y criterios de aceptación](Kore_Agentes_v0.1/03_Versiones.md).
 
 ## Licencia
 
