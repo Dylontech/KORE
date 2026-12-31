@@ -12,7 +12,6 @@ from .apps import (
     LaunchGroup,
     UnknownAppError,
     learn_alias,
-    parse_launch,
     resolve_app_answer,
     system_catalog,
 )
@@ -22,7 +21,7 @@ from .commands import CommandAction, parse_command
 from .config import API_TIMEOUT, TASK_TIMEOUT, load_memory_sharing
 from .contracts import ChatsRequest
 from .files import Proposal, file_errors, parse_action
-from .hyprland import DesktopStep, WindowStep, parse_desktop
+from .hyprland import DesktopStep, LaunchAt, WindowStep, parse_desktop, parse_open
 from .observability import execution_event
 from .policy import Capability
 from .providers import (
@@ -74,7 +73,7 @@ class Approval:
     message: str
     proposal: Proposal | None = None
     model: str = ""  # Who wrote the proposal.
-    local_action: (Launch | LaunchGroup | DesktopStep | WindowStep | RoutineChange | Workflow
+    local_action: (Launch | LaunchGroup | LaunchAt | DesktopStep | WindowStep | RoutineChange | Workflow
                    | CommandAction | SendMessage | None) = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
@@ -449,7 +448,7 @@ class ConversationStore:
                 )
                 return Turn(message, (f"¿Cuál de estas es «{question.term}»?", "neutral", self.provider.name), False)
             aliases = {**question.aliases, question.term: app.desktop.stem}
-            action = await parse_launch(
+            action = await parse_open(
                 question.message, voice=True, catalog=catalog, confirmed=aliases,
             )
         except UnknownAppError as exc:
@@ -493,7 +492,7 @@ class ConversationStore:
                 action = action or parse_desktop(message)
                 if not action:
                     try:
-                        action = await parse_launch(message, voice=voice)
+                        action = await parse_open(message, voice=voice)
                     except UnknownAppError as exc:  # Only raised for dictation.
                         catalog = await asyncio.to_thread(system_catalog)
                         session.pending_alias = self._ask_app(
@@ -675,7 +674,7 @@ class ConversationStore:
         try:
             if wait and isinstance(action, (DesktopStep, WindowStep)):  # For the window of a program just opened.
                 reply = await asyncio.to_thread(action.apply, wait=True, session_environment=desktop_session or {})
-            elif isinstance(action, (Launch, LaunchGroup, DesktopStep, WindowStep, Workflow, CommandAction)):
+            elif isinstance(action, (Launch, LaunchGroup, LaunchAt, DesktopStep, WindowStep, Workflow, CommandAction)):
                 reply = await asyncio.to_thread(
                     action.apply, session_environment=desktop_session or {},
                 )

@@ -155,6 +155,13 @@ try:
 except OSError:
     _SYSTEM = "Linux"
 
+# Models know the syntax that Hyprland used before it moved to Lua.
+HYPRLAND_PROMPT = (
+    "hyprctl dispatch recibe Lua, entre comillas simples; la sintaxis antigua, como «dispatch exec» o «dispatch workspace 4», "
+    "falla. Ejemplos: hyprctl dispatch 'hl.dsp.focus({ workspace = \"4\" })' y, para abrir un programa en otro escritorio, "
+    "hyprctl dispatch 'hl.dsp.exec_cmd(\"kitty\", { workspace = \"4 silent\" })'; sin silent también cambia a ese escritorio. "
+)
+
 ADVANCED_PROMPT = (
     IDENTITY + "Te encargas de tareas complejas. No afirmes haber hecho cambios. "
     "Si el usuario pide crear o cambiar un archivo, propón UNA operación por turno "
@@ -174,6 +181,7 @@ ADVANCED_PROMPT = (
     f"Si pide un cambio o un dato del sistema ({_SYSTEM} con Hyprland, systemd y PipeWire), como volumen, "
     "brillo, red, servicios, paquetes, procesos o ajustes, propón UN comando de bash: "
     '{"action":"run","command":"wpctl set-volume @DEFAULT_AUDIO_SINK@ 50%","purpose":"Poner el volumen al 50 %"}. '
+    + HYPRLAND_PROMPT +
     "No hay terminal: usa opciones no interactivas como --noconfirm. El comando puede ejecutarse sin revisión, "
     "así que haz solo lo que se pidió. Si borraría datos, terminaría la sesión o sería difícil de revertir "
     "y el usuario no lo pidió de forma expresa, pide confirmación en texto en vez de proponerlo. "
