@@ -159,7 +159,7 @@ def test_bluetooth(system):
 
 def test_end4(system, tmp_path, monkeypatch):
     assert do("abre el panel derecho") == "Solicitud enviada a end-4: Abrir el panel derecho de end-4."
-    assert system["calls"][-1] == ["qs", "-c", "ii", "ipc", "call", "sidebarRight", "open"]
+    assert system["calls"][-1] == ["qs", "-c", "ii", "ipc", "--any-display", "call", "sidebarRight", "open"]
     assert do("pon el modo oscuro") == "El tema ya es oscuro." and len(system["calls"]) == 1
     assert "claro" in do("pon el modo claro") and system["calls"][-1][-2:] == ["theme", "toggleLightDark"]
     system["ipc"] = "Target not found."

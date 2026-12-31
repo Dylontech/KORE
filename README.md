@@ -586,7 +586,8 @@ mensajes, o 1 minuto desde el primero, muestra el total. Si ya leíste o contest
 o retira la notificación. WhatsApp solo informa de mensajes leídos, no de chats abiertos, así que un aviso puede adelantarse
 si esa señal tarda más de 5 s.
 
-**Ventana de respuesta:** pulsa **Abrir** en la notificación. Muestra los últimos 30 mensajes de esa persona, con fotos,
+**Chat al lado de Kore:** pulsa **Abrir** en la notificación. Se despliega a la derecha de Kore, también en pantalla completa,
+y se cierra con **✕**, **Esc** o al ocultar el panel; lo que no enviaste queda como borrador. Si la ventana no puede crecer, tapa a Kore mientras está abierto. Muestra los últimos 30 mensajes de esa persona, con fotos,
 stickers, audios y videos, y un cuadro para responder. Ahí **Enviar** o Enter envían sin otro permiso, solo a ese chat;
 Mayús+Enter salta de línea. Necesita el panel de Kore en ejecución. Lo que llegó antes de esta versión puede verse solo como
 «[foto]». Los documentos, los stickers de tipo Lottie y lo que se ve una sola vez se abren en el teléfono.
@@ -615,8 +616,8 @@ como leído. Los mensajes se guardan sin cifrar en `~/.local/share/kore/whatsapp
 200 por chat; las credenciales, en `~/.local/share/kore/whatsapp/`. Quien copie esa carpeta puede usar tu cuenta: no la
 incluyas en copias de seguridad compartidas. El contenido de un mensaje no ejecuta acciones ni pasa a mensajes
 posteriores. Si consultas WhatsApp en un chat guardado, la respuesta queda en su historial local. Las fotos
-y los stickers se descargan solo al verlos en la ventana; los audios y videos, al pulsarlos o pedirlos. Se guardan en
-`$XDG_RUNTIME_DIR/kore/` y se borran al cerrarla. **Desvincular** cierra la sesión y borra las credenciales y los mensajes de este equipo.
+y los stickers se descargan solo al verlos en el chat; los audios y videos, al pulsarlos o pedirlos. Se guardan en
+`$XDG_RUNTIME_DIR/kore/` y se borran al cerrarlo. **Desvincular** cierra la sesión y borra las credenciales y los mensajes de este equipo.
 
 El puente se ejecuta con el modelo de permisos de Node: solo accede a su código y a sus credenciales, no puede
 iniciar programas y no recibe tus claves. Al actualizar Baileys, revisa sus avisos de seguridad y comprueba que
