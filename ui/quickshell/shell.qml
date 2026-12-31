@@ -398,6 +398,12 @@ Window {
         onTriggered: window.waitingSeconds = Math.floor((Date.now() - window.sentAt) / 1000)
     }
     readonly property bool busy: pending || (!useMock && cli.busy)
+    Timer {  // The service may have started, or come back, after the panel.
+        interval: 3000
+        repeat: true
+        running: window.visible && !window.useMock && !window.serviceAvailable && !window.busy && !window.dialogOpen && !window.approvalToken
+        onTriggered: window.transport().health()
+    }
     readonly property string avatarMood: approvalToken ? "approval" : greeting ? greeting
         : speaker.speaking ? "speaking" : pending && !liveText ? "thinking"
         : voice.listening && voice.mode === "dictate" ? "listening" : serviceAvailable ? "idle" : "offline"

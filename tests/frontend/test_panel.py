@@ -457,6 +457,9 @@ elif operation == "chat":
                                 reply="Hola. Adiós.", speak_volume=0.5)))
 elif operation == "voice":
     for line in sys.stdin: pass
+elif operation == "health" and not (here / "started").exists():
+    (here / "started").touch()  # The service was not there yet: the panel must notice when it is.
+    print(json.dumps(dict(ok=False, error=dict(message="No está en ejecución"))))
 else:
     print(json.dumps(dict(ok=True, api_version=1, provider="fake")))
 """)
