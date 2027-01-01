@@ -77,7 +77,7 @@ class Approval:
     proposal: Proposal | None = None
     model: str = ""  # Who wrote the proposal.
     local_action: (Launch | LaunchGroup | LaunchAt | DesktopStep | WindowStep | ControlStep | RoutineChange | Workflow
-                   | pages.PageStep | CommandAction | SendMessage | delegate.AgentTask | None) = None
+                   | pages.PageStep | CommandAction | SendMessage | delegate.AgentOrder | None) = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
     desktop_session: dict[str, str] = field(default_factory=dict)
@@ -96,7 +96,7 @@ class Approval:
             return "command"
         if isinstance(self.local_action, SendMessage):
             return "message"
-        if isinstance(self.local_action, delegate.AgentTask):
+        if isinstance(self.local_action, delegate.AgentOrder):
             return "agent"
         if isinstance(self.local_action, (DesktopStep, WindowStep, ControlStep, pages.PageStep, Workflow)):
             return "desktop"
@@ -111,7 +111,7 @@ class Approval:
             return self.local_action.elevated
         if isinstance(self.local_action, pages.PageStep):
             return self.local_action.serious
-        return isinstance(self.local_action, (RoutineChange, SendMessage, delegate.AgentTask))
+        return isinstance(self.local_action, (RoutineChange, SendMessage, delegate.AgentOrder))
 
     def matches(self, request_id, message, decision, token):
         if message != self.message:
@@ -475,13 +475,15 @@ class ConversationStore:
         if "whatsapp_text" not in session.memo:  # There, the whole message is the text to send.
             try:
                 task = await asyncio.to_thread(delegate.parse, message, voice=voice)
+                if isinstance(task, delegate.StopTask):
+                    task = await self.assistant.agents.stop(task.number)
             except AppError as exc:
                 raise ProviderError("app_error", str(exc)) from exc
             if task is not None:
                 for asked in ("reminder", "whatsapp_ask", "forget"):  # Any other message drops the question.
                     session.memo.pop(asked, None)
                 if isinstance(task, str):
-                    return Turn(message, (task, "neutral", self.provider.name), False)
+                    return Turn(message, (task, "neutral", self.provider.name), False, True)
                 return Approval(request_id, message, local_action=task)
         # First: «busca correos» is not a web search and «programa una alarma» is not code.
         reply = await self.assistant.handle(session.memo, message, voice=voice)
@@ -739,6 +741,12 @@ class ConversationStore:
     async def _approved(self, pending: Approval, wait: bool = False):
         if isinstance(pending.local_action, SendMessage):
             reply = await self.assistant.whatsapp.send(pending.local_action)
+            return reply, "neutral", self.provider.name
+        if isinstance(pending.local_action, delegate.AgentOrder):
+            try:
+                reply = await self.assistant.agents.approve(pending.local_action)
+            except AppError as exc:
+                raise ProviderError("app_error", str(exc)) from exc
             return reply, "neutral", self.provider.name
         if pending.local_action:
             reply, emotion, source = await self._apply_local(

@@ -2107,7 +2107,7 @@ Window {
         standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
             standardButton(Dialog.Ok).text = routine ? "Confirmar permiso" : desktop ? "Aplicar"
-                : launching ? "Abrir" : command ? "Ejecutar" : message ? "Enviar" : agent ? "Guardar tarea" : "Aplicar cambio"
+                : launching ? "Abrir" : command ? "Ejecutar" : message ? "Enviar" : agent ? "Confirmar" : "Aplicar cambio"
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Cancel).forceActiveFocus()
             reviewScroll.contentItem.contentY = 0
@@ -2144,7 +2144,7 @@ Window {
                     : approvalDialog.desktop ? "Permiso de una sola vez. Revisa los pasos; no se modifica la configuración de Hyprland."
                     : approvalDialog.launching ? "Permiso de una sola vez. La apertura se resuelve localmente."
                     : approvalDialog.message ? "Se enviará una sola vez con tu cuenta. Revisa el destinatario y el texto."
-                    : approvalDialog.agent ? "Confírmala con los botones del panel. Consúltala con «mis tareas de Claude»."
+                    : approvalDialog.agent ? "Se confirma con los botones del panel, no por voz."
                     : "Autorizas solo esta operación."
                 color: theme.muted
                 wrapMode: Text.Wrap
