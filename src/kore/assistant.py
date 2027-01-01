@@ -3,7 +3,7 @@ import asyncio
 import re
 from dataclasses import replace
 
-from . import deadlines, mail, memory, personality, reminders
+from . import agents, deadlines, mail, memory, personality, reminders
 from .config import API_TIMEOUT
 from .initiative import Initiative
 from .providers import ExternalProvider, ProviderError, RoutedProvider
@@ -51,6 +51,7 @@ class Assistant:
         self.scheduler = scheduler or Scheduler()
         self.watcher = mail.Watcher(self.scheduler)
         self.initiative = Initiative(self)
+        self.agents = agents.Runner(self.scheduler.announce)
         self.whatsapp = Bridge(self.scheduler)
         self.windows = Windows(self.whatsapp)
         self.voice = Conversations(self.whatsapp, self.initiative.silenced, self.open_whatsapp)

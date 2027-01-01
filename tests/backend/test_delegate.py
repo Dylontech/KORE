@@ -1,3 +1,4 @@
+import asyncio
 import subprocess
 
 import pytest
@@ -28,6 +29,8 @@ def repository(path):
 def projects(tmp_path, monkeypatch):
     found = [repository(tmp_path / "Faro"), repository(tmp_path / "mi-web")]
     monkeypatch.setattr(activity, "recent_projects", lambda limit=30: found)
+    monkeypatch.setattr(delegate, "executable", lambda: "/usr/bin/false")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     return found
 
 
@@ -44,6 +47,14 @@ def api(monkeypatch):
 
 async def say(api, rid, text, **extra):
     return (await api.post("/v1/chat", json={"session_id": "s", "request_id": rid, "message": text, **extra})).json()
+
+
+async def finished(api):
+    for _ in range(200):
+        if "en marcha" not in (await say(api, f"wait-{_}", "mis tareas de Claude"))["reply"]:
+            return
+        await asyncio.sleep(0.02)
+    pytest.fail("La tarea no terminó")
 
 
 def test_reads_goal_project_limits_and_criteria(projects):
@@ -104,7 +115,7 @@ def test_refuses_what_cannot_be_a_starting_point(projects, tmp_path):
         delegate.parse("encárgale a Claude que arregle el panel en nuevo")
 
 
-async def test_review_save_list_and_remove(api, projects):
+async def test_review_start_list_and_remove(api, projects):
     (projects[0].path / "suelto").write_text("x")
     async with api:
         review = await say(api, "a", ORDER)
@@ -114,10 +125,15 @@ async def test_review_save_list_and_remove(api, projects):
         assert "No hay tareas" in (await say(api, "b", "mis tareas de Claude"))["reply"]
         review = await say(api, "c", ORDER)
         done = await say(api, "c", ORDER, approval_id=review["approval_id"], decision="agent")
-        assert "tarea 1" in done["reply"] and "no ha empezado" in done["reply"]
-        assert "1. Arregle el Panel · Faro, rama main · propuesta" in (await say(api, "d", "mis tareas de Claude"))["reply"]
-        assert "Borré" in (await say(api, "e", "borra la tarea 1 de Claude"))["reply"]
-        assert "No hay ninguna" in (await say(api, "f", "borra la tarea 1 de Claude"))["reply"]
+        assert "empezó la tarea 1" in done["reply"]
+        await finished(api)
+        assert "1. Arregle el Panel · Faro, rama main · fallida" in (await say(api, "d", "mis tareas de Claude"))["reply"]
+        erase = "borra la tarea 1 de Claude"
+        review = await say(api, "e", erase)
+        assert "sin papelera" in review["approval_scope"] and delegate.workspace(1).exists()
+        await say(api, "e", erase, approval_id=review["approval_id"], decision="agent")
+        assert not delegate.workspace(1).exists()
+        assert "No hay ninguna" in (await say(api, "f", erase))["error"]["message"]
 
 
 async def test_cancelled_or_outdated_proposals_are_not_saved(api, projects):
