@@ -91,7 +91,9 @@ Item {
         thinking: {face: {Fcl_ALL_Sorrow: 0.12}, head: [-3, 9, 6]},
         speaking: {face: {Fcl_ALL_Fun: 0.2}, head: [0, 0, 0]},
         approval: {face: {Fcl_ALL_Angry: 0.2, Fcl_ALL_Surprised: 0.3}, head: [2, 0, 0]},
-        offline: {face: {Fcl_EYE_Close: 1}, head: [14, 3, 6]}
+        offline: {face: {Fcl_EYE_Close: 1}, head: [14, 3, 6]},
+        asleep: {face: {Fcl_EYE_Close: 1}, head: [14, 3, 6]},
+        greeting: {face: {Fcl_ALL_Fun: 0.35}, head: [0, 0, -4]}
     })
 
     // Emotions of a reply, over "idle" and "speaking". "first" is the reaction and "face" what stays.
@@ -169,6 +171,7 @@ Item {
         if (mood === "listening") return gestures.ear
         if (mood === "thinking") return gestures.chin
         if (mood === "approval") return gestures.wait
+        if (mood === "greeting") return gestures.wave
         if (feeling && phase < burst) return gestures[emotion]
         if (mood === "speaking") {
             if (phase > nextGesture) {
@@ -257,7 +260,7 @@ Item {
     }
     function step(seconds) {
         const pose = resting && mood === "idle" ? poses.offline : poses[mood] || poses.idle
-        const ease = 1 - Math.exp(-seconds * 6)
+        const ease = 1 - Math.exp(-seconds * (mood === "greeting" ? 2.2 : 6))  // She wakes up slowly.
         const reacting = phase < burst, nod = feeling?.head ?? [0, 0, 0]
         head = head.map((value, axis) => value + (pose.head[axis] + nod[axis] * (reacting ? 1 : 0.5) - value) * ease)
         const breath = Math.sin(phase * 1.7), sway = Math.sin(phase * 0.55)

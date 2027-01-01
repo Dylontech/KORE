@@ -25,6 +25,7 @@
             switch (step) {
             case 0:
                 check(panelIpc.reply("uno") === "ok" && w.visible && !w.composer.enabled && window.visible)
+                check(!intro.running, "la K no tapa el chat")
                 check(window.width === 820 && window.koreWidth === 420 && w.width === 400)
                 ++step
                 break
@@ -67,6 +68,7 @@
                 break
             case 8:
                 if (!wait(w.loaded)) return
+                check(!intro.running, "la K no tapa el chat")
                 check(w.composer.text === "a medias" && window.visible && w.composer.activeFocus)
                 window.regrown = true  // As in a window that cannot grow.
                 window.width = 420

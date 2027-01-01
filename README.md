@@ -7,7 +7,9 @@ con «Oye Kore» puede:
 
 - conversar mediante la API que elijas, [con el estilo que prefieras](#personalidad), y [recordar lo que le pidas](#memoria);
 - [abrir programas](#abrir-programas-localmente), [mover ventanas y ejecutar rutinas](#hyprland-y-rutinas-con-permiso-persistente);
-- [cambiar archivos](#cambios-de-archivos-con-autorización) y [ejecutar comandos](#comandos-del-sistema), con tu autorización;
+- [controlar el volumen, la música, el brillo, las redes y end-4](#controlar-el-equipo-y-end-4);
+- [abrir sitios web](#abrir-sitios-web) y [controlar las páginas](#controlar-las-páginas) de Chrome;
+- [cambiar archivos](#cambios-de-archivos-con-autorización) y [ejecutar comandos](#comandos-del-sistema), con tu autorización, y encadenar [varios pasos](#tareas-de-varios-pasos);
 - crear [recordatorios y alarmas](#recordatorios-y-alarmas), consultar [Gmail](#gmail-en-solo-lectura) y usar [WhatsApp](#whatsapp).
 
 El servicio, tus datos y la voz de Kore están en tu equipo. El chat y el dictado usan API externas: consulta
@@ -37,11 +39,25 @@ Después abre el panel con `~/.local/bin/kore-panel` y configura tu API en **⚙
 
 Puedes repetir el instalador para añadir opciones. Fuera de la carpeta del proyecto solo crea el servicio
 `kored`, el lanzador `kore-panel` y un enlace al panel en `~/.config/quickshell/kore`; si ya tenías un servicio o
-lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muestra la línea para el atajo.
+lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muestra las líneas para el atajo y para el [saludo de inicio](#saludo-al-iniciar-sesión).
 
 - **Actualizar:** `git pull` y `./install.sh` con las mismas opciones. Reinicia el servicio; si el panel está abierto, ciérralo y ábrelo.
 - **Desinstalar:** `./uninstall.sh`. Conserva tus ajustes, claves, chats y modelos, y muestra dónde están.
 - Kore se ejecuta desde la carpeta clonada: desinstala antes de moverla o borrarla.
+
+### Saludo al iniciar sesión
+
+Kore puede abrirse al entrar en Hyprland: aparece dormida, despierta, te saluda por tu nombre y pregunta qué van a hacer hoy.
+Añade una de estas líneas a tu configuración, y bórrala para quitarlo:
+
+```text
+Lua:   hl.on("hyprland.start", function () hl.exec_cmd("~/.local/bin/kore-panel --greet") end)
+.conf: exec-once = ~/.local/bin/kore-panel --greet
+```
+
+Usa el nombre de **⚙ → Estilo** o, si está vacío, tu usuario del sistema. Dice «Buenos días», «Buenas tardes» o «Buenas noches»
+según la hora, en voz alta solo si la activaste en **⚙ → Voz y audio**. No se envía nada a tu API. Para verlo sin reiniciar,
+ejecuta `~/.local/bin/kore-panel --greet` con el chat vacío. Si instalaste Kore antes, repite `./install.sh`.
 
 ## Novedades
 
@@ -64,6 +80,10 @@ lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muest
   varias consultas. Viene desactivado y eliges cada fuente en **⚙ → Permisos**.
 - **[Tareas de varios pasos](#tareas-de-varios-pasos):** Kore encadena programas, ventanas, rutinas, archivos y comandos en una sola petición, y usa
   el resultado de cada paso para el siguiente. Viene desactivado y mantiene los permisos.
+- **[Control del equipo](#controlar-el-equipo-y-end-4):** volumen, música, brillo, luz nocturna, wifi, Bluetooth y paneles de end-4, por texto
+  o voz, sin usar la API. También sirven como pasos de una rutina.
+- **[Baja el audio mientras te escucha](#baja-el-audio-mientras-te-escucha):** la música, los videos y los juegos bajan mientras hablas y después
+  recuperan su volumen.
 - **[Controlar las páginas](#controlar-las-páginas):** con la extensión de Chrome, «pon Dark en Netflix» lo reproduce, y puedes pausar, adelantar,
   pulsar botones, escribir, desplazarte y manejar pestañas.
 - **[Sitios web y cuentas de Chrome](#abrir-sitios-web):** «abre Netflix», «busca lofi en YouTube» o «abre Gmail con la cuenta farmacia»,
@@ -72,6 +92,10 @@ lanzador con ese nombre, guarda una copia. No cambia Hyprland: al terminar muest
 - **Detener:** mientras Kore piensa, el botón **Detener** corta la espera. No interrumpe una acción que ya autorizaste.
 - **Menú de acciones:** el botón **+** sustituye a **Web**. Reúne búsquedas, programas, comandos, recordatorios, recuerdos,
   WhatsApp, correo y archivos. Los permisos no cambian.
+- **Animación de entrada:** al abrir el panel, una lluvia de caracteres forma una K. Se salta con un clic, con **Esc** o al escribir.
+- **Saludo al iniciar sesión:** Kore puede abrirse, despertar y saludarte por tu nombre. [Cómo activarlo](#saludo-al-iniciar-sesión).
+- **[Tareas para Claude Code](#tareas-para-claude-code):** Kore le encarga una tarea en segundo plano, en una copia de tu proyecto, avisa al terminar y muestra el diff para aceptarlo o descartarlo.
+- **Corrección:** si el servicio arranca después del panel o se reinicia, el panel vuelve a conectarse solo.
 
 ### 0.1.1
 
@@ -361,7 +385,7 @@ WhatsApp no se pueden consultar así. Los ajustes se guardan en `$XDG_CONFIG_HOM
 ### Tareas de varios pasos
 
 Marca **Hacer tareas de varios pasos** en **⚙ → Permisos** para pedir cosas como «abre kitty, pásala al escritorio 2 y baja el volumen».
-Kore puede abrir programas, cerrar y mover ventanas, [controlar el equipo](#controlar-el-equipo-y-end-4), ejecutar tus rutinas, cambiar archivos y ejecutar comandos, hasta seis acciones por
+Kore puede abrir programas y [sitios conocidos](#abrir-sitios-web), cerrar y mover ventanas, [controlar el equipo](#controlar-el-equipo-y-end-4), ejecutar tus rutinas, cambiar archivos y ejecutar comandos, hasta seis acciones por
 petición. No puede enviar mensajes, leer correo, crear recordatorios ni guardar rutinas de esta forma.
 
 - **Permisos:** cada paso pide autorización por separado e indica qué se hizo antes. Si cancelas uno, la tarea termina ahí.
@@ -385,6 +409,36 @@ pregunta antes de un comando con `sudo` (o `pkexec`, `doas`, `su`, `run0`) y al 
 Un comando sin sudo puede borrar tus archivos personales: el modelo tiene la instrucción de
 preguntar antes de algo difícil de revertir que no pediste, pero eso no es una garantía.
 Se guarda en `$XDG_CONFIG_HOME/kore/permissions.toml`; si no se puede leer, Kore vuelve a preguntar siempre.
+
+### Tareas para Claude Code
+
+Kore puede encargar una tarea a [Claude Code](https://claude.com/claude-code), que trabaja en segundo plano mientras sigues con lo tuyo. Necesitas tenerlo
+instalado y con la sesión iniciada.
+
+- **Encargar:** `encárgale a Claude que corrija las pruebas en MiProyecto. Límites: no toques la CI. Criterios: pasan las pruebas`. Los límites y
+  los criterios son opcionales.
+- **Seguir:** en **+ → Ver tareas de Claude** están su estado, el resumen, el diff y los botones **Detener**, **Aceptar** y **Descartar**.
+- **Por chat:** `mis tareas de Claude`, `muestra la tarea 1 de Claude`, `detén la tarea 1 de Claude`, `acepta la tarea 1 de Claude`, `empieza la
+  tarea 2 de Claude` y `borra la tarea 1 de Claude`.
+
+El proyecto debe ser una carpeta que hayas abierto en VS Code. Si no lo nombras, Kore te pide repetir la petición con el proyecto; con «en este
+proyecto» usa el último que abriste.
+
+- **Permiso:** antes de empezar muestra el proyecto, el objetivo, los límites y los criterios. Se confirma con el botón, no por voz, también en el modo solo sudo.
+- **Tus archivos no cambian.** En un repositorio git trabaja en una copia del último commit, con la rama nueva `kore/tarea-N`; lo que no tenga commit no entra. En una
+  carpeta sin git, la lee y escribe solo en otra nueva. Esas copias están en `$XDG_DATA_HOME/kore/claude/` y ocupan espacio hasta que aceptas o descartas la tarea.
+- **Solo lee y escribe archivos.** No ejecuta comandos, pruebas ni los hooks del proyecto, y no navega. Por eso no puede comprobar su trabajo ni generar un video.
+- **Skills:** si nombras una instalada, como «usa kore-iceberg», puede leer tu carpeta de skills y seguir sus instrucciones, sin ejecutar sus programas.
+- **Una a la vez,** con un máximo de 30 minutos. Kore avisa al terminar. Si se cierra el servicio, la tarea se interrumpe.
+- **Aceptar** pasa los cambios a tu proyecto, sin commit: entran todos o ninguno. Kore se detiene sin tocar nada si estás en otra rama, si tienes cambios
+  sin commit en los mismos archivos, si chocan con lo que hay ahora o si la copia cambió desde que la revisaste. En una carpeta sin git solo añade archivos:
+  nunca sobrescribe. Guarda antes lo que tengas abierto en el editor, porque Kore no ve lo que no está en el disco.
+- **Descartar** borra la tarea y su copia, sin papelera. Si hiciste commits en su rama, la rama se conserva.
+- **Revisa el diff y pasa tus pruebas:** Kore todavía no las ejecuta por ti.
+
+**Privacidad:** Claude Code envía a Anthropic lo que lee y gasta el uso de tu cuenta. En una carpeta sin git puede leer todo su contenido, también
+archivos ocultos como `.env`. El encargo no pasa por tu API de chat, salvo la voz, que se transcribe con la API de dictado. Las tareas y sus resúmenes se guardan sin
+cifrar en `$XDG_DATA_HOME/kore/tasks.sqlite3` (modo `0600`).
 
 ### Controlar el equipo y end-4
 
@@ -728,8 +782,9 @@ el nombre de un monitor conectado y una aplicación con ventanas abiertas. Puede
    para abrir terminal y luego mueve la ventana de kitty al escritorio dos».
    Admite hasta ocho acciones, contando cada aplicación.
 2. Revisa el plan y confirma el permiso persistente **con el botón del panel**.
-   Guardar no ejecuta nada. Solo admite aperturas normales sin duplicados y las
-   acciones de escritorio anteriores. No autoriza web, archivos, correo ni otras rutinas.
+   Guardar no ejecuta nada. Admite aperturas normales sin duplicados, las acciones de
+   escritorio anteriores, [sitios web](#abrir-sitios-web) y [controles del equipo](#controlar-el-equipo-y-end-4).
+   No autoriza búsquedas en internet, control de páginas, archivos, comandos, correo ni otras rutinas.
 3. Al escribir y enviar `ejecuta rutina trabajo` se ejecutan esos pasos **sin pedir otro permiso**,
    también después de reiniciar. Si la dictas, Kore muestra los pasos y pide confirmación
    cada vez, porque la voz no identifica a quien habla. Si un lanzador
@@ -779,7 +834,7 @@ Estas operaciones no incluyen borrado recursivo ni elevación de privilegios.
 
 El puente sigue usando `chat`. Si responde `requires_approval: true`, reenvía el mismo
 `session_id`, `request_id` y `message` con el `approval_id` devuelto y `decision` igual
-a `approval_kind` (`apply`, `launch`, `desktop`, `command`, `routine` o `message`) o `cancel`.
+a `approval_kind` (`apply`, `launch`, `desktop`, `command`, `routine`, `message` o `agent`) o `cancel`.
 No se admite `external_approved: true`. El origen `source` es `text` por defecto y
 `voice` para un dictado; no concede permisos. Las operaciones de archivos usan `apply`,
 la apertura de aplicaciones `launch`, los comandos `command`, los envíos de WhatsApp `message`, y los cambios de escritorio y las rutinas dictadas
@@ -817,8 +872,16 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 - El panel incluye copiar respuestas, confirmación de limpieza, scroll, nombres accesibles y reintento de mensajes/servicio.
 - La fase de integración end-4 tiene un staging opcional, informe de compatibilidad y reversión protegida; no modifica la configuración activa.
 - El dock de notificaciones es opcional y sí cambia la configuración activa de end-4: sustituye su popup y guarda el original.
-- Siguen pendientes el resto de la integración activa con end-4, el aprendizaje automático de hábitos y el calendario.
 - Las pruebas de acciones usan carpetas temporales, API simulada y dobles de Hyprland, del llavero, de Gmail y de WhatsApp. No prueban el micrófono ni reorganizan el escritorio real.
+
+## Hoja de ruta
+
+La meta en curso es la **0.6.0, desarrollo y herramientas**. Las [tareas para Claude Code](#tareas-para-claude-code) ya se ejecutan, se revisan en el panel y se
+aceptan o descartan. Falta pasar las pruebas del proyecto antes de aceptar, recibir diagnósticos de VS Code y documentar Copilot.
+
+También siguen pendientes una voz mexicana, integrar el panel en la configuración activa de end-4, la tienda de la habitación, y la copia de
+seguridad y migración de los datos. El estado de cada meta y sus condiciones están en
+[Versiones y criterios de aceptación](Kore_Agentes_v0.1/03_Versiones.md).
 
 ## Licencia
 

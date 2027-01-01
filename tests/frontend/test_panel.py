@@ -10,11 +10,26 @@ import subprocess
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 
 import pytest
+
+# Claude Code is never run: only its result is there.
+FINISHED_TASK = """
+import sys
+from pathlib import Path
+from kore import delegate
+delegate.executable = lambda: "/usr/bin/false"
+project = Path(sys.argv[1])
+project.mkdir()
+task = delegate.AgentTask(path=project, branch="", base="", goal="Escribir un guion", criteria="x")
+number = task.save()
+(delegate.begin(number, task) / "guion.md").write_text("uno\\ndos\\n")
+delegate.finish(number, "done", "Listo.")
+"""
 
 
 def run_panel(directory, check_file, env):
@@ -113,6 +128,32 @@ console.log(JSON.stringify({still, swing, end, gap}))
     assert values["still"] < 1e-9 and values["end"] < 1e-6  # Rest is stable.
     assert values["swing"] > 1e-4  # The hair arrives after the head.
     assert values["gap"] > 0.02  # A sphere pushes it away.
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node no instalado")
+@pytest.mark.parametrize("columns, rows", [(46, 39), (108, 49), (150, 68), (10, 5)])
+def test_the_rain_leaves_a_whole_k(columns, rows):
+    source = (Path(__file__).resolve().parents[2] / "ui/quickshell/AsciiRain.js").read_text()
+    check = f"""
+const rain = create({columns}, {rows}, Math.random), times = [0, 0.4, 0.8, 1.1, formed, 1.9]
+console.log(JSON.stringify(times.map(time => frame(rain, time))))
+"""
+    result = subprocess.run(["node", "-e", source.removeprefix(".pragma library") + check],
+                            timeout=20, capture_output=True, text=True, check=True)
+    frames = json.loads(result.stdout)
+    for frame in frames:
+        for layer in frame.values():
+            assert len(layer) == rows and {len(row) for row in layer} == {columns}
+    cells = [{(x, y) for y, row in enumerate(frame["solid"]) for x, char in enumerate(row) if char != " "} for frame in frames]
+    assert not cells[0] and all(before <= after for before, after in pairwise(cells))
+    assert cells[-2] == cells[-1] and cells[-1]  # Complete in time.
+    if columns < 14:
+        return  # Too small for the whole letter, but it does not fail.
+    (left, right), (top, bottom) = ((min(axis), max(axis)) for axis in zip(*cells[-1], strict=True))
+    assert abs(left - (columns - 1 - right)) <= 1 and abs(top - (rows - 1 - bottom)) <= 1
+    size = (bottom - top + 1) // 7
+    assert ["".join("#" if (left + 2 * size * x, top + size * y) in cells[-1] else "." for x in range(7)) for y in range(7)] == [
+        "##...##", "##..##.", "##.##..", "####...", "##.##..", "##..##.", "##...##"]
 
 
 @pytest.mark.skipif(not shutil.which("qs"), reason="Quickshell no instalado")
@@ -269,6 +310,41 @@ else:
         assert (directory / "spoken").read_text() == "cancelada 0.5\nprueba 1\n"
 
 
+@pytest.mark.skipif(not shutil.which("qs"), reason="Quickshell no instalado")
+def test_greeting_at_login():
+    with TemporaryDirectory() as temp:
+        directory = Path(temp)
+        bridge = directory / "korectl"
+        bridge.write_text(f"#!{sys.executable}\n" + """
+import json, pathlib, sys, time
+here = pathlib.Path(__file__).parent
+operation = sys.argv[1]
+if operation == "speak":
+    data = json.loads(sys.stdin.readline())
+    with (here / "spoken").open("a") as log:
+        print(data["text"], data["volume"], file=log)
+    time.sleep(5)
+elif operation == "settings":
+    with (here / "asked").open("a") as log:
+        log.write("x")
+    asked = (here / "asked").stat().st_size
+    if asked == 1:  # The service is still starting.
+        print(json.dumps({"ok": False, "error": {"message": "sin servicio"}}))
+    else:
+        print(json.dumps({"ok": True, "personality": {"name": "Ana" if asked == 2 else ""},
+                          "speech": {"output": {"enabled": asked == 2, "volume": 0.5}}}))
+else:
+    print(json.dumps({"ok": True, "api_version": 1, "provider": "fake"}))
+""")
+        bridge.chmod(0o700)
+        env = dict(os.environ, XDG_RUNTIME_DIR=temp, XDG_CONFIG_HOME=temp, XDG_DATA_HOME=temp, USER="usuario",
+                   QT_QPA_PLATFORM="offscreen", KORE_UI_MOCK="0", KORE_START_HIDDEN="1",
+                   PATH=temp + os.pathsep + os.environ["PATH"])
+        run_panel(directory, "greeting_checks.qmlpart", env)
+        spoken = (directory / "spoken").read_text()
+        assert re.fullmatch(r"Buen[oa]s (días|tardes|noches), Ana\. ¿Qué vamos a hacer hoy\? 0\.5\n", spoken)
+
+
 @pytest.mark.skipif(not shutil.which("qs") or not shutil.which("ffmpeg"), reason="Quickshell o ffmpeg no instalado")
 def test_whatsapp_reply_window():
     with TemporaryDirectory() as temp:
@@ -355,6 +431,7 @@ def test_lookups_and_stop_with_real_bridge():
                    KORE_EXTERNAL_MODEL="modelo", KORE_EXTERNAL_API_KEY="dummy", KORE_VOICE_MODEL=str(directory / "no-vosk"),
                    KORE_WHATSAPP_BRIDGE=temp, KORE_STT_URL="", KORE_STT_MODEL="", KORE_STT_API_KEY="",
                    PATH=os.pathsep.join([str(Path(sys.executable).parent), os.environ["PATH"]]))
+        subprocess.run([sys.executable, "-c", FINISHED_TASK, str(directory / "Videos")], env=env, check=True)
         with subprocess.Popen([sys.executable, "-m", "kore.kored"], env=env) as server:
             try:
                 deadline = time.monotonic() + 10
@@ -362,6 +439,7 @@ def test_lookups_and_stop_with_real_bridge():
                     assert server.poll() is None and time.monotonic() < deadline, "No se pudo iniciar el servicio temporal"
                     time.sleep(0.05)
                 run_panel(directory, "agent_checks.qmlpart", env)
+                assert (directory / "Videos/guion.md").read_text() == "uno\ndos\n"
                 assert (directory / "notas/a.txt").read_text() == "hola"
             finally:
                 release.set()
@@ -395,6 +473,9 @@ elif operation == "chat":
                                 reply="Hola. Adiós.", speak_volume=0.5)))
 elif operation == "voice":
     for line in sys.stdin: pass
+elif operation == "health" and not (here / "started").exists():
+    (here / "started").touch()  # The service was not there yet: the panel must notice when it is.
+    print(json.dumps(dict(ok=False, error=dict(message="No está en ejecución"))))
 else:
     print(json.dumps(dict(ok=True, api_version=1, provider="fake")))
 """)

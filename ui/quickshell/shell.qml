@@ -43,14 +43,19 @@ Window {
         shift = 0
         regrown = false
         lastWidth = usualWidth
-        if (visible) placement.restart()
-        else if (ready) resetPanel()
+        if (visible) {
+            placement.restart()
+            if (ready && !intro.interrupted) intro.play()
+        } else {
+            intro.skip()
+            if (ready) resetPanel()
+        }
     }
 
     IpcHandler {
         id: panelIpc
         target: "kore"
-        function approvalProtocol(): string { return "apply-launch-desktop-routine-command-message-v4" }
+        function approvalProtocol(): string { return "apply-launch-desktop-routine-command-message-agent-v5" }
         function chatMode(): string { return window.savedId ? "saved" : "temporary" }
         function voiceStatus(): string {
             if (voice.failure) return "error"
@@ -71,6 +76,11 @@ Window {
             window.requestActivate()
         }
         function hide() { window.dismiss() }
+        // At login: Kore wakes up and says hello. It never interrupts something in progress.
+        function greet(): string {
+            show()
+            return window.useMock ? "mock" : window.greet() ? "ok" : "busy"
+        }
         // The microphone stays paused meanwhile, so Kore does not hear itself.
         function say(text: string, volume: real): string {
             if (window.useMock) return "mock"
@@ -108,7 +118,7 @@ Window {
     }
     VoiceInput {
         id: voice
-        reviewing: !!window.approvalToken && window.approvalKind !== "routine"
+        reviewing: !!window.approvalToken && !approvalDialog.buttonsOnly
             && approvalDialog.opened && window.visible && window.active
         paused: holding.running || replyPanel.playing || speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
             || window.dialogOpen
@@ -145,6 +155,65 @@ Window {
         onFailureChanged: if (failure) window.visible = true
     }
 
+    // The greeting at login: "asleep", then "greeting", then "" again. The text stays in the empty chat.
+    property string greeting: ""
+    property string greetingText: ""
+    property var greetingSettings: null  // Until they arrive, Kore sleeps.
+    property int greetingTries: 0
+    property double greetedAt: 0
+    readonly property bool dictating: voice.listening && voice.mode === "dictate"
+    onDictatingChanged: if (dictating) endGreeting()
+    function greet() {
+        if (greeting || pending || approvalToken || messages.count || savedId || dialogOpen || dictating
+            || holding.running || replyPanel.shown || speaker.speaking) return false
+        greetingText = ""
+        greetingSettings = null
+        greetingTries = 0
+        greeting = "asleep"
+        greetingService.call("settings", null)
+        return true
+    }
+    function greetingFor(hour, name) {
+        const hello = hour >= 5 && hour < 12 ? "Buenos días" : hour >= 12 && hour < 19 ? "Buenas tardes" : "Buenas noches"
+        return hello + (name ? ", " + name : "") + ". ¿Qué vamos a hacer hoy?"
+    }
+    function wakeUp() {
+        greetingText = greetingFor(new Date().getHours(), greetingSettings.personality?.name || Quickshell.env("USER"))
+        greetedAt = Date.now()
+        greeting = "greeting"
+        const output = greetingSettings.speech?.output
+        if (output?.enabled) speaker.speak(greetingText, output.volume)
+    }
+    function endGreeting() {
+        if (greeting === "greeting") speaker.stop()
+        greeting = ""
+    }
+    Korectl {
+        id: greetingService
+        onFinished: (request, data) => {
+            if (window.greeting !== "asleep") return
+            if (data.ok) window.greetingSettings = data
+            else if (++window.greetingTries < 10) greetingRetry.restart()  // The service may still be starting.
+            else window.greetingSettings = {}
+        }
+    }
+    Timer {
+        id: greetingRetry
+        interval: 1000
+        onTriggered: if (window.greeting === "asleep") greetingService.call("settings", null)
+    }
+    Timer {
+        interval: 1500
+        running: window.greeting === "asleep" && !!window.greetingSettings && !!avatarStage.avatar && !intro.running
+        onTriggered: window.wakeUp()
+    }
+    Timer {
+        interval: 250
+        repeat: true
+        running: window.greeting === "greeting"
+        onTriggered: if (Date.now() - window.greetedAt >= 4000 && !speaker.speaking) window.greeting = ""
+    }
+
     // The chat on the left and Kore on the right, when the window is wide enough.
     readonly property bool wide: preferences.layout === "wide" && preferences.avatar !== "2d"
     property bool environment: false  // Full screen.
@@ -155,7 +224,7 @@ Window {
     readonly property real koreWidth: beside ? width - replyWidth : width
     readonly property bool split: (wide || environment) && koreWidth >= 720
     readonly property real chatWidth: split ? Math.min(560, koreWidth / 2) : koreWidth
-    readonly property bool dialogOpen: settingsDialog.visible || chatsDialog.visible || memoryDialog.visible
+    readonly property bool dialogOpen: settingsDialog.visible || chatsDialog.visible || memoryDialog.visible || tasksDialog.visible
         || clearDialog.visible || sourceDialog.visible || editDialog.visible || deleteDialog.visible
     property string spot: "room"
     property bool spotOpen: false  // The card of that spot.
@@ -288,7 +357,7 @@ Window {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: (window.environment || replyPanel.shown) && !window.dialogOpen && !approvalDialog.visible && !actionsMenu.visible
+        enabled: (window.environment || replyPanel.shown) && !intro.running && !window.dialogOpen && !approvalDialog.visible && !actionsMenu.visible
         onActivated: window.goBack()
         onActivatedAmbiguously: window.goBack()  // An open tooltip also takes Escape.
     }
@@ -329,7 +398,14 @@ Window {
         onTriggered: window.waitingSeconds = Math.floor((Date.now() - window.sentAt) / 1000)
     }
     readonly property bool busy: pending || (!useMock && cli.busy)
-    readonly property string avatarMood: approvalToken ? "approval" : speaker.speaking ? "speaking" : pending && !liveText ? "thinking"
+    Timer {  // The service may have started, or come back, after the panel.
+        interval: 3000
+        repeat: true
+        running: window.visible && !window.useMock && !window.serviceAvailable && !window.busy && !window.dialogOpen && !window.approvalToken
+        onTriggered: window.transport().health()
+    }
+    readonly property string avatarMood: approvalToken ? "approval" : greeting ? greeting
+        : speaker.speaking ? "speaking" : pending && !liveText ? "thinking"
         : voice.listening && voice.mode === "dictate" ? "listening" : serviceAvailable ? "idle" : "offline"
     property string liveText: ""  // The answer while it is written. The final one takes its place.
     property string arriving: ""  // Shown a few times per second: each change lays out the whole message.
@@ -397,6 +473,8 @@ Window {
         transport().chats(payload)
     }
     function resetPanel() {
+        endGreeting()
+        greetingText = ""
         speaker.stop()
         emotion = "neutral"
         voice.cancelDictation()
@@ -422,6 +500,7 @@ Window {
         chatsDialog.close()
         chatsDialog.items = []
         memoryDialog.forget()
+        tasksDialog.forget()
         sharedMemories = {}
         consultedSources = {}
         chatName.clear()
@@ -530,6 +609,8 @@ Window {
         submitMessage(option.label, null, "text", {question: question.id, option: option.id})
     }
     function submitMessage(message, resumeAfter, source, answer) {
+        greeting = ""
+        greetingText = ""
         speaker.stop()
         emotion = "neutral"
         spokenRequest = ""
@@ -793,6 +874,7 @@ Window {
             }
         }
         function onMemoriesFinished(data) { if (memoryDialog.visible) memoryDialog.finish(data) }
+        function onTasksFinished(data) { if (tasksDialog.visible) tasksDialog.finish(data) }
         function onQuestionAsked(session, requestId, asked) {
             if (session !== sessionId || requestId !== pendingRequestId) return
             question = {id: asked.id, requestId, options: asked.options, suggested: asked.suggested}
@@ -848,6 +930,8 @@ Window {
             else if (operation === "settings" || operation === "save-settings" || operation === "save-stt" || operation === "save-permissions" || operation === "save-mail" || operation === "save-initiative" || operation === "save-personality" || operation === "save-whatsapp") {
                 savingSettings = false
                 errorMessage = message
+            } else if (operation === "tasks") {
+                if (tasksDialog.visible) tasksDialog.failure = message
             } else if (operation === "memories") {
                 if (memoryDialog.visible) memoryDialog.failure = message
             } else if (operation === "chats") {
@@ -871,6 +955,7 @@ Window {
 
     Component.onCompleted: {
         ready = true
+        if (visible) intro.play()
         transport().health()
         if (!useMock) askRoom({})  // Kore may be resting since before.
     }
@@ -1100,7 +1185,11 @@ Window {
             Label {
                 id: emptyChatLabel
                 Layout.fillWidth: true
-                text: savedId ? "Este chat está vacío" : "¿En qué trabajamos hoy?"
+                text: savedId ? "Este chat está vacío" : greetingText || "¿En qué trabajamos hoy?"
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                opacity: window.greeting === "asleep" ? 0 : 1
+                Behavior on opacity { NumberAnimation { duration: 600 } }
                 color: theme.text
                 padding: 6
                 background: Rectangle { color: theme.window; radius: theme.radius }  // Over the avatar.
@@ -1370,6 +1459,7 @@ Window {
                             y: -height - 6
                             height: Math.min(implicitHeight, window.height * 0.6)
                             onChosen: (text, send) => window.runAction(text, send)
+                            onTasksRequested: tasksDialog.open()
                         }
                     }
                     NeonButton { text: "Limpiar"; enabled: !busy && messages.count > 0; Accessible.name: "Limpiar conversación"; onClicked: clearConversation() }
@@ -1399,6 +1489,17 @@ Window {
         id: copyNoticeTimer
         interval: 1800
         onTriggered: copyNotice = ""
+    }
+
+    TasksDialog {
+        id: tasksDialog
+        colors: theme
+        working: window.busy
+        anchors.centerIn: parent
+        width: Math.min(760, window.width - 24)
+        height: Math.min(680, window.height - 32)
+        onRequested: payload => window.transport().tasks(payload)
+        onSaid: text => window.runAction(text, true)
     }
 
     MemoryDialog {
@@ -2011,8 +2112,10 @@ Window {
         readonly property bool routine: window.approvalKind === "routine"
         readonly property bool command: window.approvalKind === "command"
         readonly property bool message: window.approvalKind === "message"
+        readonly property bool agent: window.approvalKind === "agent"
+        readonly property bool buttonsOnly: routine || agent  // The voice does not identify the speaker.
         title: routine ? "Permiso persistente" : desktop ? "Confirmar cambio de escritorio"
-            : launching ? "Confirmar apertura" : command ? "Confirmar comando" : message ? "Confirmar WhatsApp" : "Revisar cambio en el sistema"
+            : launching ? "Confirmar apertura" : command ? "Confirmar comando" : message ? "Confirmar WhatsApp" : agent ? "Tarea para Claude Code" : "Revisar cambio en el sistema"
         modal: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         width: Math.min(400, window.width - 24)
@@ -2020,7 +2123,7 @@ Window {
         standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
             standardButton(Dialog.Ok).text = routine ? "Confirmar permiso" : desktop ? "Aplicar"
-                : launching ? "Abrir" : command ? "Ejecutar" : message ? "Enviar" : "Aplicar cambio"
+                : launching ? "Abrir" : command ? "Ejecutar" : message ? "Enviar" : agent ? "Confirmar" : "Aplicar cambio"
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Cancel).forceActiveFocus()
             reviewScroll.contentItem.contentY = 0
@@ -2057,12 +2160,13 @@ Window {
                     : approvalDialog.desktop ? "Permiso de una sola vez. Revisa los pasos; no se modifica la configuración de Hyprland."
                     : approvalDialog.launching ? "Permiso de una sola vez. La apertura se resuelve localmente."
                     : approvalDialog.message ? "Se enviará una sola vez con tu cuenta. Revisa el destinatario y el texto."
+                    : approvalDialog.agent ? "Se confirma con los botones del panel, no por voz."
                     : "Autorizas solo esta operación."
                 color: theme.muted
                 wrapMode: Text.Wrap
             }
             RowLayout {
-                visible: voice.listening && !approvalDialog.routine
+                visible: voice.listening && !approvalDialog.buttonsOnly
                 Layout.fillWidth: true
                 Label {
                     Layout.fillWidth: true
@@ -2077,5 +2181,24 @@ Window {
         }
         onAccepted: window.decideApproval(window.approvalKind)
         onRejected: window.decideApproval("cancel")
+    }
+
+    AsciiIntro {
+        id: intro
+        // What needs the user now is never covered.
+        readonly property bool interrupted: window.dialogOpen || !!window.approvalToken || window.pending || replyPanel.shown
+        onInterruptedChanged: if (interrupted) skip()
+        anchors.fill: parent
+        colors: theme
+    }
+    Connections {
+        target: composer
+        function onTextChanged() { if (composer.text) intro.skip() }
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: intro.running
+        onActivated: intro.skip()
+        onActivatedAmbiguously: intro.skip()
     }
 }

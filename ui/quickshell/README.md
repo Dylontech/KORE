@@ -126,11 +126,27 @@ no hacen falta.
 
 Con el avatar 2D no se dibuja la habitación, pero sus tarjetas funcionan igual.
 
+### Animación de entrada
+
+Cada vez que se muestra el panel, `AsciiIntro.qml` lo cubre unos 2 segundos con una lluvia de caracteres que forma una K. Se salta con un
+clic, con Esc o al escribir, y termina sola si se abre un diálogo o una autorización. La forma de la letra y los tiempos de la lluvia están en
+`AsciiRain.js`.
+
+### Saludo de inicio
+
+`kore-panel --greet` llama a `greet` por IPC. El avatar pasa por los estados `asleep` y `greeting`, y la frase queda en el chat vacío
+hasta el primer mensaje. Espera a `kored` hasta 10 segundos; sin respuesta, saluda sin voz y con el usuario del sistema. No saluda si
+hay un chat con mensajes u otra cosa en curso.
+
 ### Menú de acciones
 
 **+**, junto a **Enviar**, está en el modo real. Casi todas las acciones preparan el mensaje para que lo completes.
 Solo se envían al elegirlas las consultas que no cambian nada: rutinas, recordatorios y correos nuevos. Las autorizaciones
 son las mismas que al escribirlo. Las acciones están en `ActionsMenu.qml`.
+
+### Tareas para Claude Code
+
+`TasksDialog.qml` muestra las tareas, su resumen y su diff. Se abre en **+ → Ver tareas de Claude** y se actualiza cada 3 s mientras haya una en marcha.
 
 ### Consumo: 3D o 2D
 

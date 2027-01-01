@@ -1,0 +1,74 @@
+
+    Timer {
+        interval: 80
+        running: true
+        repeat: true
+        property int ticks: 0
+        property int step: 0
+        property double since: 0
+        function check(ok, what) {
+            if (ok) return
+            console.error("Fallo del saludo", step, what, greeting, greetingText, errorMessage)
+            running = false
+            Qt.quit()
+            throw Error("Comprobación fallida")
+        }
+        onTriggered: {
+            if (++ticks > 400) check(false, "tiempo agotado")
+            const mood = avatarStage.avatar?.mood
+            switch (step) {
+            case 0:
+                check(greetingFor(4, "Ana") === "Buenas noches, Ana. ¿Qué vamos a hacer hoy?", "madrugada")
+                check(greetingFor(5, "Ana").startsWith("Buenos días") && greetingFor(11, "Ana").startsWith("Buenos días"), "mañana")
+                check(greetingFor(12, "Ana").startsWith("Buenas tardes") && greetingFor(18, "Ana").startsWith("Buenas tardes"), "tarde")
+                check(greetingFor(19, "") === "Buenas noches. ¿Qué vamos a hacer hoy?", "sin nombre")
+                check(!window.visible && panelIpc.greet() === "ok" && window.visible, "abre el panel")
+                check(intro.running, "la K al abrir")
+                check(panelIpc.greet() === "busy" && avatarMood === "asleep", "un solo saludo")
+                step++
+                break
+            case 1:
+                if (greeting === "asleep") { check(!greetingText && !speaker.speaking, "dormida en silencio"); break }
+                check(!intro.running && intro.phase >= 2, "la K termina antes")
+                check(greeting === "greeting" && mood === "greeting" && speaker.speaking, "despierta y habla")
+                check(greetingTries === 1 && emptyChatLabel.text.includes(", Ana. "), "reintento y nombre")
+                since = Date.now()
+                step++
+                break
+            case 2:
+                if (greeting) break
+                check(Date.now() - since > 4500 && !speaker.speaking, "espera a la voz")
+                check(mood === "idle" && window.visible && emptyChatLabel.text.includes("Ana"), "queda abierta")
+                window.dismiss()
+                check(!greetingText && !intro.running, "se olvida al ocultar")
+                window.visible = true
+                check(intro.running && intro.phase === 0, "la K se repite")
+                composer.text = "h"
+                check(!intro.running && composer.text === "h", "escribir la salta")
+                composer.clear()
+                window.dismiss()
+                window.visible = true
+                chatsDialog.open()
+                check(!intro.running, "un diálogo la salta")
+                chatsDialog.close()
+                step++
+                break
+            case 3:
+                if (dialogOpen) break
+                window.dismiss()
+                check(panelIpc.greet() === "ok", "saluda otra vez")
+                step++
+                break
+            case 4:
+                if (greeting === "asleep") break
+                check(greetingText.includes(", usuario. ") && !speaker.speaking, "usuario del sistema y sin voz")
+                composer.text = "hola"
+                sendMessage()
+                check(!greeting && !greetingText && avatarMood === "thinking", "un mensaje la interrumpe")
+                check(panelIpc.greet() === "busy" && !greeting, "no interrumpe un chat")
+                console.log("PANEL_OK")
+                step++
+                Qt.quit()
+            }
+        }
+    }
