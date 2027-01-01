@@ -134,8 +134,20 @@
                 avatarPhase = avatarStage.avatar.phase
                 break
             case 14:
-            case 15:
+                actionsMenu.tasksRequested()
                 break
+            case 15: {
+                check(tasksDialog.items.length === 2 && !tasksDialog.task, "lista de tareas")
+                tasksDialog.show(tasksDialog.items[1])
+                check(tasksDialog.review.files[0].path === "suma.py" && tasksDialog.lines.length === 6, "diff de la tarea")
+                tasksDialog.working = true
+                tasksDialog.request({action: "accept", id: 1, digest: "x"})
+                check(tasksDialog.items[1].state === "done" && tasksDialog.waiting, "espera a que termine la consulta")
+                tasksDialog.forget()
+                tasksDialog.working = Qt.binding(() => window.busy)
+                check(!tasksDialog.items.length && !tasksDialog.waiting, "las tareas no quedan en la ventana oculta")
+                break
+            }
             case 16:
                 check(avatarStage.avatar.phase > avatarPhase, "avatar animado")
                 mock.memories({action: "add", text: "Faro usa SQLite", project: "Faro"})

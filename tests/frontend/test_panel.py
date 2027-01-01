@@ -17,6 +17,20 @@ from threading import Event, Thread
 
 import pytest
 
+# Claude Code is never run: only its result is there.
+FINISHED_TASK = """
+import sys
+from pathlib import Path
+from kore import delegate
+delegate.executable = lambda: "/usr/bin/false"
+project = Path(sys.argv[1])
+project.mkdir()
+task = delegate.AgentTask(path=project, branch="", base="", goal="Escribir un guion", criteria="x")
+number = task.save()
+(delegate.begin(number, task) / "guion.md").write_text("uno\\ndos\\n")
+delegate.finish(number, "done", "Listo.")
+"""
+
 
 def run_panel(directory, check_file, env):
     root = Path(__file__).resolve().parents[2]
@@ -417,6 +431,7 @@ def test_lookups_and_stop_with_real_bridge():
                    KORE_EXTERNAL_MODEL="modelo", KORE_EXTERNAL_API_KEY="dummy", KORE_VOICE_MODEL=str(directory / "no-vosk"),
                    KORE_WHATSAPP_BRIDGE=temp, KORE_STT_URL="", KORE_STT_MODEL="", KORE_STT_API_KEY="",
                    PATH=os.pathsep.join([str(Path(sys.executable).parent), os.environ["PATH"]]))
+        subprocess.run([sys.executable, "-c", FINISHED_TASK, str(directory / "Videos")], env=env, check=True)
         with subprocess.Popen([sys.executable, "-m", "kore.kored"], env=env) as server:
             try:
                 deadline = time.monotonic() + 10
@@ -424,6 +439,7 @@ def test_lookups_and_stop_with_real_bridge():
                     assert server.poll() is None and time.monotonic() < deadline, "No se pudo iniciar el servicio temporal"
                     time.sleep(0.05)
                 run_panel(directory, "agent_checks.qmlpart", env)
+                assert (directory / "Videos/guion.md").read_text() == "uno\ndos\n"
                 assert (directory / "notas/a.txt").read_text() == "hola"
             finally:
                 release.set()
