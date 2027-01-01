@@ -94,6 +94,7 @@ ejecuta `~/.local/bin/kore-panel --greet` con el chat vacío. Si instalaste Kore
   WhatsApp, correo y archivos. Los permisos no cambian.
 - **Animación de entrada:** al abrir el panel, una lluvia de caracteres forma una K. Se salta con un clic, con **Esc** o al escribir.
 - **Saludo al iniciar sesión:** Kore puede abrirse, despertar y saludarte por tu nombre. [Cómo activarlo](#saludo-al-iniciar-sesión).
+- **[Tareas para Claude Code](#tareas-para-claude-code):** prepara y revisa un encargo con su proyecto, límites y criterios. Todavía no se ejecuta.
 - **Corrección:** si el servicio arranca después del panel o se reinicia, el panel vuelve a conectarse solo.
 
 ### 0.1.1
@@ -408,6 +409,20 @@ pregunta antes de un comando con `sudo` (o `pkexec`, `doas`, `su`, `run0`) y al 
 Un comando sin sudo puede borrar tus archivos personales: el modelo tiene la instrucción de
 preguntar antes de algo difícil de revertir que no pediste, pero eso no es una garantía.
 Se guarda en `$XDG_CONFIG_HOME/kore/permissions.toml`; si no se puede leer, Kore vuelve a preguntar siempre.
+
+### Tareas para Claude Code
+
+Kore puede preparar una tarea de programación para [Claude Code](https://claude.com/claude-code). **Por ahora solo la guarda: todavía no la ejecuta.**
+
+- `encárgale a Claude que corrija las pruebas en MiProyecto`.
+- `encárgale a Claude que ordene el CSS en MiProyecto. Límites: no toques la CI. Criterios: pasan las pruebas`.
+- `mis tareas de Claude` y `borra la tarea 1 de Claude`.
+
+El proyecto debe ser una carpeta que hayas abierto en VS Code y la raíz de un repositorio git, en una rama con algún commit. Si no lo nombras,
+Kore te pide repetir la petición con el proyecto; con «en este proyecto» usa el último que abriste. Antes de guardar muestra el proyecto, la rama, el objetivo, los límites y los
+criterios, y se confirma con el botón, no por voz, también en el modo solo sudo.
+
+La petición no pasa por tu API de chat, salvo la voz, que se transcribe con la API de dictado. Las tareas se guardan sin cifrar en `$XDG_DATA_HOME/kore/tasks.sqlite3` (modo `0600`).
 
 ### Controlar el equipo y end-4
 
@@ -803,7 +818,7 @@ Estas operaciones no incluyen borrado recursivo ni elevación de privilegios.
 
 El puente sigue usando `chat`. Si responde `requires_approval: true`, reenvía el mismo
 `session_id`, `request_id` y `message` con el `approval_id` devuelto y `decision` igual
-a `approval_kind` (`apply`, `launch`, `desktop`, `command`, `routine` o `message`) o `cancel`.
+a `approval_kind` (`apply`, `launch`, `desktop`, `command`, `routine`, `message` o `agent`) o `cancel`.
 No se admite `external_approved: true`. El origen `source` es `text` por defecto y
 `voice` para un dictado; no concede permisos. Las operaciones de archivos usan `apply`,
 la apertura de aplicaciones `launch`, los comandos `command`, los envíos de WhatsApp `message`, y los cambios de escritorio y las rutinas dictadas
@@ -845,8 +860,9 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 
 ## Hoja de ruta
 
-La siguiente meta es la **0.6.0, desarrollo y herramientas**: recibir diagnósticos de VS Code, encargar una tarea a Claude Code con límites claros,
-seguir su estado, y revisar el diff y las pruebas antes de aceptar los cambios. Todavía no está disponible.
+La siguiente meta es la **0.6.0, desarrollo y herramientas**: recibir diagnósticos de VS Code, ejecutar las
+[tareas para Claude Code](#tareas-para-claude-code) en una copia aparte, seguir su estado, y revisar el diff y las pruebas antes de aceptar los
+cambios. Hoy solo se pueden preparar y guardar.
 
 También siguen pendientes una voz mexicana, integrar el panel en la configuración activa de end-4, la tienda de la habitación, y la copia de
 seguridad y migración de los datos. El estado de cada meta y sus condiciones están en
