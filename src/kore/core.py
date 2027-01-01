@@ -476,7 +476,8 @@ class ConversationStore:
             try:
                 task = await asyncio.to_thread(delegate.parse, message, voice=voice)
                 if isinstance(task, delegate.StopTask):
-                    task = await self.assistant.agents.stop(task.number)
+                    runner = self.assistant.agents
+                    task = await (runner.tests if task.tests else runner).stop(task.number)
             except AppError as exc:
                 raise ProviderError("app_error", str(exc)) from exc
             if task is not None:

@@ -402,6 +402,10 @@ def create_app(provider) -> FastAPI:
                 result["message"] = await asyncio.to_thread(delegate.accept, number, request.digest)
             elif action == "stop":
                 result["message"] = await store.assistant.agents.stop(number)
+            elif action == "test":
+                result["message"] = await store.assistant.agents.tests.start(number, request.command.strip())
+            elif action == "stop_test":
+                result["message"] = await store.assistant.agents.tests.stop(number)
             elif action == "remove":
                 result["message"] = await asyncio.to_thread(delegate.RemoveTask(number).apply)
             return {"ok": True, "action": action, "id": number, **result, "tasks": await asyncio.to_thread(delegate.public)}

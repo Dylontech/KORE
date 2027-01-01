@@ -94,7 +94,7 @@ ejecuta `~/.local/bin/kore-panel --greet` con el chat vacío. Si instalaste Kore
   WhatsApp, correo y archivos. Los permisos no cambian.
 - **Animación de entrada:** al abrir el panel, una lluvia de caracteres forma una K. Se salta con un clic, con **Esc** o al escribir.
 - **Saludo al iniciar sesión:** Kore puede abrirse, despertar y saludarte por tu nombre. [Cómo activarlo](#saludo-al-iniciar-sesión).
-- **[Tareas para Claude Code](#tareas-para-claude-code):** Kore le encarga una tarea en segundo plano, en una copia de tu proyecto, avisa al terminar y muestra el diff para aceptarlo o descartarlo.
+- **[Tareas para Claude Code](#tareas-para-claude-code):** Kore le encarga una tarea en segundo plano, en una copia de tu proyecto, avisa al terminar y te deja ver el diff, probarlo, y aceptarlo o descartarlo.
 - **Corrección:** si el servicio arranca después del panel o se reinicia, el panel vuelve a conectarse solo.
 
 ### 0.1.1
@@ -417,8 +417,8 @@ instalado y con la sesión iniciada.
 
 - **Encargar:** `encárgale a Claude que corrija las pruebas en MiProyecto. Límites: no toques la CI. Criterios: pasan las pruebas`. Los límites y
   los criterios son opcionales.
-- **Seguir:** en **+ → Ver tareas de Claude** están su estado, el resumen, el diff y los botones **Detener**, **Aceptar** y **Descartar**.
-- **Por chat:** `mis tareas de Claude`, `muestra la tarea 1 de Claude`, `detén la tarea 1 de Claude`, `acepta la tarea 1 de Claude`, `empieza la
+- **Seguir:** en **+ → Ver tareas de Claude** están su estado, el resumen, el diff y los botones **Detener**, **Probar**, **Aceptar** y **Descartar**.
+- **Por chat:** `mis tareas de Claude`, `muestra la tarea 1 de Claude`, `detén la tarea 1 de Claude`, `prueba la tarea 1 de Claude con pytest -q`, `acepta la tarea 1 de Claude`, `empieza la
   tarea 2 de Claude` y `borra la tarea 1 de Claude`.
 
 El proyecto debe ser una carpeta que hayas abierto en VS Code. Si no lo nombras, Kore te pide repetir la petición con el proyecto; con «en este
@@ -427,14 +427,19 @@ proyecto» usa el último que abriste.
 - **Permiso:** antes de empezar muestra el proyecto, el objetivo, los límites y los criterios. Se confirma con el botón, no por voz, también en el modo solo sudo.
 - **Tus archivos no cambian.** En un repositorio git trabaja en una copia del último commit, con la rama nueva `kore/tarea-N`; lo que no tenga commit no entra. En una
   carpeta sin git, la lee y escribe solo en otra nueva. Esas copias están en `$XDG_DATA_HOME/kore/claude/` y ocupan espacio hasta que aceptas o descartas la tarea.
-- **Solo lee y escribe archivos.** No ejecuta comandos, pruebas ni los hooks del proyecto, y no navega. Por eso no puede comprobar su trabajo ni generar un video.
+- **Claude solo lee y escribe archivos.** No ejecuta comandos, pruebas ni los hooks del proyecto, y no navega. Por eso no puede comprobar su trabajo ni generar un video.
 - **Skills:** si nombras una instalada, como «usa kore-iceberg», puede leer tu carpeta de skills y seguir sus instrucciones, sin ejecutar sus programas.
 - **Una a la vez,** con un máximo de 30 minutos. Kore avisa al terminar. Si se cierra el servicio, la tarea se interrumpe.
+- **Probar** ejecuta el comando que escribas sobre una copia desechable de los cambios y muestra el resultado junto al diff. Kore recuerda el último comando
+  de cada proyecto. Ese código lo escribió Claude, así que corre aislado con [bubblewrap](https://github.com/containers/bubblewrap), que debes tener instalado: sin internet, sin acceso a tu
+  sesión y sin poder cambiar tus archivos, aunque **sí puede leerlos**. Lo que escriba se descarta, y se detiene a los 10 minutos.
+- **Lo que git ignora no está en la copia,** como `.venv` o `node_modules`. Usa `$PROYECTO` para llegar a tu carpeta original, por ejemplo
+  `PYTHONPATH=src $PROYECTO/.venv/bin/python -m pytest -q`. Comprueba que se pruebe la copia: un paquete instalado en modo editable apunta a tu carpeta original.
 - **Aceptar** pasa los cambios a tu proyecto, sin commit: entran todos o ninguno. Kore se detiene sin tocar nada si estás en otra rama, si tienes cambios
   sin commit en los mismos archivos, si chocan con lo que hay ahora o si la copia cambió desde que la revisaste. En una carpeta sin git solo añade archivos:
   nunca sobrescribe. Guarda antes lo que tengas abierto en el editor, porque Kore no ve lo que no está en el disco.
 - **Descartar** borra la tarea y su copia, sin papelera. Si hiciste commits en su rama, la rama se conserva.
-- **Revisa el diff y pasa tus pruebas:** Kore todavía no las ejecuta por ti.
+- **Revisa el diff aunque pasen las pruebas:** Kore te deja aceptar sin probar o con pruebas fallidas; la decisión es tuya.
 
 **Privacidad:** Claude Code envía a Anthropic lo que lee y gasta el uso de tu cuenta. En una carpeta sin git puede leer todo su contenido, también
 archivos ocultos como `.env`. El encargo no pasa por tu API de chat, salvo la voz, que se transcribe con la API de dictado. Las tareas y sus resúmenes se guardan sin
@@ -876,8 +881,8 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 
 ## Hoja de ruta
 
-La meta en curso es la **0.6.0, desarrollo y herramientas**. Las [tareas para Claude Code](#tareas-para-claude-code) ya se ejecutan, se revisan en el panel y se
-aceptan o descartan. Falta pasar las pruebas del proyecto antes de aceptar, recibir diagnósticos de VS Code y documentar Copilot.
+La meta en curso es la **0.6.0, desarrollo y herramientas**. Las [tareas para Claude Code](#tareas-para-claude-code) ya se ejecutan, se revisan y prueban en el panel y se
+aceptan o descartan. Falta recibir diagnósticos de VS Code y documentar Copilot.
 
 También siguen pendientes una voz mexicana, integrar el panel en la configuración activa de end-4, la tienda de la habitación, y la copia de
 seguridad y migración de los datos. El estado de cada meta y sus condiciones están en
