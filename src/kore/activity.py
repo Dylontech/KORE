@@ -152,18 +152,26 @@ def project_of(title: str, projects: list[Project]) -> Project | None:
     return None
 
 
-def git_state(path: Path) -> GitState | None:
-    """None when it is not a repository or git cannot tell."""
+def git(path: Path, *arguments: str) -> str | None:
+    """Output of a git command that only reads. None when it fails."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "KORE_"))}
     try:
         if not stat.S_ISDIR(path.stat().st_mode):
             return None
         done = subprocess.run(
-            ["git", "-c", "core.fsmonitor=false", "-C", str(path), "status", "--porcelain=v2", "--branch"],
+            ["git", "-c", "core.fsmonitor=false", "-C", str(path), *arguments],
             env=env | {"GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"}, stdin=subprocess.DEVNULL,
             capture_output=True, text=True, errors="replace", timeout=5, check=True)
     except (OSError, subprocess.SubprocessError):
         return None
-    changed = sum(1 for line in done.stdout.splitlines() if line[:2] in {"1 ", "2 ", "u ", "? "})
-    ahead = re.search(r"^# branch\.ab \+(\d+)", done.stdout, re.MULTILINE)
+    return done.stdout
+
+
+def git_state(path: Path) -> GitState | None:
+    """None when it is not a repository or git cannot tell."""
+    output = git(path, "status", "--porcelain=v2", "--branch")
+    if output is None:
+        return None
+    changed = sum(1 for line in output.splitlines() if line[:2] in {"1 ", "2 ", "u ", "? "})
+    ahead = re.search(r"^# branch\.ab \+(\d+)", output, re.MULTILINE)
     return GitState(changed, int(ahead[1]) if ahead else 0)

@@ -55,7 +55,7 @@ Window {
     IpcHandler {
         id: panelIpc
         target: "kore"
-        function approvalProtocol(): string { return "apply-launch-desktop-routine-command-message-v4" }
+        function approvalProtocol(): string { return "apply-launch-desktop-routine-command-message-agent-v5" }
         function chatMode(): string { return window.savedId ? "saved" : "temporary" }
         function voiceStatus(): string {
             if (voice.failure) return "error"
@@ -118,7 +118,7 @@ Window {
     }
     VoiceInput {
         id: voice
-        reviewing: !!window.approvalToken && window.approvalKind !== "routine"
+        reviewing: !!window.approvalToken && !approvalDialog.buttonsOnly
             && approvalDialog.opened && window.visible && window.active
         paused: holding.running || replyPanel.playing || speaker.speaking || window.busy || (!!window.approvalToken && !reviewing)
             || window.dialogOpen
@@ -2096,8 +2096,10 @@ Window {
         readonly property bool routine: window.approvalKind === "routine"
         readonly property bool command: window.approvalKind === "command"
         readonly property bool message: window.approvalKind === "message"
+        readonly property bool agent: window.approvalKind === "agent"
+        readonly property bool buttonsOnly: routine || agent  // The voice does not identify the speaker.
         title: routine ? "Permiso persistente" : desktop ? "Confirmar cambio de escritorio"
-            : launching ? "Confirmar apertura" : command ? "Confirmar comando" : message ? "Confirmar WhatsApp" : "Revisar cambio en el sistema"
+            : launching ? "Confirmar apertura" : command ? "Confirmar comando" : message ? "Confirmar WhatsApp" : agent ? "Tarea para Claude Code" : "Revisar cambio en el sistema"
         modal: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         width: Math.min(400, window.width - 24)
@@ -2105,7 +2107,7 @@ Window {
         standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
             standardButton(Dialog.Ok).text = routine ? "Confirmar permiso" : desktop ? "Aplicar"
-                : launching ? "Abrir" : command ? "Ejecutar" : message ? "Enviar" : "Aplicar cambio"
+                : launching ? "Abrir" : command ? "Ejecutar" : message ? "Enviar" : agent ? "Guardar tarea" : "Aplicar cambio"
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Cancel).forceActiveFocus()
             reviewScroll.contentItem.contentY = 0
@@ -2142,12 +2144,13 @@ Window {
                     : approvalDialog.desktop ? "Permiso de una sola vez. Revisa los pasos; no se modifica la configuración de Hyprland."
                     : approvalDialog.launching ? "Permiso de una sola vez. La apertura se resuelve localmente."
                     : approvalDialog.message ? "Se enviará una sola vez con tu cuenta. Revisa el destinatario y el texto."
+                    : approvalDialog.agent ? "Confírmala con los botones del panel. Consúltala con «mis tareas de Claude»."
                     : "Autorizas solo esta operación."
                 color: theme.muted
                 wrapMode: Text.Wrap
             }
             RowLayout {
-                visible: voice.listening && !approvalDialog.routine
+                visible: voice.listening && !approvalDialog.buttonsOnly
                 Layout.fillWidth: true
                 Label {
                     Layout.fillWidth: true

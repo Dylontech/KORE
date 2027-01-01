@@ -118,6 +118,11 @@
                 pending = false
                 approvalToken = "prueba"
                 check(avatarStage.avatar.mood === "approval", "avatar pide permiso")
+                approvalKind = "agent"
+                check(approvalDialog.buttonsOnly && !voice.reviewing && approvalDialog.title === "Tarea para Claude Code", "tarea solo con botones")
+                approvalKind = "launch"
+                check(!approvalDialog.buttonsOnly, "apertura también por voz")
+                approvalKind = ""
                 approvalToken = ""
                 avatarStage.source = Qt.resolvedUrl("NoExiste.qml")
                 break

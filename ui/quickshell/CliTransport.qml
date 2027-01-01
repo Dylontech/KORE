@@ -120,7 +120,7 @@ Item {
                     else if (bridge.operation === "memories") bridge.memoriesFinished(data)
                     else if (bridge.operation === "chat") {
                         if (data.requires_approval === true) {
-                            if (!["apply", "launch", "desktop", "routine", "command", "message"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
+                            if (!["apply", "launch", "desktop", "routine", "command", "message", "agent"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
                                 bridge.operationFailed("chat", data.request_id, "Solicitud de autorización incompleta. Actualiza kored.")
                                 return
                             }
