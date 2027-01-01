@@ -6,6 +6,7 @@ Popup {
     id: menu
     required property Theme colors
     signal chosen(string text, bool send)
+    signal tasksRequested()
 
     width: 230
     implicitHeight: list.contentHeight + 2 * padding
@@ -25,7 +26,8 @@ Popup {
     function choose(row) {
         const action = actions.get(row)
         close()
-        chosen(action.text, action.send)
+        if (action.text) chosen(action.text, action.send)
+        else tasksRequested()
     }
 
     // "send" is only for questions that change nothing. The rest waits in the composer.
@@ -42,6 +44,8 @@ Popup {
         ListElement { group: "Mensajes y correo"; label: "Ver correos nuevos"; text: "¿tengo correos nuevos?"; send: true }
         ListElement { group: "Archivos y código"; label: "Crear un archivo"; text: "crea el archivo "; send: false }
         ListElement { group: "Archivos y código"; label: "Tarea avanzada"; text: "/api "; send: false }
+        ListElement { group: "Claude Code"; label: "Encargar una tarea"; text: "encárgale a claude que "; send: false }
+        ListElement { group: "Claude Code"; label: "Ver tareas de Claude"; text: ""; send: false }
     }
 
     contentItem: ListView {

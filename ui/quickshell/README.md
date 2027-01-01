@@ -144,6 +144,10 @@ hay un chat con mensajes u otra cosa en curso.
 Solo se envían al elegirlas las consultas que no cambian nada: rutinas, recordatorios y correos nuevos. Las autorizaciones
 son las mismas que al escribirlo. Las acciones están en `ActionsMenu.qml`.
 
+### Tareas para Claude Code
+
+`TasksDialog.qml` muestra las tareas, su resumen y su diff. Se abre en **+ → Ver tareas de Claude** y se actualiza cada 3 s mientras haya una en marcha.
+
 ### Consumo: 3D o 2D
 
 Medido el 29 de diciembre de 2026 con `python tools/measure_avatar.py`, 6 s por estado: panel en simulación y

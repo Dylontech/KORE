@@ -224,7 +224,7 @@ Window {
     readonly property real koreWidth: beside ? width - replyWidth : width
     readonly property bool split: (wide || environment) && koreWidth >= 720
     readonly property real chatWidth: split ? Math.min(560, koreWidth / 2) : koreWidth
-    readonly property bool dialogOpen: settingsDialog.visible || chatsDialog.visible || memoryDialog.visible
+    readonly property bool dialogOpen: settingsDialog.visible || chatsDialog.visible || memoryDialog.visible || tasksDialog.visible
         || clearDialog.visible || sourceDialog.visible || editDialog.visible || deleteDialog.visible
     property string spot: "room"
     property bool spotOpen: false  // The card of that spot.
@@ -500,6 +500,7 @@ Window {
         chatsDialog.close()
         chatsDialog.items = []
         memoryDialog.forget()
+        tasksDialog.forget()
         sharedMemories = {}
         consultedSources = {}
         chatName.clear()
@@ -873,6 +874,7 @@ Window {
             }
         }
         function onMemoriesFinished(data) { if (memoryDialog.visible) memoryDialog.finish(data) }
+        function onTasksFinished(data) { if (tasksDialog.visible) tasksDialog.finish(data) }
         function onQuestionAsked(session, requestId, asked) {
             if (session !== sessionId || requestId !== pendingRequestId) return
             question = {id: asked.id, requestId, options: asked.options, suggested: asked.suggested}
@@ -928,6 +930,8 @@ Window {
             else if (operation === "settings" || operation === "save-settings" || operation === "save-stt" || operation === "save-permissions" || operation === "save-mail" || operation === "save-initiative" || operation === "save-personality" || operation === "save-whatsapp") {
                 savingSettings = false
                 errorMessage = message
+            } else if (operation === "tasks") {
+                if (tasksDialog.visible) tasksDialog.failure = message
             } else if (operation === "memories") {
                 if (memoryDialog.visible) memoryDialog.failure = message
             } else if (operation === "chats") {
@@ -1455,6 +1459,7 @@ Window {
                             y: -height - 6
                             height: Math.min(implicitHeight, window.height * 0.6)
                             onChosen: (text, send) => window.runAction(text, send)
+                            onTasksRequested: tasksDialog.open()
                         }
                     }
                     NeonButton { text: "Limpiar"; enabled: !busy && messages.count > 0; Accessible.name: "Limpiar conversación"; onClicked: clearConversation() }
@@ -1484,6 +1489,17 @@ Window {
         id: copyNoticeTimer
         interval: 1800
         onTriggered: copyNotice = ""
+    }
+
+    TasksDialog {
+        id: tasksDialog
+        colors: theme
+        working: window.busy
+        anchors.centerIn: parent
+        width: Math.min(760, window.width - 24)
+        height: Math.min(680, window.height - 32)
+        onRequested: payload => window.transport().tasks(payload)
+        onSaid: text => window.runAction(text, true)
     }
 
     MemoryDialog {

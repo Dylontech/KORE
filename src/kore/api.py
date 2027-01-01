@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import deadlines, games, mail, memory, personality, room, whatsapp
+from . import deadlines, delegate, games, mail, memory, personality, room, whatsapp
 from .catalog import AppError
 from .config import (
     SpeechOutput,
@@ -52,6 +52,7 @@ from .contracts import (
     SpeechResponse,
     SpeechUpdate,
     StopRequest,
+    TasksRequest,
     ToolSettings,
     WhatsAppChat,
     WhatsAppMedia,
@@ -388,6 +389,24 @@ def create_app(provider) -> FastAPI:
                 raise ProviderError("save_failed", "No pude guardar ese ajuste.") from exc
         return {"ok": True, "action": action, "share": load_memory_sharing(),
                 "memories": [item.public() for item in memory.items()]}
+
+    @app.post("/v1/tasks")
+    async def tasks(request: TasksRequest):
+        action, number, result = request.action, request.id, {}
+        if action != "list" and number is None:
+            raise ProviderError("invalid_request", "Falta indicar la tarea.")
+        try:
+            if action == "review":
+                result["review"] = (await asyncio.to_thread(delegate.review_of, number)).public()
+            elif action == "accept":
+                result["message"] = await asyncio.to_thread(delegate.accept, number, request.digest)
+            elif action == "stop":
+                result["message"] = await store.assistant.agents.stop(number)
+            elif action == "remove":
+                result["message"] = await asyncio.to_thread(delegate.RemoveTask(number).apply)
+            return {"ok": True, "action": action, "id": number, **result, "tasks": await asyncio.to_thread(delegate.public)}
+        except AppError as exc:
+            raise ProviderError("app_error", str(exc)) from exc
 
     @app.post("/v1/room")
     async def kore_room(request: RoomRequest):

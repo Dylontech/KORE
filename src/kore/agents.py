@@ -75,7 +75,7 @@ class Runner:
             await self._end("interrupted")
 
     async def approve(self, action) -> str:
-        if isinstance(action, delegate.RemoveTask):
+        if isinstance(action, (delegate.RemoveTask, delegate.AcceptTask)):
             return await asyncio.to_thread(action.apply)
         if isinstance(action, delegate.StartTask):
             number, task = action.number, action.task
@@ -130,7 +130,7 @@ class Runner:
         finally:
             self.number, self.work = 0, None
         title = f"Claude Code terminó la tarea {number}" if state == "done" else f"La tarea {number} de Claude Code falló"
-        await self.announce(title, f"{task.path.name}: di «muestra la tarea {number} de Claude» para verla.")
+        await self.announce(title, f"{task.path.name}: revísala en + → Ver tareas de Claude.")
 
     @staticmethod
     async def _claude(task, folder) -> tuple[str, str]:

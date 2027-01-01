@@ -11,6 +11,7 @@ QtObject {
     signal clearFinished(string sessionId)
     signal chatsFinished(var data)
     signal memoriesFinished(var data)
+    signal tasksFinished(var data)
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
     signal stopFinished(string requestId, bool stopped)
     signal permissionsFinished(bool sudoOnly, var tools, bool saved)
@@ -79,6 +80,22 @@ QtObject {
         else if (action === "delete_all") remembered = []
         else if (action === "share") shareMemories = payload.share
         memoriesFinished({action, share: shareMemories, memories: remembered})
+    }
+
+    property var delegated: [
+        {id: 2, goal: "Añadir pruebas al formulario", project: "Faro", state: "proposed", label: "Propuesta", report: "", started: false},
+        {id: 1, goal: "Corregir la suma", project: "Faro", state: "done", label: "Terminada", report: "Corregí suma.py.", started: true}]
+    function tasks(payload) {
+        const result = {action: payload.action, id: payload.id}
+        if (payload.action === "review")
+            result.review = {files: [{path: "suma.py", change: "cambiado"}], ignored: [], digest: "x",
+                             diff: "--- a/suma.py\n+++ b/suma.py\n@@ -1,2 +1,2 @@\n def suma(a, b):\n-    return a - b\n+    return a + b"}
+        else if (payload.action === "accept") {
+            delegated = delegated.map(item => item.id === payload.id ? Object.assign({}, item, {state: "accepted", label: "Aceptada"}) : item)
+            result.message = "Acepté la tarea " + payload.id + "."
+        } else if (payload.action === "remove") delegated = delegated.filter(item => item.id !== payload.id)
+        result.tasks = delegated
+        tasksFinished(result)
     }
 
     property bool resting: false

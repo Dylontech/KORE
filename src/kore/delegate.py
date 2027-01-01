@@ -10,14 +10,14 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import activity
+from . import activity, review
 from .catalog import AppError, fold, normalize
 from .storage import data_path, private_database
 
 MAX_TASKS = 50
 MAX_SHOWN = 30
 _STATES = {"proposed": "propuesta", "running": "en marcha", "done": "terminada", "failed": "fallida",
-           "cancelled": "cancelada", "interrupted": "interrumpida"}
+           "cancelled": "cancelada", "interrupted": "interrumpida", "accepted": "aceptada"}
 _CRITERIA = "Que pasen las pruebas del proyecto."
 _DONE = "Que cumpla el objetivo."
 _CLAUDE = r"claude(?: code)?"
@@ -31,6 +31,7 @@ _LIST = _PREFIX + r"(?:(?:cuales son|muestra(?:me)?|lista|dime|ver) )?(?:(?:mis|
 _REMOVE = _PREFIX + r"(?:borra|elimina|quita|olvida) " + _ITEM
 _START = _PREFIX + r"(?:empieza|inicia|comienza|ejecuta|lanza) (?:con )?" + _ITEM
 _STOP = _PREFIX + r"(?:deten|para|cancela|frena|interrumpe) " + _ITEM
+_ACCEPT = _PREFIX + r"(?:acepta|aplica|aprueba) " + _ITEM
 _SHOW = _PREFIX + r"(?:muestra(?:me)?|ver|como va|que hizo|abre) " + _ITEM
 _SECTION = re.compile(r"(?:^|[.;,\n])\s*(?P<key>limites?|criterios?(?: de aceptacion)?)\s*:\s*")
 _CURRENT = ("este proyecto", "el proyecto actual")
@@ -171,16 +172,31 @@ class RemoveTask(AgentOrder):
     def describe(self) -> tuple[str, str]:
         row = _task(self.number)
         return (f"¿Borrar la tarea {self.number} y lo que escribió Claude Code?",
-                f"Se borra sin papelera:\n{row['folder']}\n\n{_changes_text(row)}\n\nTu proyecto no cambia: {row['path']}")
+                f"Se borra sin papelera:\n{row['folder']}\n\n{_changes_text(review.read(row))}\n\nTu proyecto no cambia: {row['path']}")
 
     def apply(self) -> str:
         row = _task(self.number)
         if row["state"] == "running":
             raise AppError(f"La tarea {self.number} sigue en marcha. Detenla antes de borrarla.")
-        kept = _clean(row)
+        kept = _clean(row) if row["folder"] else ""
         with _database() as db:
             db.execute("DELETE FROM tasks WHERE id = ?", (self.number,))
         return f"Borré la tarea {self.number} de Claude Code.{kept}"
+
+
+@dataclass(frozen=True)
+class AcceptTask(AgentOrder):
+    number: int
+    found: review.Review
+
+    def describe(self) -> tuple[str, str]:
+        row = _task(self.number)
+        where = f"{row['path']}" + (f", rama {row['branch']}, sin commit" if row["branch"] else "")
+        return (f"¿Pasar a tu proyecto los cambios de la tarea {self.number}?",
+                f"Destino: {where}\n\n{_changes_text(self.found)}\n\n{self.found.diff}")
+
+    def apply(self) -> str:
+        return accept(self.number, self.found.digest)
 
 
 @dataclass(frozen=True)
@@ -260,22 +276,48 @@ def _clean(row) -> str:
     return ""
 
 
-def changes(row) -> list[str]:
-    """Files that the task wrote in its folder."""
-    folder = Path(row["folder"])
-    if row["base"]:
-        output = activity.git(folder, "-c", "core.quotePath=false", "status", "--porcelain", "-uall")
-        names = {"??": "nuevo", "D": "borrado"}
-        return [f"{line[3:]} ({names.get(line[:2].strip(), 'cambiado')})" for line in (output or "").splitlines()]
-    return sorted(f"{path.relative_to(folder)} (nuevo)" for path in folder.rglob("*") if path.is_file())
-
-
-def _changes_text(row) -> str:
-    found = changes(row)
-    if not found:
+def _changes_text(found: review.Review) -> str:
+    if not found.files:
         return "No hay archivos nuevos ni cambiados."
-    more = f"\n- y {len(found) - MAX_SHOWN} más" if len(found) > MAX_SHOWN else ""
-    return "Archivos:\n" + "\n".join(f"- {name}" for name in found[:MAX_SHOWN]) + more
+    more = f"\n- y {len(found.files) - MAX_SHOWN} más" if len(found.files) > MAX_SHOWN else ""
+    text = "Archivos:\n" + "\n".join(f"- {review.visible(path)} ({change})" for path, change in found.files[:MAX_SHOWN]) + more
+    if found.ignored:
+        text += "\n\nGit ignora estos y no se copiarían:\n" + "\n".join(f"- {review.visible(path)}" for path in found.ignored[:MAX_SHOWN])
+    return text
+
+
+def accept(number: int, digest: str) -> str:
+    """Bring the reviewed changes to the project and delete the copy."""
+    row = _task(number)
+    if not row["folder"] or row["state"] in {"running", "accepted"}:
+        raise AppError(f"La tarea {number} está {_STATES[row['state']]}: no se puede aceptar.")
+    found = review.apply(row, digest)
+    done = (f"Acepté la tarea {number}: {len(found.files)} {'archivo' if len(found.files) == 1 else 'archivos'} en "
+            f"{Path(row['path']).name}." + (" Los cambios están sin commit." if row["base"] else ""))
+    try:
+        with _database() as db:
+            db.execute("UPDATE tasks SET state = 'accepted' WHERE id = ?", (number,))
+        if found.ignored:
+            return f"{done} Conservé su copia en {row['folder']}, porque tiene archivos que git ignora."
+        return done + _clean(row)
+    except AppError as exc:  # The project already changed: never report that as a failure.
+        return f"{done} Pero no pude cerrar la tarea: {exc}"
+
+
+def review_of(number: int) -> review.Review:
+    row = _task(number)
+    if not row["folder"]:
+        raise AppError(f"La tarea {number} todavía no ha empezado.")
+    return review.read(row)
+
+
+def public() -> list[dict]:
+    """For the panel, most recent first."""
+    with _database() as db:
+        rows = db.execute("SELECT tasks.*, folder, report FROM tasks LEFT JOIN runs ON task_id = id ORDER BY id DESC").fetchall()
+    return [{"id": row["id"], "goal": row["goal"], "project": Path(row["path"]).name, "state": row["state"],
+             "label": _STATES[row["state"]].capitalize(), "report": row["report"] or "", "started": bool(row["folder"])}
+            for row in rows]
 
 
 def _title(row) -> str:
@@ -299,7 +341,13 @@ def _show(number: int) -> str:
         return f"{text}\n\nDi «empieza la tarea {number} de Claude» para revisarla e iniciarla."
     if row["report"]:
         text += f"\n\n{row['report']}"
-    return f"{text}\n\n{_changes_text(row)}\n\nEstán en `{row['folder']}`. Tu proyecto no ha cambiado."
+    if row["state"] == "accepted":
+        return f"{text}\n\nLos cambios ya están en tu proyecto."
+    found = review.read(row)
+    text += f"\n\n{_changes_text(found)}\n\nEstán en `{row['folder']}`. Tu proyecto no ha cambiado."
+    if found.files and row["state"] != "running":
+        text += f" Revísalos en **+ → Ver tareas de Claude** o di «acepta la tarea {number} de Claude»."
+    return text
 
 
 def _remove(number: int) -> RemoveTask | str:
@@ -311,6 +359,13 @@ def _remove(number: int) -> RemoveTask | str:
     with _database() as db:
         db.execute("DELETE FROM tasks WHERE id = ?", (number,))
     return f"Borré la tarea {number} de Claude Code."
+
+
+def _acceptance(number: int) -> AcceptTask:
+    found = review_of(number)
+    if not found.files:
+        raise AppError(f"La tarea {number} no tiene cambios que aceptar.")
+    return AcceptTask(number, found)
 
 
 def _resume(number: int) -> StartTask:
@@ -377,6 +432,8 @@ def parse(message: str, *, voice: bool = False) -> AgentOrder | StopTask | str |
         return _resume(int(match["n"]))
     if match := re.fullmatch(_STOP.format(name=name), short):
         return StopTask(int(match["n"]))
+    if match := re.fullmatch(_ACCEPT.format(name=name), short):
+        return _acceptance(int(match["n"]))
     if match := re.fullmatch(_SHOW.format(name=name), short):
         return _show(int(match["n"]))
     if not (match := re.fullmatch(_ORDER.format(name=name), folded, re.DOTALL)):

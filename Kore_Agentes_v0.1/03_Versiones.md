@@ -60,14 +60,15 @@ También incluyen funciones que no estaban en el plan: control de Hyprland y rut
 
 ## Siguiente meta: 0.6.0
 
-Kore ya abre proyectos de VS Code y avisa de cambios sin commit, y ejecuta tareas con un agente en una copia, pero no recibe diagnósticos ni muestra el diff. El agente elegido es Claude Code, en lugar de Codex, desde el 31 de diciembre de 2026. El resto del diseño previsto en [Futuros](04_Futuros.md#codex-copilot-y-android) no cambia.
+Kore ya abre proyectos de VS Code y avisa de cambios sin commit, y ejecuta tareas con un agente en una copia, con revisión del diff, pero no recibe diagnósticos ni ejecuta las pruebas. El agente elegido es Claude Code, en lugar de Codex, desde el 31 de diciembre de 2026. El resto del diseño previsto en [Futuros](04_Futuros.md#codex-copilot-y-android) no cambia.
 
 - [ ] Recibir de VS Code los diagnósticos seleccionados y el resultado de las pruebas, con consentimiento.
 - [x] Crear una tarea para Claude Code con proyecto, rama, objetivo, límites y criterios, y autorizarla antes de empezar.
 - [x] Ejecutarla en una copia aparte, sin comandos ni cambios en el proyecto.
 - [x] Consultar el estado de la tarea y cancelarla por chat.
-- [ ] Mostrar las tareas en el panel.
-- [ ] Mostrar el diff y las pruebas antes de aceptar los cambios. Si hay un conflicto, detener la escritura y conservar los cambios ajenos.
+- [x] Mostrar las tareas en el panel.
+- [x] Mostrar el diff antes de aceptar los cambios. Si hay un conflicto, detener la escritura y conservar los cambios ajenos.
+- [ ] Ejecutar las pruebas del proyecto, con permiso, y mostrar su resultado antes de aceptar.
 - [ ] Documentar qué permite Copilot y la alternativa manual cuando no haya una interfaz compatible.
 
 ## Política de entregas

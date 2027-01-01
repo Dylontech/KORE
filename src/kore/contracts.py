@@ -252,6 +252,12 @@ class MemoriesRequest(StrictModel):
     share: StrictBool | None = None
 
 
+class TasksRequest(StrictModel):
+    action: Literal["list", "review", "accept", "stop", "remove"]
+    id: int | None = Field(None, ge=1)
+    digest: str = Field("", max_length=64)
+
+
 class ChatEntry(StrictModel):
     turn_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     question: str = Field(min_length=1, max_length=4000)
