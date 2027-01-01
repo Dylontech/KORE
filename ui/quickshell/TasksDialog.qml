@@ -16,6 +16,8 @@ NeonDialog {
     readonly property var task: items.find(item => item.id === selected) || null
     readonly property var lines: review ? review.diff.split("\n") : []
     readonly property alias asking: confirm
+    readonly property alias testing: trial
+    readonly property bool trying: task?.trial?.state === "running"
     signal requested(var payload)
     signal said(string text)  // An order that goes through the chat and its permission.
 
@@ -53,6 +55,7 @@ NeonDialog {
     }
     function forget() {
         confirm.close()
+        trial.close()
         close()
         items = []
         waiting = null
@@ -72,7 +75,8 @@ NeonDialog {
     Timer {
         interval: 3000
         repeat: true
-        running: tasksDialog.visible && !tasksDialog.working && !confirm.visible && tasksDialog.items.some(item => item.state === "running")
+        running: tasksDialog.visible && !tasksDialog.working && !confirm.visible && !trial.visible
+            && tasksDialog.items.some(item => item.state === "running" || item.trial?.state === "running")
         onTriggered: tasksDialog.request({action: "list"})
     }
 
@@ -105,6 +109,52 @@ NeonDialog {
             wrapMode: Text.Wrap
         }
         onAccepted: tasksDialog.request({action: "remove", id: number})
+    }
+
+    NeonDialog {
+        id: trial
+        property int number: 0
+        function ask(item) {
+            number = item.id
+            command.text = item.trial?.command || item.command
+            open()
+        }
+        colors: tasksDialog.colors
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        title: "Probar la tarea " + number
+        modal: true
+        width: Math.min(460, tasksDialog.width)
+        standardButtons: Dialog.Cancel | Dialog.Ok
+        onOpened: {
+            standardButton(Dialog.Ok).text = "Ejecutar"
+            standardButton(Dialog.Ok).enabled = Qt.binding(() => command.text.trim() !== "")
+            standardButton(Dialog.Cancel).text = "Cancelar"
+            command.forceActiveFocus()
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            TextField {
+                id: command
+                objectName: "trialCommand"
+                Layout.fillWidth: true
+                maximumLength: 4000
+                font.family: tasksDialog.colors.mono
+                placeholderText: "Comando, por ejemplo pytest -q"
+                Accessible.name: "Comando de las pruebas"
+                onAccepted: if (text.trim()) trial.accept()
+            }
+            Label {
+                Layout.fillWidth: true
+                text: "Ejecuta el código que escribió Claude, en una copia desechable. No tiene internet ni puede cambiar tus archivos, pero puede leerlos.\n\n"
+                    + "La copia no incluye lo que git ignora, como .venv o node_modules. Usa $PROYECTO para llegar a tu carpeta original."
+                textFormat: Text.PlainText
+                color: tasksDialog.colors.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+        }
+        onAccepted: tasksDialog.request({action: "test", id: number, command: command.text.trim()})
     }
 
     contentItem: ColumnLayout {
@@ -209,6 +259,11 @@ NeonDialog {
                     else if (!review.files.length) parts.push("No hay archivos nuevos ni cambiados.")
                     else parts.push("Archivos:\n" + review.files.map(file => "- " + file.path + " (" + file.change + ")").join("\n"))
                     if (review?.ignored.length) parts.push("Git ignora estos y no se copiarían:\n- " + review.ignored.join("\n- "))
+                    if (task.trial && task.state !== "accepted") {
+                        const old = review && review.digest !== task.trial.digest ? " Los archivos cambiaron después." : ""
+                        parts.push("Pruebas: " + (task.trial.summary || "en marcha…") + old + "\n$ " + task.trial.command
+                                   + (task.trial.output ? "\n\n" + task.trial.output : ""))
+                    }
                     return parts.join("\n\n")
                 }
             }
@@ -235,12 +290,24 @@ NeonDialog {
                 onClicked: tasksDialog.request({action: "stop", id: tasksDialog.selected})
             }
             NeonButton {
-                visible: tasksDialog.task !== null && tasksDialog.task.state !== "running"
+                visible: tasksDialog.trying
+                text: "Detener pruebas"
+                onClicked: tasksDialog.request({action: "stop_test", id: tasksDialog.selected})
+            }
+            NeonButton {
+                visible: tasksDialog.task !== null && !tasksDialog.trying && !["running", "accepted"].includes(tasksDialog.task.state)
+                text: "Probar"
+                Accessible.description: "Ejecuta un comando sobre una copia desechable de estos cambios"
+                enabled: !!tasksDialog.review?.files.length
+                onClicked: trial.ask(tasksDialog.task)
+            }
+            NeonButton {
+                visible: tasksDialog.task !== null && !tasksDialog.trying && tasksDialog.task.state !== "running"
                 text: "Descartar"
                 onClicked: confirm.ask(tasksDialog.task)
             }
             NeonButton {
-                visible: tasksDialog.task !== null && !["running", "accepted"].includes(tasksDialog.task.state)
+                visible: tasksDialog.task !== null && !tasksDialog.trying && !["running", "accepted"].includes(tasksDialog.task.state)
                 text: "Aceptar"
                 Accessible.description: "Pasa estos cambios a tu proyecto, sin commit"
                 enabled: !!tasksDialog.review?.files.length

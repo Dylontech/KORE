@@ -31,7 +31,7 @@
                 return
             }
             if (liveText && seen[seen.length - 1] !== liveText) seen.push(liveText)
-            if (tasksDialog.visible && !tasksDialog.loaded) return
+            if (tasksDialog.visible && (!tasksDialog.loaded || tasksDialog.trying)) return
             if (window.busy || (approvalDialog.visible && !approvalDialog.opened)) return
             switch (step++) {
             case 0:
@@ -97,14 +97,25 @@
                 check(tasksDialog.items.length === 1 && tasksDialog.items[0].label === "Terminada")
                 find(tasksDialog.contentItem, item => item.text === "Ver" && item.visible && item.click).click()
                 break
-            case 14: {
+            case 14:
                 check(tasksDialog.review.files.length === 1 && tasksDialog.lines.includes("+dos"))
+                find(tasksDialog.contentItem, item => item.text === "Probar" && item.visible && item.click).click()
+                break
+            case 15:
+                if (!tasksDialog.testing.opened) { step--; return }
+                check(!tasksDialog.testing.standardButton(Dialog.Ok).enabled)
+                find(tasksDialog.testing.contentItem, item => item.objectName === "trialCommand").text = "touch basura; grep dos guion.md"
+                tasksDialog.testing.standardButton(Dialog.Ok).click()
+                break
+            case 16: {
+                check(tasksDialog.task.trial.state === "passed" && tasksDialog.task.trial.output === "dos")
+                check(tasksDialog.task.trial.digest === tasksDialog.review.digest)
                 const accept = find(tasksDialog.contentItem, item => item.text === "Aceptar" && item.visible && item.click)
                 check(accept.enabled)
                 accept.click()
                 break
             }
-            case 15:
+            case 17:
                 check(tasksDialog.notice.includes("Acepté la tarea 1") && !tasksDialog.task && !tasksDialog.failure)
                 check(tasksDialog.items[0].state === "accepted")
                 console.log("PANEL_OK")

@@ -7,7 +7,7 @@ import sys
 from contextlib import suppress
 from pathlib import Path
 
-from . import delegate
+from . import delegate, trials
 from .catalog import AppError
 
 TIME_LIMIT = 30 * 60
@@ -60,6 +60,7 @@ def _outcome(code: int, output: bytes, errors: bytes) -> tuple[str, str]:
 class Runner:
     def __init__(self, announce):
         self.announce = announce
+        self.tests = trials.Tester(announce)
         self.number = 0  # The task in progress.
         self.work: asyncio.Task | None = None
 
@@ -72,11 +73,13 @@ class Runner:
         try:
             await asyncio.Event().wait()
         finally:
-            await self._end("interrupted")
+            await asyncio.gather(self._end("interrupted"), self.tests.end(), return_exceptions=True)
 
     async def approve(self, action) -> str:
         if isinstance(action, (delegate.RemoveTask, delegate.AcceptTask)):
             return await asyncio.to_thread(action.apply)
+        if isinstance(action, delegate.TestTask):
+            return await self.tests.start(action.number, action.command)
         if isinstance(action, delegate.StartTask):
             number, task = action.number, action.task
             if self.number:

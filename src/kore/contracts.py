@@ -253,9 +253,10 @@ class MemoriesRequest(StrictModel):
 
 
 class TasksRequest(StrictModel):
-    action: Literal["list", "review", "accept", "stop", "remove"]
+    action: Literal["list", "review", "accept", "stop", "remove", "test", "stop_test"]
     id: int | None = Field(None, ge=1)
     digest: str = Field("", max_length=64)
+    command: str = Field("", max_length=4000)
 
 
 class ChatEntry(StrictModel):

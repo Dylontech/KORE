@@ -83,8 +83,8 @@ QtObject {
     }
 
     property var delegated: [
-        {id: 2, goal: "Añadir pruebas al formulario", project: "Faro", state: "proposed", label: "Propuesta", report: "", started: false},
-        {id: 1, goal: "Corregir la suma", project: "Faro", state: "done", label: "Terminada", report: "Corregí suma.py.", started: true}]
+        {id: 2, goal: "Añadir pruebas al formulario", project: "Faro", state: "proposed", label: "Propuesta", report: "", started: false, command: "", trial: null},
+        {id: 1, goal: "Corregir la suma", project: "Faro", state: "done", label: "Terminada", report: "Corregí suma.py.", started: true, command: "pytest -q", trial: null}]
     function tasks(payload) {
         const result = {action: payload.action, id: payload.id}
         if (payload.action === "review")
@@ -93,6 +93,9 @@ QtObject {
         else if (payload.action === "accept") {
             delegated = delegated.map(item => item.id === payload.id ? Object.assign({}, item, {state: "accepted", label: "Aceptada"}) : item)
             result.message = "Acepté la tarea " + payload.id + "."
+        } else if (payload.action === "test") {
+            const trial = {command: payload.command, state: "passed", summary: "Pasaron.", output: "1 passed in 0.01s", digest: "x"}
+            delegated = delegated.map(item => item.id === payload.id ? Object.assign({}, item, {trial}) : item)
         } else if (payload.action === "remove") delegated = delegated.filter(item => item.id !== payload.id)
         result.tasks = delegated
         tasksFinished(result)

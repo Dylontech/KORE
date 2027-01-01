@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import activity, review
 from .catalog import AppError, fold, normalize
+from .commands import CommandAction
 from .storage import data_path, private_database
 
 MAX_TASKS = 50
@@ -26,11 +27,14 @@ _HEARD = r"(?:claude|claud|clod|cloud|clode)(?: (?:code|cod))?"
 _PREFIX = r"(?:(?:oye[ ,]+)?kore[ ,:]+)?(?:por favor,? )?(?:puedes )?"
 _ORDER = (_PREFIX + r"(?:encarga(?:r?le)?|pide(?:le)?|pedirle|delega(?:r?le)?|asigna(?:r?le)?) (?:(?:una|esta) tarea )?(?:a|en) {name}"
           r"(?: (?:una|esta) tarea)?\s*[:,]?\s+(?P<rest>\S.*)")
-_ITEM = r"la tarea (?:numero )?(?P<n>\d{{1,9}}) de {name}"
+_ITEM = r"(?:la )?tarea (?:numero )?(?P<n>\d{{1,9}}) de {name}"
 _LIST = _PREFIX + r"(?:(?:cuales son|muestra(?:me)?|lista|dime|ver) )?(?:(?:mis|las) tareas (?:de|para) {name}|que tareas tiene {name})"
 _REMOVE = _PREFIX + r"(?:borra|elimina|quita|olvida) " + _ITEM
 _START = _PREFIX + r"(?:empieza|inicia|comienza|ejecuta|lanza) (?:con )?" + _ITEM
 _STOP = _PREFIX + r"(?:deten|para|cancela|frena|interrumpe) " + _ITEM
+_TESTS = r"las pruebas de "
+_TEST = _PREFIX + r"(?:prueba |(?:ejecuta|pasa|corre|lanza) " + _TESTS + ")" + _ITEM + r"(?:\s+con:?\s+(?P<command>\S.*))?"
+_STOP_TEST = _PREFIX + r"(?:deten|para|cancela|frena|interrumpe) " + _TESTS + _ITEM
 _ACCEPT = _PREFIX + r"(?:acepta|aplica|aprueba) " + _ITEM
 _SHOW = _PREFIX + r"(?:muestra(?:me)?|ver|como va|que hizo|abre) " + _ITEM
 _SECTION = re.compile(r"(?:^|[.;,\n])\s*(?P<key>limites?|criterios?(?: de aceptacion)?)\s*:\s*")
@@ -45,6 +49,11 @@ CREATE TABLE IF NOT EXISTS runs (
     task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, folder TEXT NOT NULL,
     report TEXT NOT NULL DEFAULT '', finished INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS trials (
+    task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, command TEXT NOT NULL, digest TEXT NOT NULL,
+    state TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', output TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS commands (path TEXT PRIMARY KEY, command TEXT NOT NULL);
 """
 
 
@@ -178,6 +187,7 @@ class RemoveTask(AgentOrder):
         row = _task(self.number)
         if row["state"] == "running":
             raise AppError(f"La tarea {self.number} sigue en marcha. Detenla antes de borrarla.")
+        _not_testing(row)
         kept = _clean(row) if row["folder"] else ""
         with _database() as db:
             db.execute("DELETE FROM tasks WHERE id = ?", (self.number,))
@@ -200,14 +210,32 @@ class AcceptTask(AgentOrder):
 
 
 @dataclass(frozen=True)
+class TestTask(AgentOrder):
+    __test__ = False  # Not for pytest.
+    number: int
+    command: str
+
+    def describe(self) -> tuple[str, str]:
+        row = _task(self.number)
+        return (f"¿Ejecutar este comando para probar la tarea {self.number}?",
+                (f"{self.command}\n\nSe ejecuta sobre una copia desechable de la tarea de {Path(row['path']).name}, con el código que "
+                "escribió Claude Code. No tiene internet ni puede cambiar tus archivos, pero puede leerlos. Lo que escriba se descarta."))
+
+
+@dataclass(frozen=True)
 class StopTask:
     number: int
+    tests: bool = False  # Only its tests.
+
+
+_ROWS = ("SELECT tasks.*, folder, report, trials.command AS tested, trials.digest, trials.state AS trial, summary, output, "
+         "commands.command AS usual FROM tasks LEFT JOIN runs ON runs.task_id = id LEFT JOIN trials ON trials.task_id = id "
+         "LEFT JOIN commands ON commands.path = tasks.path")
 
 
 def _task(number: int) -> sqlite3.Row:
     with _database() as db:
-        row = db.execute("SELECT tasks.*, folder, report FROM tasks LEFT JOIN runs ON task_id = id WHERE id = ?",
-                         (number,)).fetchone()
+        row = db.execute(f"{_ROWS} WHERE id = ?", (number,)).fetchone()
     if not row:
         raise AppError(f"No hay ninguna tarea {number} de Claude Code.")
     return row
@@ -252,6 +280,35 @@ def interrupt() -> None:
     if data_path("tasks.sqlite3").exists():
         with _database() as db:
             db.execute("UPDATE tasks SET state = 'interrupted' WHERE state = 'running'")
+            db.execute("UPDATE trials SET state = 'stopped', summary = 'Se interrumpieron.' WHERE state = 'running'")
+
+
+def _not_testing(row) -> None:
+    if row["trial"] == "running":
+        raise AppError(f"Las pruebas de la tarea {row['id']} siguen en marcha. Espera o detenlas.")
+
+
+def begin_trial(number: int, command: str) -> Path:
+    """Remember the command for that project, and what version of the changes it tests. Returns the project."""
+    try:
+        CommandAction(command=command)  # The reviewed text must be exactly the text that runs.
+    except ValidationError as exc:
+        raise AppError("Escribe el comando de las pruebas, sin caracteres de control.") from exc
+    row = _task(number)
+    if not row["folder"] or row["state"] in {"running", "accepted"}:
+        raise AppError(f"La tarea {number} está {_STATES[row['state']]}: no hay nada que probar.")
+    _not_testing(row)
+    digest = review.read(row).digest
+    with _database() as db:
+        db.execute("INSERT OR REPLACE INTO trials (task_id, command, digest, state) VALUES (?, ?, ?, 'running')",
+                   (number, command, digest))
+        db.execute("INSERT OR REPLACE INTO commands (path, command) VALUES (?, ?)", (row["path"], command))
+    return Path(row["path"])
+
+
+def finish_trial(number: int, state: str, summary: str, output: str) -> None:
+    with _database() as db:
+        db.execute("UPDATE trials SET state = ?, summary = ?, output = ? WHERE task_id = ?", (state, summary, output, number))
 
 
 def _clean(row) -> str:
@@ -291,6 +348,7 @@ def accept(number: int, digest: str) -> str:
     row = _task(number)
     if not row["folder"] or row["state"] in {"running", "accepted"}:
         raise AppError(f"La tarea {number} está {_STATES[row['state']]}: no se puede aceptar.")
+    _not_testing(row)
     found = review.apply(row, digest)
     done = (f"Acepté la tarea {number}: {len(found.files)} {'archivo' if len(found.files) == 1 else 'archivos'} en "
             f"{Path(row['path']).name}." + (" Los cambios están sin commit." if row["base"] else ""))
@@ -314,9 +372,12 @@ def review_of(number: int) -> review.Review:
 def public() -> list[dict]:
     """For the panel, most recent first."""
     with _database() as db:
-        rows = db.execute("SELECT tasks.*, folder, report FROM tasks LEFT JOIN runs ON task_id = id ORDER BY id DESC").fetchall()
+        rows = db.execute(f"{_ROWS} ORDER BY id DESC").fetchall()
     return [{"id": row["id"], "goal": row["goal"], "project": Path(row["path"]).name, "state": row["state"],
-             "label": _STATES[row["state"]].capitalize(), "report": row["report"] or "", "started": bool(row["folder"])}
+             "label": _STATES[row["state"]].capitalize(), "report": row["report"] or "", "started": bool(row["folder"]),
+             "command": row["usual"] or "", "trial": {
+                 "command": row["tested"], "state": row["trial"], "summary": row["summary"], "output": row["output"],
+                 "digest": row["digest"]} if row["trial"] else None}
             for row in rows]
 
 
@@ -345,6 +406,9 @@ def _show(number: int) -> str:
         return f"{text}\n\nLos cambios ya están en tu proyecto."
     found = review.read(row)
     text += f"\n\n{_changes_text(found)}\n\nEstán en `{row['folder']}`. Tu proyecto no ha cambiado."
+    if row["trial"]:
+        old = " Los archivos cambiaron después." if row["digest"] != found.digest else ""
+        text += f"\n\nPruebas: {row['summary'] or 'en marcha.'}{old}"
     if found.files and row["state"] != "running":
         text += f" Revísalos en **+ → Ver tareas de Claude** o di «acepta la tarea {number} de Claude»."
     return text
@@ -355,10 +419,19 @@ def _remove(number: int) -> RemoveTask | str:
     if row["folder"] or row["state"] == "running":
         if row["state"] == "running":
             raise AppError(f"La tarea {number} sigue en marcha. Detenla antes de borrarla.")
+        _not_testing(row)
         return RemoveTask(number)
     with _database() as db:
         db.execute("DELETE FROM tasks WHERE id = ?", (number,))
     return f"Borré la tarea {number} de Claude Code."
+
+
+def _trial(number: int, command: str) -> TestTask:
+    row = _task(number)
+    command = command.strip().strip("`").strip() or row["usual"]
+    if not command:
+        raise AppError(f"¿Con qué comando? Por ejemplo «prueba la tarea {number} de Claude con pytest -q».")
+    return TestTask(number, command)
 
 
 def _acceptance(number: int) -> AcceptTask:
@@ -432,6 +505,10 @@ def parse(message: str, *, voice: bool = False) -> AgentOrder | StopTask | str |
         return _resume(int(match["n"]))
     if match := re.fullmatch(_STOP.format(name=name), short):
         return StopTask(int(match["n"]))
+    if match := re.fullmatch(_STOP_TEST.format(name=name), short):
+        return StopTask(int(match["n"]), tests=True)
+    if match := re.fullmatch(_TEST.format(name=name), folded.rstrip(), re.DOTALL):
+        return _trial(int(match["n"]), text[match.start("command"):match.end("command")] if match["command"] else "")
     if match := re.fullmatch(_ACCEPT.format(name=name), short):
         return _acceptance(int(match["n"]))
     if match := re.fullmatch(_SHOW.format(name=name), short):
