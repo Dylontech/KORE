@@ -252,6 +252,20 @@ class MemoriesRequest(StrictModel):
     share: StrictBool | None = None
 
 
+class Problem(StrictModel):
+    path: str = Field(min_length=1, max_length=1000)  # Inside the project.
+    line: int = Field(ge=1)
+    severity: Literal["error", "warning", "info", "hint"]
+    message: str = Field(min_length=1, max_length=2000)
+    source: str = Field("", max_length=100)
+    code: str = Field("", max_length=200)  # The text of that line.
+
+
+class ProblemsRequest(StrictModel):
+    project: str = Field(min_length=1, max_length=4000)
+    problems: list[Problem] = Field(min_length=1, max_length=20)
+
+
 class TasksRequest(StrictModel):
     action: Literal["list", "review", "accept", "stop", "remove", "test", "stop_test"]
     id: int | None = Field(None, ge=1)

@@ -21,6 +21,8 @@ _STATES = {"proposed": "propuesta", "running": "en marcha", "done": "terminada",
            "cancelled": "cancelada", "interrupted": "interrumpida", "accepted": "aceptada"}
 _CRITERIA = "Que pasen las pruebas del proyecto."
 _DONE = "Que cumpla el objetivo."
+_SOLVED = "Que VS Code deje de señalar esos problemas, sin cambiar más de lo necesario."
+_SEVERITIES = {"error": "error", "warning": "aviso", "info": "información", "hint": "sugerencia"}
 _CLAUDE = r"claude(?: code)?"
 # How the dictation writes «Claude».
 _HEARD = r"(?:claude|claud|clod|cloud|clode)(?: (?:code|cod))?"
@@ -489,6 +491,40 @@ def _place(text: str) -> tuple[str, Path]:
     path, goal = next(iter(found.items()))
     goal = re.sub(r"^(?:que|de)\s+", "", goal.strip(), flags=re.IGNORECASE).strip()
     return goal[:1].upper() + goal[1:], path
+
+
+def from_problems(project: str, problems) -> AgentTask:
+    """A task with the problems picked in VS Code. They are checked against the commit that Claude Code will see."""
+    executable()
+    path = Path(project)
+    if not path.is_absolute() or not path.is_dir():
+        raise AppError("Ese proyecto no es una carpeta de este equipo.")
+    branch, base = _checkout(path)
+    if not base:
+        raise AppError(f"{path.name} no usa git. Sin él, Kore no puede corregir archivos que ya existen.")
+    committed = (activity.git(path, "ls-tree", "-r", "--name-only", "-z", base, limit=30) or "").split("\0")
+    status = activity.git(path, "status", "--porcelain", "-z", "-uall", "--no-renames", limit=30)
+    if status is None:
+        raise AppError(f"git no pudo leer el estado de {path.name}.")
+    names = {problem.path for problem in problems}
+    unseen = (names - set(committed)) | (names & {line[3:] for line in status.split("\0")})
+    if unseen:
+        raise AppError("Claude trabaja desde el último commit y no vería lo que tienes ahora en "
+                       + ", ".join(map(review.visible, sorted(unseen)[:5])) + ". Haz commit y vuelve a enviarlo.")
+
+    def flat(text: str, limit: int) -> str:
+        text = review.visible(" ".join(text.split()))
+        return text if len(text) <= limit else text[:limit - 1] + "…"
+    lines = ["Corrige estos problemas que señala VS Code:"]
+    for problem in problems:
+        origin = f" ({flat(problem.source, 60)})" if problem.source else ""
+        lines.append(f"- {review.visible(problem.path)}:{problem.line}, {_SEVERITIES[problem.severity]}{origin}: {flat(problem.message, 300)}")
+        if problem.code:
+            lines.append(f"  Línea: {flat(problem.code, 200)}")
+    try:
+        return AgentTask(path=path, branch=branch, base=base, goal="\n".join(lines), criteria=_SOLVED)
+    except ValidationError as exc:
+        raise AppError("Son demasiados problemas para una sola tarea. Elige menos.") from exc
 
 
 def parse(message: str, *, voice: bool = False) -> AgentOrder | StopTask | str | None:

@@ -48,6 +48,10 @@ if [ -f "$bridge" ] && grep -qF -- "\"$root/integrations/chrome/host\"" "$bridge
     echo "Quita la extensión Kore desde chrome://extensions."
 fi
 
+if compgen -G "$HOME/.vscode/extensions/kore.kore-*" >/dev/null && command -v code >/dev/null; then
+    code --uninstall-extension kore.kore || echo "Quita la extensión Kore desde VS Code."
+fi
+
 cat <<DONE
 
 Kore está desinstalado. No se borró nada de esto:
