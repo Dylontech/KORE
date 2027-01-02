@@ -42,6 +42,8 @@
             case 1:
                 settingsTabs.itemAt(2).click()
                 check(!toolForm.values.reminders && !toolForm.values.windows)
+                for (const source of ["mail", "whatsapp", "web"])
+                    check(find(toolForm, item => item.objectName === "tool-" + source)?.checked === false && sourceNames[source])
                 find(toolForm, item => item.objectName === "tool-reminders").click()
                 find(toolForm, item => item.objectName === "tool-actions").click()
                 check(toolForm.values.reminders && !toolForm.values.windows)

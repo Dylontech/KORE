@@ -288,10 +288,8 @@ def _open() -> Mailbox:
 def latest(*, unread: bool = False, about: tuple[str, str] | None = None) -> tuple[int, int, list[Message]]:
     """Mailbox identity, total matches and the newest of them first."""
     with _open() as box:
-        if about:
-            uids = box.search(about[0], literal=about[1])
-        else:
-            uids = box.search("UNSEEN" if unread else "ALL")
+        state = "UNSEEN" if unread else "ALL"
+        uids = box.search(state, about[0], literal=about[1]) if about else box.search(state)
         return box.validity, len(uids), box.fetch(uids[-MAX_MESSAGES:][::-1])
 
 

@@ -379,7 +379,8 @@ Window {
     readonly property string sessionId: savedId || temporaryId
     property var sharedMemories: ({})  // By request, for this panel only.
     property var consultedSources: ({})  // The same, for what the API looked up.
-    readonly property var sourceNames: ({reminders: "recordatorios", memories: "recuerdos", routines: "rutinas", windows: "ventanas"})
+    readonly property var sourceNames: ({reminders: "recordatorios", memories: "recuerdos", routines: "rutinas", windows: "ventanas",
+        mail: "correo", whatsapp: "WhatsApp", web: "internet"})
     property var views: ({})
     property var dismissedChats: null
     property string provider: useMock ? "fake" : "desconocido"
@@ -2129,17 +2130,21 @@ Window {
         readonly property bool command: window.approvalKind === "command"
         readonly property bool message: window.approvalKind === "message"
         readonly property bool agent: window.approvalKind === "agent"
+        readonly property bool reminder: window.approvalKind === "reminder"
+        readonly property bool search: window.approvalKind === "search"
         readonly property bool buttonsOnly: routine || agent  // The voice does not identify the speaker.
         title: routine ? "Permiso persistente" : desktop ? "Confirmar cambio de escritorio"
-            : launching ? "Confirmar apertura" : command ? "Confirmar comando" : message ? "Confirmar WhatsApp" : agent ? "Tarea para Claude Code" : "Revisar cambio en el sistema"
+            : launching ? "Confirmar apertura" : command ? "Confirmar comando" : message ? "Confirmar WhatsApp" : agent ? "Tarea para Claude Code"
+            : reminder ? "Confirmar aviso" : search ? "Confirmar búsqueda" : "Revisar cambio en el sistema"
         modal: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         width: Math.min(400, window.width - 24)
-        height: Math.min((launching ? 350 : 500) + (voice.listening ? 60 : 0), window.height - 36)
+        height: Math.min((launching || reminder || search ? 350 : 500) + (voice.listening ? 60 : 0), window.height - 36)
         standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
             standardButton(Dialog.Ok).text = routine ? "Confirmar permiso" : desktop ? "Aplicar"
-                : launching ? "Abrir" : command ? "Ejecutar" : message ? "Enviar" : agent ? "Confirmar" : "Aplicar cambio"
+                : launching ? "Abrir" : command ? "Ejecutar" : message ? "Enviar" : agent ? "Confirmar"
+                : reminder ? "Crear" : search ? "Buscar" : "Aplicar cambio"
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Cancel).forceActiveFocus()
             reviewScroll.contentItem.contentY = 0

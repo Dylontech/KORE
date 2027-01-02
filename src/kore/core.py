@@ -37,7 +37,8 @@ from .providers import (
     RejectedError,
     RoutedProvider,
 )
-from .web import search_query, web_search
+from .reminders import Draft
+from .web import SOURCES, WebSearch, search_query, web_search
 from .whatsapp import SendMessage
 from .whatsapp_commands import Compose
 from .workflows import RoutineChange, Workflow, parse_workflow
@@ -57,7 +58,12 @@ class Job:
     @property
     def untrusted(self) -> bool:
         """The API has read text that others may have written: it must not run a command alone."""
-        return self.task.untrusted or bool(self.sources & {"windows", "actions"})
+        return self.task.untrusted or not tools.UNTRUSTED.isdisjoint(self.sources)
+
+    @property
+    def sensitive(self) -> bool:
+        """It may also be private, so a web search could take it out. A page that was found is not."""
+        return self.task.output or not (tools.UNTRUSTED - {"web"}).isdisjoint(self.sources | set(self.task.consulted))
 
     @property
     def looked_up(self) -> frozenset:
@@ -68,7 +74,7 @@ class Job:
 
     @property
     def private(self) -> bool:
-        return bool(self.found or self.task.memories or self.looked_up)
+        return bool(self.found or self.task.memories or self.looked_up - {"web"})
 
 
 @dataclass(frozen=True)
@@ -78,7 +84,8 @@ class Approval:
     proposal: Proposal | None = None
     model: str = ""  # Who wrote the proposal.
     local_action: (Launch | LaunchGroup | LaunchAt | DesktopStep | WindowStep | ControlStep | RoutineChange | Workflow
-                   | Mode | ModeChange | LeaveMode | pages.PageStep | CommandAction | SendMessage | delegate.AgentOrder | None) = None
+                   | Mode | ModeChange | LeaveMode | pages.PageStep | CommandAction | SendMessage | delegate.AgentOrder
+                   | Draft | WebSearch | None) = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
     desktop_session: dict[str, str] = field(default_factory=dict)
@@ -99,6 +106,10 @@ class Approval:
             return "message"
         if isinstance(self.local_action, delegate.AgentOrder):
             return "agent"
+        if isinstance(self.local_action, Draft):
+            return "reminder"
+        if isinstance(self.local_action, WebSearch):
+            return "search"
         if isinstance(self.local_action, (DesktopStep, WindowStep, ControlStep, pages.PageStep, Workflow, Mode, LeaveMode)):
             return "desktop"
         if self.local_action:
@@ -197,12 +208,12 @@ class ConversationStore:
         self.assistant.notices.clear()
         self.assistant.windows.clear()
         self.assistant.voice.stop()
-        for session in self.sessions.values():
+        for session_id, session in self.sessions.items():
             session.memo.pop("whatsapp", None)
             session.memo.pop("whatsapp_ask", None)
             session.memo.pop("whatsapp_text", None)
             if session.pending and session.pending.kind == "message":
-                session.pending = None
+                self._drop(session_id, session)
 
     def manage_chats(self, request: ChatsRequest) -> dict:
         if request.action == "list":
@@ -354,11 +365,14 @@ class ConversationStore:
                     turn = self._partial(message, pending.job, "Cancelaste el siguiente paso.")
                     result = turn.result
                 elif decision != "cancel" and pending.job:
-                    await self._perform(pending)
+                    try:
+                        await self._perform(session, pending, deadline)
+                    except ProviderError as exc:
+                        turn = self._failed(message, pending.job, exc)
                     if self.sessions.get(session_id) is not session:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
-                    turn = await self._continue(session, request_id, message, pending.job,
-                                                pending.desktop_session, deadline)
+                    turn = turn or await self._continue(session, request_id, message, pending.job,
+                                                        pending.desktop_session, deadline)
                     if self.sessions.get(session_id) is not session:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
                     if isinstance(turn, Approval):
@@ -578,10 +592,10 @@ class ConversationStore:
         turns, used, sources = await asyncio.to_thread(self._turns, context)
         extra = {"prompt": SYSTEM_PROMPT + added} if added else {}
         if isinstance(api, ExternalProvider):
-            extra |= self._live(session, lambda: bool(found or sources))
+            extra |= self._live(session, lambda: bool(found or sources - {"web"}))
         reply, emotion = await self._wait(session, request_id, self.provider.complete(
             [*turns, {"role": "user", "content": message}], **extra))
-        return Turn(message, (reply, emotion, self.provider.name), True, bool(found or sources),
+        return Turn(message, (reply, emotion, self.provider.name), True, bool(found or sources - {"web"}),
                     memories=used | {(item.id, item.updated) for item in found},
                     shared=tuple(item.id for item in found), sources=sources)
 
@@ -595,11 +609,11 @@ class ConversationStore:
         if shared:
             turns, used, sources = await asyncio.to_thread(self._turns, context)
         else:
-            allowed = ("actions",)
+            allowed = tuple(source for source in allowed if source in {"actions", "web"})
         if added is None:
             added = personality.load().prompt()
         task = tools.Task(api, [*turns, {"role": "user", "content": message}], allowed, added,
-                          request_id, desktop_session)
+                          request_id, desktop_session, self.assistant.whatsapp.state == "open")
         return await self._continue(session, request_id, message, Job(task, shared, used, sources, list(found)),
                                     desktop_session, deadline)
 
@@ -611,24 +625,38 @@ class ConversationStore:
                 step = await self._wait(session, request_id, task.advance(**self._live(session, lambda: job.private)),
                                         limit=min(API_TIMEOUT, deadline - clock()))
             except ProviderError as exc:
-                if not task.done:
-                    raise
-                # Steps already ran. An error would offer to retry them.
-                return self._partial(message, job, "Detuviste la tarea." if exc.code == "cancelled" else exc.message)
+                return self._failed(message, job, exc)
             if isinstance(step, str):
                 return self._answered(message, job, step)
             local = {"proposal": step} if isinstance(step, Proposal) else {"local_action": step}
             approval = Approval(request_id, message, model=f"{task.api.name} · {task.api.model}",
                                 desktop_session=desktop_session, job=job, **local)
-            if (not self.sudo_only or approval.needs_consent
-                    # A search also sends text out.
-                    or (job.untrusted and (approval.kind in {"command", "apply"} or isinstance(step, SiteLaunch)))):
+            if self._must_ask(approval):
                 return approval
             if deadline - clock() < _ACTION_TIME:
                 if not task.done:
                     raise ProviderError("timeout", "Se agotó el tiempo de respuesta. Vuelve a intentarlo.")
                 return self._partial(message, job, "Se agotó el tiempo de esta tarea.")
-            await self._perform(approval)
+            try:
+                await self._perform(session, approval, deadline)
+            except ProviderError as exc:
+                return self._failed(message, job, exc)
+
+    def _must_ask(self, approval: Approval) -> bool:
+        job, step = approval.job, approval.local_action
+        if isinstance(step, WebSearch):  # Allowed beforehand, unless it may carry private data.
+            return job.sensitive
+        if isinstance(step, Draft):  # As when the user says it, unless someone else may have suggested it.
+            return job.untrusted
+        return (not self.sudo_only or approval.needs_consent
+                # A search also sends text out.
+                or (job.untrusted and (approval.kind in {"command", "apply"} or isinstance(step, SiteLaunch))))
+
+    def _failed(self, message, job, exc: ProviderError) -> Turn:
+        """Once a step ran, an error would offer to repeat it."""
+        if not job.task.done:
+            raise exc
+        return self._partial(message, job, "Detuviste la tarea." if exc.code == "cancelled" else exc.message)
 
     @staticmethod
     def _live(session, private) -> dict:
@@ -636,13 +664,20 @@ class ConversationStore:
         on_event = session.on_event
         return {"on_event": lambda event: on_event({**event, "private": private()})} if on_event else {}
 
-    async def _perform(self, approval: Approval) -> None:
-        """Run one step. The API learns the result, also when it fails."""
-        task = approval.job.task
+    async def _perform(self, session, approval: Approval, deadline) -> None:
+        """Run one step. The API learns the result, also when it fails. Only a search can be stopped."""
+        task, step = approval.job.task, approval.local_action
         try:
             with execution_event(approval.request_id, approval.kind):
-                reply = (await self._approved(approval, wait=task.launched))[0]
+                if isinstance(step, WebSearch):
+                    left = deadline - asyncio.get_running_loop().time()
+                    reply = await self._wait(session, approval.request_id, web_search(
+                        self.provider.require_external(), step.query), limit=min(API_TIMEOUT, left))
+                else:
+                    reply = (await self._approved(approval, wait=task.launched))[0]
         except ProviderError as exc:
+            if exc.code == "cancelled":
+                raise
             task.finish(approval.kind, exc.message, failed=True)
         else:
             command = approval.local_action.command if approval.kind == "command" else ""
@@ -652,6 +687,8 @@ class ConversationStore:
         task = job.task
         if task.done:  # From the results, not from what the model says it did.
             text += "\n\nPasos realizados:\n" + "\n".join(f"- {line}" for line in task.done)
+        if task.references:
+            text += SOURCES + "\n".join(f"[{i}] {title}\n{url}" for i, (title, url) in enumerate(task.references, 1))
         found = [*job.found, *(item for item in task.memories.values() if item not in job.found)]
         return Turn(message, (text, task.emotion, task.api.name), job.shared and conversational, job.private,
                     memories=job.used | {(item.id, item.updated) for item in found},
@@ -704,7 +741,7 @@ class ConversationStore:
         with file_errors():
             action = parse_action(reply)
             if not action:
-                return Turn(message, (reply, emotion, planner.name), shared, bool(sources),
+                return Turn(message, (reply, emotion, planner.name), shared, bool(sources - {"web"}),
                             memories=used, sources=sources)
             proposal = await asyncio.to_thread(Proposal.prepare, action)
         return Approval(request_id, message, proposal, f"{planner.name} · {planner.model}")
@@ -744,6 +781,8 @@ class ConversationStore:
         if isinstance(pending.local_action, SendMessage):
             reply = await self.assistant.whatsapp.send(pending.local_action)
             return reply, "neutral", self.provider.name
+        if isinstance(pending.local_action, Draft):
+            return await self.assistant.create(pending.local_action), "neutral", self.provider.name
         if isinstance(pending.local_action, delegate.AgentOrder):
             try:
                 reply = await self.assistant.agents.approve(pending.local_action)

@@ -80,7 +80,7 @@ class Assistant:
             if plain in _CANCEL:
                 return "De acuerdo, no creé el recordatorio."
             if draft := reminders.parse_answer(waiting, message, self.scheduler.clock()):
-                return await self._create(draft)
+                return await self.create(draft)
         if forgetting and not voice and plain in {"si", "si borralos", "confirmo"}:
             count = await asyncio.to_thread(memory.delete_many, *forgetting)
             return f"Borré {count} {'recuerdo' if count == 1 else 'recuerdos'}. {_KEPT}"
@@ -129,7 +129,7 @@ class Assistant:
         if match := _MAIL_NUMBER.fullmatch(Words(draft.text).plain):
             chosen = self._chosen(memo, int(match["n"]))
             draft = replace(draft, text=f"Correo de {chosen.sender}: {chosen.subject}")
-        return await self._create(draft)
+        return await self.create(draft)
 
     async def _memory(self, memo: dict, order: memory.Order, voice: bool) -> str | None:
         """None when it was said to the chat: «qué sabes de Python»."""
@@ -318,7 +318,7 @@ class Assistant:
             return "Ese recordatorio ya está creado."
         if draft.due <= self.scheduler.clock():
             raise ReminderError("La fecha de esa sugerencia ya pasó.")
-        reply = await self._create(draft)
+        reply = await self.create(draft)
         drafts[number - 1] = None
         return reply
 
@@ -336,15 +336,13 @@ class Assistant:
             return None
         return reminders.parse_plan(reply, kind, now)
 
-    async def _create(self, draft: reminders.Draft) -> str:
+    async def create(self, draft: reminders.Draft) -> str:
+        if draft.due <= self.scheduler.clock():  # It waited for permission.
+            raise ReminderError("La hora de ese aviso ya pasó.")
         number = await asyncio.to_thread(reminders.add, draft)
         self.scheduler.wake.set()
         alarm = draft.kind == "alarm"
-        when = spoken(draft.due, self.scheduler.clock())
-        if draft.repeat:
-            when = f"{repetition(draft.repeat)}; la próxima, el {when}"
-        else:
-            when = f"el {when}"
+        when = draft.when(self.scheduler.clock())
         reply = f"{'Alarma' if alarm else 'Recordatorio'} {number}: {draft.text}\nTe aviso {when}"
         if draft.assumed:
             reply += "\nNo indicaste a. m. o p. m.; si no es esa hora, bórralo y repítelo con ese dato."

@@ -90,6 +90,14 @@ class Draft:
     at: str = ""  # Local wall time of a repetition.
     assumed: bool = False  # The user did not say a. m. or p. m.
 
+    def when(self, now: float | None = None) -> str:
+        moment = f"el {spoken(self.due, now)}"
+        return f"{repetition(self.repeat)}; la próxima, {moment}" if self.repeat else moment
+
+    def describe(self) -> tuple[str, str]:
+        alarm = self.kind == "alarm"
+        return f"¿Creo {'esta alarma' if alarm else 'este recordatorio'}?", f"{self.text}\n\nTe avisaré {self.when()}"
+
 
 class MissingTime(Exception):
     """The request is clear but says no usable time."""
@@ -379,14 +387,18 @@ def parse_plan(reply: str, kind: str, now: float) -> Draft | None:
         return None
 
 
-def make(kind: str, text: str, when, now: float) -> Draft | None:
-    """Validate a date proposed by a model: local, future and not absurdly far."""
+def make(kind: str, text: str, when, now: float, days: tuple[str, ...] = ()) -> Draft | None:
+    """Validate a date proposed by a model: local, future and not absurdly far. With days, it is the first repetition."""
     words = " ".join(text.split())
     try:
         due = datetime.fromisoformat(when)
         if due.tzinfo is not None or not words or len(words) > MAX_TEXT:
             return None
         stamp = int(due.astimezone().timestamp())
+        if days and stamp < now + 5 * 366 * 86400:
+            repeat = "".join(sorted({str(_weekday(normalize(day))) for day in days}))
+            at = f"{due:%H:%M}"
+            return Draft(kind, words, next_repetition(repeat, at, now, due.date()), repeat, at)
     except (ValueError, TypeError, OverflowError, OSError):
         return None
     if not now < stamp < now + 5 * 366 * 86400:

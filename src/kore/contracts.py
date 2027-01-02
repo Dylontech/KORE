@@ -71,7 +71,7 @@ class ChatResponse(StrictModel):
     approval_kind: Capability | None = None
     question: Question | None = None
     memories: list[int] = []  # Sent to the API with this message.
-    consulted: list[Literal["reminders", "memories", "routines", "windows"]] = []  # Looked up by the API.
+    consulted: list[Literal["reminders", "memories", "routines", "windows", "mail", "whatsapp", "web"]] = []  # Looked up by the API.
     speak_volume: float | None = None  # Set only when the panel should read the reply aloud.
 
 
@@ -187,6 +187,9 @@ class ToolSettings(StrictModel):
     routines: StrictBool = False
     windows: StrictBool = False
     actions: StrictBool = False
+    mail: StrictBool = False
+    whatsapp: StrictBool = False
+    web: StrictBool = False
 
 
 class SettingsResponse(StrictModel):
