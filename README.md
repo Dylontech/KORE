@@ -416,7 +416,9 @@ Antes de enviarla ves la imagen, los programas que aparecen y la API que la reci
 Ten en cuenta:
 
 - **El permiso es por programa, no por contenido.** Permitir Chrome incluye cualquier pestaña, también las privadas.
-- **La captura del monitor incluye la barra, las notificaciones y el panel de Kore.** No cuentan como programas, y con todo permitido no hay vista previa.
+- **El panel de Kore no sale en la captura del monitor.** Se vuelve transparente alrededor de medio segundo para no tapar lo demás. Si Hyprland no lo
+  permite, sale en la imagen.
+- **La barra y las notificaciones sí salen.** No cuentan como programas, y con todo permitido no hay vista previa.
 - **Qué sale de tu equipo:** la imagen y la conversación van a tu API de chat, que aplica su propia política de retención. Kore no guarda la imagen: queda en memoria
   hasta que decides, cinco minutos como máximo. En el chat solo queda el texto, que sí se guarda si el chat tiene nombre.
 - **Lo que se lee en la pantalla no ejecuta nada.** Después de mirarla, Kore pide permiso para comandos y archivos en esa conversación.

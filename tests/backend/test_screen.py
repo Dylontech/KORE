@@ -28,7 +28,7 @@ def window(name, space="1", order=0, **extra):
 @pytest.fixture
 def server(monkeypatch):
     server = Server(monkeypatch)
-    server.windows = [window("org.quickshell", order=0), window("kitty", order=1), window("firefox", "2", order=2)]
+    server.windows = [window("org.quickshell", order=0, address="0xa1", title="Kore · panel aislado"), window("kitty", order=1), window("firefox", "2", order=2)]
     server.monitor = {"id": 0, "name": "eDP-1", "focused": True, "activeWorkspace": {"name": "1"}, "specialWorkspace": {"name": ""}}
     server.shots, server.unlocked = [], True
     real = subprocess.run
@@ -44,6 +44,15 @@ def server(monkeypatch):
         assert "XDG_SESSION_ID" not in session  # What the client sent: Hyprland's own checks add the rest.
         return server.windows if what == "clients" else [server.monitor]
     monkeypatch.setattr(screen, "_query", query)
+    server.steps, server.eval = [], "ok"  # What Hyprland is told, among the captures.
+
+    def hyprctl(what, *args, session_environment):
+        if what == "getprop":
+            return {"opacity": "0.9", "opacity_inactive": "1", "no_blur": "false"}[args[1]]
+        server.steps.append((args[0], len(server.shots)))
+        return server.eval
+    monkeypatch.setattr(screen, "_hyprctl", hyprctl)
+    monkeypatch.setattr(screen, "_FADE", 0)
     monkeypatch.setattr(screen, "_session", lambda _env: {"XDG_SESSION_ID": "1"})
     monkeypatch.setattr(screen.voice, "_session_active", lambda _session: server.unlocked)
     monkeypatch.setattr(screen, "system_catalog", lambda: catalog.AppCatalog(()))
@@ -141,6 +150,30 @@ async def test_windows(server):
     # Not a program: it is a question for the chat.
     server.queue = [says("Es un concepto político.")]
     assert (await ask(server, "explica la ventana de Overton", "r4"))[0] == "Es un concepto político."
+
+
+async def test_kore_is_not_in_the_picture(server, monkeypatch):
+    server.windows.append(window("org.quickshell", order=3, address="0xb2", title="Ajustes"))  # Of another program.
+    approval = await ask(server, "mira mi pantalla")
+    (hide, before), (back, after) = server.steps
+    assert (before, after) == (0, 1) and "El panel de Kore no sale" in approval.describe()[1]
+    assert hide.removeprefix(hide.partition(" end, ")[0]).count('value = "0"') == 2 and back in hide and "hl.timer" in hide  # It comes back even if this service dies.
+    assert back.count("0xa1") == 3 and 'prop = "no_blur", value = "0"' in back and 'value = "0.9"' in back and 'value = "1"' in back and "0xb2" not in hide
+    # It also comes back when the capture fails.
+    monkeypatch.setattr(screen, "_grim", lambda *_what: (_ for _ in ()).throw(AppError("No pude capturar la pantalla.")))
+    with pytest.raises(ProviderError):
+        await ask(server, "mira mi pantalla", "r2")
+    assert len(server.steps) == 4 and server.steps[-1][0] == back
+
+
+async def test_the_picture_says_nothing_about_kore_if_it_could_not_hide(server):
+    server.eval = "error: no Lua"
+    assert "panel de Kore" not in (await ask(server, "mira mi pantalla")).describe()[1]
+    server.windows.pop(0)
+    server.steps.clear()
+    await ask(server, "mira mi pantalla", "r2")
+    await ask(server, "mira esta ventana", "r3")
+    assert not server.steps
 
 
 async def test_a_window_that_appears_during_the_capture_counts(server, monkeypatch):

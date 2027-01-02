@@ -2,16 +2,19 @@
 import json
 import re
 import subprocess
+import time
 from base64 import b64encode
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 from . import voice
 from .apps import system_catalog, window_names
 from .catalog import AppError, normalize
 from .config import config_path, write_private
-from .hyprland import _MONITOR, _belongs, _query, _session
+from .hyprland import _MONITOR, _belongs, _hyprctl, _query, _session, _valid_address
 
 MAX_IMAGE = 16 * 1024 * 1024
+_FADE = 0.5  # Seconds Hyprland takes to fade a window.
 # Their windows are never allowed for good.
 _SECRET = re.compile(r"keepass|bitwarden|1password|secrets|seahorse|kwallet|authenticator|proton-?pass", re.IGNORECASE)
 
@@ -140,6 +143,47 @@ def _monitor(session_environment) -> dict:
     return found[0]
 
 
+def _opacity(address: str, values: dict[str, str]) -> str:
+    return " ".join(f'hl.dispatch(hl.dsp.window.set_prop({{ window = "address:{address}", prop = "{name}", value = "{value}" }}))'
+                    for name, value in values.items())
+
+
+@contextmanager
+def _without_kore(shown: list[dict], session_environment):
+    """Kore's panel, transparent for a moment so that it does not cover the rest. Says whether it worked.
+
+    Hiding the window would discard its temporary chat and move it."""
+    def run(code: str) -> bool:
+        try:
+            return _hyprctl("eval", code, session_environment=session_environment) == "ok"
+        except AppError:
+            return False
+
+    def usual(address: str, name: str) -> str:
+        try:
+            value = _hyprctl("getprop", f"address:{address}", name, session_environment=session_environment)
+        except AppError:
+            value = ""
+        if name == "no_blur":
+            return "1" if value == "true" else "0"
+        return value if re.fullmatch(r"0?\.[0-9]*[1-9][0-9]*", value) else "1"
+
+    windows = [row["address"] for row in shown if _belongs(row, {"quickshell"}) and _valid_address(row.get("address"))
+               and str(row.get("title")).startswith("Kore")]  # Other programs also use Quickshell.
+    gone = {"opacity": "0", "opacity_inactive": "0", "no_blur": "1"}  # A transparent window still blurs what is behind.
+    back = " ".join(_opacity(address, {name: usual(address, name) for name in gone}) for address in windows)
+    try:
+        # Hyprland itself brings it back if this service dies meanwhile.
+        hidden = bool(windows) and run(f'hl.timer(function() {back} end, {{ timeout = 6000, type = "oneshot" }}) '
+                                       + " ".join(_opacity(address, gone) for address in windows))
+        if hidden:
+            time.sleep(_FADE)
+        yield hidden
+    finally:
+        if windows:
+            run(back)
+
+
 def _grim(env, *what: str) -> bytes:
     try:
         image = subprocess.run(["/usr/bin/grim", *what, "-t", "jpeg", "-q", "80", "-"], env=env, stdin=subprocess.DEVNULL,
@@ -170,11 +214,13 @@ def capture(target: Target, session_environment: dict[str, str] | None = None) -
                for row in shown):
             target, note = replace(target, window=True), " Kore ocupa la pantalla, así que miré la última ventana que usaste."
         else:
-            image = _grim(env, "-o", monitor["name"])
+            with _without_kore(shown, session_environment) as hidden:
+                image = _grim(env, "-o", monitor["name"])
             # Both lists: another window may have appeared meanwhile.
             shown += _shown(_monitor(session_environment), _windows(session_environment))
             return ScreenView(image, _programs([row for row in shown if not _belongs(row, {"quickshell"})]),
-                              f"Todo el monitor {monitor['name']}, con la barra y las notificaciones visibles.")
+                              f"Todo el monitor {monitor['name']}, con la barra y las notificaciones visibles."
+                              + (" El panel de Kore no sale." if hidden else ""))
     rows = [row for row in _windows(session_environment) if not _belongs(row, {"quickshell"})]
     if target.app:
         names = window_names(target.app)
