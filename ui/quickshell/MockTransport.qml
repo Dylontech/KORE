@@ -12,6 +12,7 @@ QtObject {
     signal chatsFinished(var data)
     signal memoriesFinished(var data)
     signal tasksFinished(var data)
+    signal modesFinished(var data)
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
     signal stopFinished(string requestId, bool stopped)
     signal permissionsFinished(bool sudoOnly, var tools, bool saved)
@@ -101,6 +102,22 @@ QtObject {
         tasksFinished(result)
     }
 
+    property var savedModes: [{name: "programador", steps: [
+        {kind: "open", app: "code", workspace: 1, summary: "Abrir Visual Studio Code en el escritorio 1."},
+        {kind: "close", apps: ["Steam"], every: true, summary: "Cerrar todas las ventanas de Steam."}]}]
+    function modes(payload) {
+        const result = {action: payload.action, active: "programador", apps: [{id: "code", label: "Visual Studio Code"}, {id: "steam", label: "Steam"}],
+                        controls: [{operation: "volume_set", label: "Poner el volumen al … %", level: true},
+                                   {operation: "game_on", label: "Activar el modo juego de end-4", level: false}]}
+        if (payload.action === "save") {
+            const saved = {name: payload.name, steps: payload.steps.map(step => Object.assign({summary: "Paso de prueba."}, step))}
+            savedModes = savedModes.filter(item => item.name !== payload.replaces).concat([saved])
+            result.message = "Modo guardado."
+        } else if (payload.action === "remove") savedModes = savedModes.filter(item => item.name !== payload.name)
+        result.modes = savedModes
+        modesFinished(result)
+    }
+
     property bool resting: false
     property var games: ["Faro del Norte", "Carrera Lunar", "Reino de Papel"].map((name, i) => ({
         id: "app:" + i, name, store: ["Steam", "Epic Games", "Linux"][i], cover: "", icon: ""
@@ -108,7 +125,7 @@ QtObject {
     function room(payload) {
         if (payload.resting !== undefined) resting = payload.resting
         const day = 86400, now = Date.now() / 1000
-        return {ok: true, resting, games, routines: ["trabajo", "estudio"],
+        return {ok: true, resting, games, routines: ["trabajo", "estudio"], modes: ["programador", "juego"], mode: "programador",
                 reminders: [{id: 1, kind: "reminder", text: "Llamar a Ana", due: now + 3600, repeat: ""},
                             {id: 2, kind: "alarm", text: "", due: now + day, repeat: ""}],
                 projects: [...new Set(remembered.map(item => item.project).filter(Boolean))],

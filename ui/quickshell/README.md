@@ -89,7 +89,7 @@ mensaje, o haciendo clic en los muebles. **Esc** cierra primero la tarjeta de la
 |---|---|
 | Clóset | Guarda la ropa de Kore: ábrelo y haz clic en una prenda, o elígela en la tarjeta. La puerta vuelve al panel. |
 | Librero | Tiene tus juegos instalados, en cajas con su carátula. Abre los recuerdos, todos o por proyecto, y guarda seis figuras que se consiguen al usar Kore. |
-| Escritorio | Muestra tus pendientes, ejecuta rutinas y abre el menú de acciones. La ventana cambia de día a noche a las 7:00 y a las 19:00. |
+| Escritorio | Muestra tus pendientes, cambia de modo, ejecuta rutinas y abre el menú de acciones. La ventana cambia de día a noche a las 7:00 y a las 19:00. |
 | Cama | Activa el descanso, muestra tus alarmas y crea otras. |
 
 **Descanso:** apaga el micrófono y detiene las sugerencias y las conversaciones por voz de WhatsApp. Termina con **Despertar**,
@@ -143,6 +143,12 @@ hay un chat con mensajes u otra cosa en curso.
 **+**, junto a **Enviar**, está en el modo real. Casi todas las acciones preparan el mensaje para que lo completes.
 Solo se envían al elegirlas las consultas que no cambian nada: rutinas, recordatorios y correos nuevos. Las autorizaciones
 son las mismas que al escribirlo. Las acciones están en `ActionsMenu.qml`.
+
+### Modos
+
+`ModesDialog.qml` muestra los [modos](../../README.md#modos), sus pasos y el activo. Se abre en **+ → Modos**. El editor añade, ordena
+y quita pasos, y cambia su escritorio («Actual» es el que tengas delante). **Guardar** los autoriza. **Activar** y **Salir** envían la orden
+al chat, donde queda el resultado. Los ajustes con nombre, como conectar a una red, se añaden por chat.
 
 ### Tareas para Claude Code
 

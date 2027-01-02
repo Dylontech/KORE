@@ -15,6 +15,7 @@ Item {
     signal chatsFinished(var data)
     signal memoriesFinished(var data)
     signal tasksFinished(var data)
+    signal modesFinished(var data)
     signal settingsFinished(string provider, string model, string endpoint, bool apiKeySet, var advanced, var speech)
     signal stopFinished(string requestId, bool stopped)
     signal permissionsFinished(bool sudoOnly, var tools, bool saved)
@@ -120,6 +121,7 @@ Item {
                     else if (bridge.operation === "chats") bridge.chatsFinished(data)
                     else if (bridge.operation === "memories") bridge.memoriesFinished(data)
                     else if (bridge.operation === "tasks") bridge.tasksFinished(data)
+                    else if (bridge.operation === "modes") bridge.modesFinished(data)
                     else if (bridge.operation === "chat") {
                         if (data.requires_approval === true) {
                             if (!["apply", "launch", "desktop", "routine", "command", "message", "agent"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
@@ -222,6 +224,7 @@ Item {
     function chats(payload) { call("chats", payload) }
     function memories(payload) { call("memories", payload) }
     function tasks(payload) { call("tasks", payload) }
+    function modes(payload) { call("modes", payload) }
     function settings() { call("settings", null) }
     function saveSpeech(model, endpoint, apiKey, output) {
         call("save-stt", {model, endpoint, api_key: apiKey, output})

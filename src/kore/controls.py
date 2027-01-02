@@ -2,6 +2,7 @@
 import json
 import re
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, get_args
@@ -20,6 +21,7 @@ Operation = Literal[
     "wifi_on", "wifi_off", "wifi_connect",
     "bluetooth_on", "bluetooth_off", "bluetooth_connect", "bluetooth_disconnect",
     "panel_open", "panel_close", "lock", "screenshot",
+    "game_on", "game_off", "power_saver", "power_balanced", "power_performance", "ai_off", "ai_on",
 ]
 OPERATIONS = get_args(Operation)
 
@@ -38,7 +40,20 @@ _SUMMARIES = {
     "bluetooth_connect": "Conectar «{name}» por Bluetooth.", "bluetooth_disconnect": "Desconectar «{name}» del Bluetooth.",
     "panel_open": "Abrir {name} de end-4.", "panel_close": "Cerrar {name} de end-4.",
     "lock": "Bloquear la pantalla.", "screenshot": "Elegir una zona de la pantalla para capturarla.",
+    "game_on": "Activar el modo juego de end-4.", "game_off": "Desactivar el modo juego de end-4.",
+    "power_saver": "Activar el ahorro de energía.", "power_balanced": "Poner la energía en equilibrado.",
+    "power_performance": "Poner la energía en rendimiento.",
+    "ai_off": "Parar la IA local (Ollama). Puede pedir tu contraseña.",
+    "ai_on": "Arrancar la IA local (Ollama). Puede pedir tu contraseña.",
 }
+# The same changes as the game mode button of end-4, which has no IPC.
+_GAME = {
+    "animations:enabled": "0", "decoration:shadow:enabled": "0", "decoration:blur:enabled": "0",
+    "general:gaps_in": "0", "general:gaps_out": "0", "general:border_size": "1", "decoration:rounding": "0",
+    "general:allow_tearing": "1",
+}
+_POWER = {"power_saver": "power-saver", "power_balanced": "balanced", "power_performance": "performance"}
+_AI_SERVICE = "ollama.service"
 # The name the user reads and the IPC target of end-4.
 PANELS = {
     "el panel derecho": "sidebarRight", "el panel izquierdo": "sidebarLeft", "los controles multimedia": "mediaControls",
@@ -57,7 +72,8 @@ def _run(*argv: str, env: dict[str, str], timeout: float = 5, failure: str = "")
             encoding="utf-8", errors="replace", check=True, timeout=timeout,
         ).stdout.strip()
     except FileNotFoundError as exc:
-        raise AppError(f"Falta el programa {name}. Instálalo para usar esta función.") from exc
+        package = "el paquete power-profiles-daemon" if name == "powerprofilesctl" else f"el programa {name}"
+        raise AppError(f"Falta {package}. Instálalo para usar esta función.") from exc
     except subprocess.TimeoutExpired as exc:
         raise AppError(f"{name} no respondió a tiempo. No sé si el cambio se aplicó.") from exc
     except (OSError, subprocess.SubprocessError) as exc:
@@ -142,6 +158,55 @@ def _end4(target: str, function: str, env) -> None:
                   failure="end-4 no respondió. Comprueba que su barra está en marcha.")
     if "not found" in output:  # An unknown target still exits with success.
         raise AppError("Tu versión de end-4 no tiene esa función.")
+
+
+def _game(session_environment) -> bool:
+    try:
+        option = json.loads(_hyprctl("-j", "getoption", "animations:enabled", session_environment=session_environment))
+        return not (option["bool"] if "bool" in option else option["int"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise AppError("No pude leer el modo juego de end-4.") from exc
+
+
+def _set_game(on: bool, env, session_environment) -> None:
+    config = Path(env.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    script = config / "quickshell/ii/scripts/hyprland/hyprconfigurator.py"
+    target = config / "hypr/hyprland/shellOverrides/main.lua"
+    if not script.is_file() or not target.is_file():
+        raise AppError("Tu versión de end-4 no tiene el modo juego.")
+    changes = [item for key, value in _GAME.items() for item in (("--set", key, value) if on else ("--reset", key))]
+    _run("python3", "-E", str(script), "--file", str(target), *changes, env=env, failure="end-4 no aceptó el cambio.")
+    deadline = time.monotonic() + 4  # Hyprland reloads the file by itself.
+    while _game(session_environment) != on:
+        if time.monotonic() >= deadline:
+            raise AppError("Guardé el modo juego de end-4, pero Hyprland no lo aplicó.")
+        time.sleep(0.2)
+
+
+def _ai(env) -> bool:
+    lines = _run("systemctl", "show", "-p", "LoadState", "-p", "ActiveState", _AI_SERVICE, env=env).splitlines()
+    if "LoadState=loaded" not in lines:
+        raise AppError("No encontré el servicio de Ollama.")
+    return not {"ActiveState=inactive", "ActiveState=failed"} & set(lines)
+
+
+def _power(env) -> str:
+    profile = _run("powerprofilesctl", "get", env=env, failure="No pude leer el modo de energía.")
+    return next((operation for operation, name in _POWER.items() if name == profile), "power_balanced")
+
+
+def family(operation: str) -> str | None:
+    """The settings that a mode can put back: their state is one of their own operations."""
+    name = operation.split("_")[0]
+    return name if name in {"game", "power", "ai"} else None
+
+
+def current(name: str, session_environment: dict[str, str] | None = None) -> str:
+    """The operation that would leave that setting as it is now."""
+    env = _environment(session_environment)
+    if name == "power":
+        return _power(env)
+    return f"{name}_{'on' if (_ai(env) if name == 'ai' else _game(session_environment)) else 'off'}"
 
 
 def _night_temperature() -> int:
@@ -234,6 +299,22 @@ class ControlStep(BaseModel):
             return "Bluetooth encendido." if on else "Bluetooth apagado."
         if operation.startswith("bluetooth_"):
             return _bluetooth_device(operation, self.name, env)
+        if operation.startswith("game_"):
+            on = operation == "game_on"
+            if _game(session_environment) != on:
+                _set_game(on, env, session_environment)
+            return f"Modo juego de end-4 {'activado' if on else 'desactivado'}."
+        if operation in _POWER:
+            _run("powerprofilesctl", "set", _POWER[operation], env=env, failure="Tu equipo no aceptó ese modo de energía.")
+            return {"power_saver": "Ahorro de energía activado.", "power_balanced": "Energía en equilibrado.",
+                    "power_performance": "Energía en rendimiento."}[operation]
+        if operation.startswith("ai_"):
+            on = operation == "ai_on"
+            if _ai(env) != on:
+                # The system itself asks for the password.
+                _run("systemctl", "start" if on else "stop", _AI_SERVICE, env=env, timeout=60,
+                     failure=f"Ollama no {'arrancó' if on else 'paró'}: falta la autorización del sistema.")
+            return "IA local en marcha." if on else "IA local parada."
         if operation.startswith("panel_"):
             _end4(PANELS[self.name], operation.removeprefix("panel_"), env)
         elif operation == "lock":
@@ -341,6 +422,9 @@ _MIC = r"(?:el )?(?:microfono|micro)"
 _SOUND = r"(?:el |la )?(?:sonido|audio|volumen)"
 _NIGHT = r"(?:la )?(?:luz nocturna|filtro (?:de luz )?azul|modo nocturno)|el (?:filtro (?:de luz )?azul|modo nocturno)"
 _GADGET = r"(?:audifonos|auriculares|cascos|bocina|altavoz|parlante|mando)"
+_GAME_MODE = r"(?:el )?(?:modo (?:juego|gaming|game) de end-?4|game ?mode)"
+_SAVING = r"(?:el )?(?:modo )?(?:de )?ahorro(?: de (?:bateria|energia))?"
+_AI = r"(?:la |el )?(?:ia local|inteligencia artificial local|(?:servicio (?:de )?)?ollama)"
 _SIMPLE = [(operation, re.compile(pattern)) for operation, pattern in (
     ("mic_unmute", rf"(?:{_ON}|desilencia|desmutea) {_MIC}"),
     ("mic_mute", rf"(?:{_OFF}|silencia|silenciar|mutea) {_MIC}"),
@@ -360,6 +444,12 @@ _SIMPLE = [(operation, re.compile(pattern)) for operation, pattern in (
     ("night_on", rf"{_ON} (?:{_NIGHT})"), ("night_off", rf"{_OFF} (?:{_NIGHT})"),
     ("theme_dark", rf"(?:{_ON}|cambia a|cambia al|usa) (?:el )?(?:tema|modo) (?:oscuro|dark)"),
     ("theme_light", rf"(?:{_ON}|cambia a|cambia al|usa) (?:el )?(?:tema|modo) (?:claro|light)"),
+    ("game_on", rf"{_ON} {_GAME_MODE}"), ("game_off", rf"{_OFF} {_GAME_MODE}"),
+    ("power_saver", rf"{_ON} {_SAVING}|modo (?:de )?ahorro(?: de (?:bateria|energia))?"),
+    ("power_balanced", rf"{_OFF} {_SAVING}|(?:{_ON} (?:el )?)?modo (?:equilibrado|balanceado)"),
+    ("power_performance", rf"(?:{_ON} (?:el )?)?modo (?:de )?(?:alto |maximo )?rendimiento"),
+    ("ai_off", rf"(?:{_OFF}|para|parar|deten|detener|cierra|cerrar) {_AI}"),
+    ("ai_on", rf"(?:{_ON}|arranca|arrancar|inicia|iniciar) {_AI}"),
     ("lock", r"(?:bloquea|bloquear|bloquees) (?:la |el |mi )?(?:pantalla|equipo|computadora|pc|laptop|sesion)"),
     ("screenshot", (r"(?:(?:toma|tomar|haz|hacer|saca|sacar) (?:una )?)?captura(?:r)?(?: de| la)? pantalla"
                     r"|(?:toma|haz|saca) (?:una )?captura")),

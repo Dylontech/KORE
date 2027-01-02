@@ -26,7 +26,7 @@ async def look(client, **payload):
 
 async def test_the_room_shows_what_is_pending_without_private_text(client):
     empty = await look(client)
-    assert empty == {"ok": True, "resting": False, "reminders": [], "routines": [], "projects": [], "games": [],
+    assert empty == {"ok": True, "resting": False, "reminders": [], "routines": [], "modes": [], "mode": "", "projects": [], "games": [],
                      "achievements": []}
     memory.add("Ana es mi hermana", None, "panel")
     memory.add("usa SQLite", "Faro", "panel")

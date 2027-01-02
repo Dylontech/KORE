@@ -223,3 +223,36 @@ async def test_tasks_can_use_them(system, server):  # noqa: F811
     await ask(server, "Otra", "s")
     assert all("error" in result for result in server.results()) and len(system["calls"]) == 1
     assert hyprland.parse_desktop("sube el volumen") is None
+
+
+def test_end4_game_mode_uses_its_own_script(local, tmp_path, monkeypatch):  # noqa: F811
+    with pytest.raises(AppError, match="no tiene el modo juego"):
+        controls._set_game(True, {"XDG_CONFIG_HOME": str(tmp_path)}, {})
+    script = tmp_path / "quickshell/ii/scripts/hyprland/hyprconfigurator.py"
+    target = tmp_path / "hypr/hyprland/shellOverrides/main.lua"
+    for path in (script, target):
+        path.parent.mkdir(parents=True)
+        path.write_text("")
+    state, calls = {"bool": True}, []
+
+    def run(argv, **_):
+        calls.append(argv)
+        state["bool"] = "--set" not in argv
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(controls.subprocess, "run", run)
+    monkeypatch.setattr(controls, "_hyprctl", lambda *_, **__: json.dumps(state))
+    assert do("activa el modo juego de end-4") == "Modo juego de end-4 activado."
+    assert calls[0][:5] == ["/usr/bin/python3", "-E", str(script), "--file", str(target)] and calls[0].count("--set") == 8
+    do("activa el modo juego de end-4")
+    assert len(calls) == 1  # Nothing to change.
+    do("quita el modo juego de end-4")
+    assert calls[-1].count("--reset") == 8
+
+
+@pytest.mark.parametrize(("message", "operation"), [
+    ("modo rendimiento", "power_performance"), ("activa el ahorro de batería", "power_saver"),
+    ("quita el modo ahorro de batería", "power_balanced"), ("para la ia local", "ai_off"), ("arranca ollama", "ai_on"),
+])
+def test_power_and_local_ai_orders(message, operation):
+    assert parse_control(message).operation == operation

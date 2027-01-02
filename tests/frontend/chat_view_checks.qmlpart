@@ -148,6 +148,17 @@
                 tasksDialog.forget()
                 tasksDialog.working = Qt.binding(() => window.busy)
                 check(!tasksDialog.items.length && !tasksDialog.waiting, "las tareas no quedan en la ventana oculta")
+                actionsMenu.modesRequested()
+                check(modesDialog.items.length === 1 && modesDialog.active === "programador", "lista de modos")
+                modesDialog.edit(modesDialog.items[0])
+                check(modesDialog.steps.length === 2 && modesDialog.describe(modesDialog.steps[1]) === "Cerrar Steam", "pasos del modo")
+                modesDialog.add()
+                modesDialog.shift(2, -1)
+                modesDialog.put(1, Object.assign({}, modesDialog.steps[1], {workspace: 2}))
+                modesDialog.save()
+                check(!modesDialog.editing && modesDialog.items[0].steps.length === 3, "guardar el modo")
+                check(modesDialog.items[0].steps[1].app === "code" && modesDialog.items[0].steps[1].workspace === 2, "orden y escritorio")
+                modesDialog.forget()
                 break
             }
             case 16:

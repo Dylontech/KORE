@@ -7,7 +7,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
-from . import apps, browser, controls, hyprland, memory, reminders, workflows
+from . import apps, browser, controls, hyprland, memory, modes, reminders, workflows
 from .catalog import AppError
 from .commands import CommandAction
 from .config import load_memory_sharing, load_tool_sources
@@ -95,6 +95,9 @@ _ACTIONS = [
         nombre={"type": "string", "description": "En wifi_connect, una red guardada. En bluetooth_connect y _disconnect, un dispositivo "
                                                  "emparejado. En panel_open y _close, uno de: " + ", ".join(controls.PANELS) + "."}),
     _action_tool("ejecutar_rutina", "Ejecuta una rutina que el usuario ya guardó.", ("nombre",), nombre=_TEXT),
+    _action_tool("activar_modo", "Activa un modo que el usuario ya guardó: abre y coloca sus programas y ajusta el sistema.",
+                 ("nombre",), nombre=_TEXT),
+    _action_tool("salir_modo", "Sale del modo activo y repone los ajustes del sistema. No cierra programas.", ()),
     _action_tool(
         "cambiar_archivo",
         "Una operación con un archivo personal: mkdir crea una carpeta; create, un archivo nuevo; write sobrescribe todo; "
@@ -125,7 +128,7 @@ _TOOLS = {
     },
     "routines": {
         "name": "consultar_rutinas",
-        "description": "Rutinas de escritorio que el usuario autorizó, con sus pasos.",
+        "description": "Rutinas y modos de escritorio que el usuario autorizó, con sus pasos, y el modo activo.",
     },
     "windows": {
         "name": "consultar_ventanas",
@@ -182,7 +185,9 @@ def _look_up(source: str, arguments: dict, session_environment) -> tuple[str, li
         words = arguments.get("palabras") or ""
         data, found = _memories(words if isinstance(words, str) else "")
     elif source == "routines":
-        data = {"rutinas": [{"nombre": name, "pasos": steps} for name, steps in workflows.previews().items()]}
+        data = {"rutinas": [{"nombre": name, "pasos": steps} for name, steps in workflows.previews().items()],
+                "modos": [{"nombre": name, "pasos": steps} for name, steps in modes.previews().items()],
+                "modo_activo": modes.active()}
     else:
         data = _windows(session_environment)
     text, kept = _fit(data)
@@ -222,6 +227,10 @@ def _action(name: str, arguments: dict, session_environment):
         return controls.ControlStep(operation=values["operacion"], value=values.get("valor"), name=values.get("nombre") or None)
     if name == "ejecutar_rutina":
         return workflows.authorized(values["nombre"])
+    if name == "activar_modo":
+        return modes.authorized(values["nombre"])
+    if name == "salir_modo":
+        return modes.LeaveMode()
     if name == "cambiar_archivo":
         action = FileAction.model_validate(values)
         with file_errors():

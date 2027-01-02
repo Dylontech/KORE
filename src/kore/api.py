@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import deadlines, delegate, games, mail, memory, personality, room, whatsapp
+from . import deadlines, delegate, games, mail, memory, modes, personality, room, whatsapp
 from .catalog import AppError
 from .config import (
     SpeechOutput,
@@ -43,6 +43,7 @@ from .contracts import (
     MemoriesRequest,
     ModelsRequest,
     ModelsResponse,
+    ModesRequest,
     PermissionsUpdate,
     PersonalitySettings,
     ProblemsRequest,
@@ -425,6 +426,19 @@ def create_app(provider) -> FastAPI:
             elif action == "remove":
                 result["message"] = await asyncio.to_thread(delegate.RemoveTask(number).apply)
             return {"ok": True, "action": action, "id": number, **result, "tasks": await asyncio.to_thread(delegate.public)}
+        except AppError as exc:
+            raise ProviderError("app_error", str(exc)) from exc
+
+    @app.post("/v1/modes")
+    async def kore_modes(request: ModesRequest):
+        result = {}
+        try:
+            if request.action == "save":
+                result["message"] = await asyncio.to_thread(
+                    modes.save, request.name, [row.model_dump() for row in request.steps], request.replaces)
+            elif request.action == "remove":
+                result["message"] = await asyncio.to_thread(modes.remove, request.name)
+            return {"ok": True, "action": request.action, **result, **await asyncio.to_thread(modes.public)}
         except AppError as exc:
             raise ProviderError("app_error", str(exc)) from exc
 
