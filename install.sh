@@ -14,14 +14,15 @@ models="$venv/share/kore"
 
 usage() {
     cat <<USAGE
-Uso: ./install.sh [--voice] [--tts] [--whatsapp] [--chrome] [--all]
+Uso: ./install.sh [--voice] [--tts] [--whatsapp] [--chrome] [--vscode] [--all]
 
 Sin opciones instala el servicio y el panel. Puedes añadir lo demás después:
   --voice     «Oye Kore» y permisos por voz (Vosk; descarga 39 MB)
   --tts       Respuestas en voz alta (Piper; descarga el modelo de voz)
   --whatsapp  Puente de WhatsApp (Node 22.13 o posterior; lee antes su riesgo en el README)
   --chrome    Permite que la extensión de Chrome hable con Kore (la extensión se carga a mano)
-  --all       Todo lo anterior
+  --vscode    Extensión de VS Code para encargar problemas a Claude Code
+  --all       Todo lo anterior; la de VS Code, solo si está instalado
 USAGE
 }
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -29,14 +30,15 @@ warn() { printf 'Aviso: %s\n' "$*" >&2; }
 step() { printf '\n==> %s\n' "$*"; }
 need() { command -v "$1" >/dev/null || die "falta $1${2:+ ($2)}."; }
 
-voice=0 tts=0 whatsapp=0 chrome=0
+voice=0 tts=0 whatsapp=0 chrome=0 vscode=0
 for option in "$@"; do
     case "$option" in
         --voice) voice=1 ;;
         --tts) tts=1 ;;
         --whatsapp) whatsapp=1 ;;
         --chrome) chrome=1 ;;
-        --all) voice=1 tts=1 whatsapp=1 chrome=1 ;;
+        --vscode) vscode=1 ;;
+        --all) voice=1 tts=1 whatsapp=1 chrome=1; ! command -v code >/dev/null || vscode=1 ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -57,6 +59,7 @@ fi
 if ((voice || tts)); then need curl; need sha256sum; fi
 if ((voice)); then need unzip; need pw-record PipeWire; fi
 if ((tts)); then need pw-play PipeWire; fi
+if ((vscode)); then need code "VS Code"; fi
 if ((whatsapp)); then
     need node; need npm; need qrencode
     node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 13) ? 0 : 1)' ||
@@ -151,6 +154,13 @@ if ((chrome)); then
   "allowed_origins": ["chrome-extension://$(cat "$root/integrations/chrome/extension-id")/"]
 }
 BRIDGE
+fi
+
+if ((vscode)); then
+    step "Extensión de VS Code"
+    [ -n "$temporary" ] || temporary="$(mktemp -d)"
+    "$venv/bin/python" "$root/integrations/vscode/pack.py" "$temporary/kore.vsix"
+    code --install-extension "$temporary/kore.vsix" --force
 fi
 
 step "Servicio y panel"

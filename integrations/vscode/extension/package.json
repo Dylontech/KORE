@@ -1,0 +1,21 @@
+{
+  "name": "kore",
+  "publisher": "kore",
+  "displayName": "Kore",
+  "description": "Encarga a Claude Code, a través de Kore, los problemas que elijas.",
+  "version": "0.1.0",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Other"],
+  "extensionKind": ["ui"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false, "description": "Kore solo trabaja con proyectos de confianza." },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [{ "command": "kore.sendProblems", "title": "Encargar problemas a Claude", "category": "Kore" }]
+  }
+}

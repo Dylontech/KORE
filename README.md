@@ -35,7 +35,8 @@ Después abre el panel con `~/.local/bin/kore-panel` y configura tu API en **⚙
 | `--tts` | [Respuestas en voz alta](#kore-responde-en-voz-alta) | PipeWire y `curl` |
 | `--whatsapp` | Puente de [WhatsApp](#whatsapp); lee antes su riesgo | Node 22.13 o posterior, `npm` y `qrencode` |
 | `--chrome` | [Controlar las páginas](#controlar-las-páginas) de Chrome | Google Chrome 121 o posterior; la extensión se carga a mano |
-| `--all` | Todo lo anterior | |
+| `--vscode` | [Encargar a Claude los problemas de VS Code](#problemas-de-vs-code) | VS Code 1.90 o posterior y Claude Code |
+| `--all` | Todo lo anterior; lo de VS Code, solo si está instalado | |
 
 Puedes repetir el instalador para añadir opciones. Fuera de la carpeta del proyecto solo crea el servicio
 `kored`, el lanzador `kore-panel` y un enlace al panel en `~/.config/quickshell/kore`; si ya tenías un servicio o
@@ -95,6 +96,7 @@ ejecuta `~/.local/bin/kore-panel --greet` con el chat vacío. Si instalaste Kore
 - **Animación de entrada:** al abrir el panel, una lluvia de caracteres forma una K. Se salta con un clic, con **Esc** o al escribir.
 - **Saludo al iniciar sesión:** Kore puede abrirse, despertar y saludarte por tu nombre. [Cómo activarlo](#saludo-al-iniciar-sesión).
 - **[Tareas para Claude Code](#tareas-para-claude-code):** Kore le encarga una tarea en segundo plano, en una copia de tu proyecto, avisa al terminar y te deja ver el diff, probarlo, y aceptarlo o descartarlo.
+- **[Problemas de VS Code](#problemas-de-vs-code):** elige errores o avisos en el editor y Kore prepara la tarea para Claude.
 - **Corrección:** si el servicio arranca después del panel o se reinicia, el panel vuelve a conectarse solo.
 
 ### 0.1.1
@@ -147,6 +149,7 @@ python3 -m venv .venv
 .venv/bin/python -m pytest -q tests/backend
 .venv/bin/python -m pytest -q tests/frontend  # Requiere Quickshell.
 (cd integrations/whatsapp && node --test)
+node --test integrations/vscode/extension.test.mjs
 .venv/bin/python -m pytest -q tests/chrome  # Requiere Chrome for Testing; indica otro con KORE_TEST_CHROME.
 ```
 
@@ -444,6 +447,21 @@ proyecto» usa el último que abriste.
 **Privacidad:** Claude Code envía a Anthropic lo que lee y gasta el uso de tu cuenta. En una carpeta sin git puede leer todo su contenido, también
 archivos ocultos como `.env`. El encargo no pasa por tu API de chat, salvo la voz, que se transcribe con la API de dictado. Las tareas y sus resúmenes se guardan sin
 cifrar en `$XDG_DATA_HOME/kore/tasks.sqlite3` (modo `0600`).
+
+### Problemas de VS Code
+
+Con la extensión de Kore puedes encargar a Claude los errores y avisos que señala VS Code. Instálala con `./install.sh --vscode` y recarga la ventana del editor.
+
+- **Uno:** abre el menú de la bombilla sobre el error (Ctrl+.) y elige **Encargar a Claude con Kore**.
+- **Varios:** abre la paleta (Ctrl+Mayús+P), ejecuta **Kore: Encargar problemas a Claude** y marca hasta 20. Los errores del archivo abierto ya vienen marcados.
+
+Kore guarda una [tarea](#tareas-para-claude-code) y te avisa. **Claude no empieza** hasta que la revisas y la autorizas en **+ → Ver tareas de Claude**.
+
+- **Haz commit antes.** Claude trabaja desde el último commit, así que Kore rechaza problemas de archivos con cambios sin commit, sin guardar o que git ignora.
+  El proyecto debe ser la raíz de un repositorio git.
+- **Qué se envía a Kore:** solo lo que marcas, con su archivo, número y texto de la línea. Va por el socket local, sin salir del equipo; llega a Anthropic si inicias la tarea.
+- **Resultados de las pruebas:** VS Code no permite que una extensión normal lea los de su panel de pruebas. Usa el botón **Probar** de la tarea.
+- La extensión no funciona en modo restringido ni con carpetas remotas.
 
 ### Controlar el equipo y end-4
 
@@ -871,7 +889,7 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 
 - La suite de pytest incluye pruebas del socket Unix y, si hay Quickshell, del panel
   sin pantalla con el puente real y configuración temporal. Requiere poder crear sockets Unix.
-- El flujo de CI ejecuta Ruff y pytest en Python 3.11 y 3.14, y las pruebas del puente de WhatsApp. No tiene Quickshell: las del panel
+- El flujo de CI ejecuta Ruff y pytest en Python 3.11 y 3.14, y las pruebas del puente de WhatsApp y de la extensión de VS Code. No tiene Quickshell: las del panel
   se omiten allí y hay que ejecutarlas en local.
 - Panel Quickshell aislado: cargado correctamente con el smoke test frontend.
 - El panel incluye copiar respuestas, confirmación de limpieza, scroll, nombres accesibles y reintento de mensajes/servicio.
@@ -882,7 +900,7 @@ instancia existente mediante Quickshell IPC y arranca con `KORE_UI_MOCK=1` por d
 ## Hoja de ruta
 
 La meta en curso es la **0.6.0, desarrollo y herramientas**. Las [tareas para Claude Code](#tareas-para-claude-code) ya se ejecutan, se revisan y prueban en el panel y se
-aceptan o descartan. Falta recibir diagnósticos de VS Code y documentar Copilot.
+aceptan o descartan. También reciben [problemas de VS Code](#problemas-de-vs-code). Falta documentar Copilot.
 
 También siguen pendientes una voz mexicana, integrar el panel en la configuración activa de end-4, la tienda de la habitación, y la copia de
 seguridad y migración de los datos. El estado de cada meta y sus condiciones están en

@@ -45,6 +45,7 @@ from .contracts import (
     ModelsResponse,
     PermissionsUpdate,
     PersonalitySettings,
+    ProblemsRequest,
     RoomRequest,
     SettingsResponse,
     SettingsUpdate,
@@ -389,6 +390,21 @@ def create_app(provider) -> FastAPI:
                 raise ProviderError("save_failed", "No pude guardar ese ajuste.") from exc
         return {"ok": True, "action": action, "share": load_memory_sharing(),
                 "memories": [item.public() for item in memory.items()]}
+
+    @app.post("/v1/problems")
+    async def problems(request: ProblemsRequest):
+        """From VS Code. It only stores a task: Claude Code starts when the user allows it in Kore."""
+        try:
+            task = await asyncio.to_thread(delegate.from_problems, request.project, request.problems)
+            number = await asyncio.to_thread(task.save)
+        except AppError as exc:
+            raise ProviderError("app_error", str(exc)) from exc
+        count = len(request.problems)
+        what = f"{count} {'problema' if count == 1 else 'problemas'} de {task.path.name}"
+        await store.assistant.scheduler.announce(f"Tarea {number} para Claude Code",
+                                                 f"{what}. Revísala y empiézala en + → Ver tareas de Claude.")
+        return {"ok": True, "id": number,
+                "message": f"Kore guardó la tarea {number} con {what}. Empiézala en + → Ver tareas de Claude."}
 
     @app.post("/v1/tasks")
     async def tasks(request: TasksRequest):

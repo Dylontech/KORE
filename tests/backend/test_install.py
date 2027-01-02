@@ -4,7 +4,9 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 
@@ -58,6 +60,27 @@ def test_the_bridge_of_chrome(kore):
     identity = "".join(chr(ord("a") + int(digit, 16)) for digit in hashlib.sha256(key).hexdigest()[:32])
     assert data["allowed_origins"] == [f"chrome-extension://{identity}/"]
     assert kore.run("uninstall.sh").returncode == 0 and not bridge.exists()
+
+
+def test_the_extension_of_vscode(kore, tmp_path):
+    shutil.copytree(ROOT / "integrations/vscode", kore.root / "integrations/vscode")
+    script(tmp_path / "bin/code", f'echo "code $*" >> "{kore.log}"')
+    result = kore.run("install.sh", "--vscode")
+    assert result.returncode == 0, result.stderr
+    assert "code --install-extension" in kore.log.read_text() and "pack.py" in kore.log.read_text()
+    assert kore.run("uninstall.sh").returncode == 0 and "--uninstall-extension" not in kore.log.read_text()
+    (kore.home / ".vscode/extensions/kore.kore-0.1.0").mkdir(parents=True)
+    assert kore.run("uninstall.sh").returncode == 0
+    assert "code --uninstall-extension kore.kore" in kore.log.read_text()
+
+
+def test_the_package_of_the_extension_is_complete(tmp_path):
+    target, folder = tmp_path / "kore.vsix", ROOT / "integrations/vscode/extension"
+    subprocess.run([sys.executable, str(folder.parent / "pack.py"), str(target)], check=True)
+    with ZipFile(target) as file:
+        names = {name.removeprefix("extension/") for name in file.namelist() if name.startswith("extension/")}
+        assert names == {path.name for path in folder.iterdir()}
+        assert 'Id="kore" Version="0.1.0" Publisher="kore"' in file.read("extension.vsixmanifest").decode()
 
 
 def test_install_twice_and_uninstall(kore):
