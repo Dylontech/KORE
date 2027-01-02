@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import deadlines, delegate, games, mail, memory, modes, personality, room, whatsapp
+from . import deadlines, delegate, games, mail, memory, modes, personality, room, screen, whatsapp
 from .catalog import AppError
 from .config import (
     SpeechOutput,
@@ -48,6 +48,7 @@ from .contracts import (
     PersonalitySettings,
     ProblemsRequest,
     RoomRequest,
+    ScreenRequest,
     SettingsResponse,
     SettingsUpdate,
     SpeechOutputSettings,
@@ -224,6 +225,16 @@ def create_app(provider) -> FastAPI:
             raise HTTPException(500, {"code": "save_failed", "message": "No pude guardar los permisos.", "retryable": True}) from exc
         store.sudo_only = request.sudo_only
         return await get_settings()
+
+    @app.post("/v1/screen")
+    async def screen_programs(request: ScreenRequest):
+        if request.action == "revoke":
+            try:
+                await asyncio.to_thread(screen.revoke, request.program)
+            except AppError as exc:
+                raise ProviderError("app_error", str(exc)) from exc
+        return {"ok": True, "programs": [{"id": key, "label": label}
+                                         for key, label in (await asyncio.to_thread(screen.allowed)).items()]}
 
     @app.put("/v1/initiative", response_model=SettingsResponse)
     async def update_initiative(request: InitiativeSettings):
@@ -502,11 +513,13 @@ def create_app(provider) -> FastAPI:
         )
         if isinstance(result, Approval):
             reason, scope = result.describe()
+            view = result.local_action if result.kind == "view" else None
             return ChatResponse(
                 session_id=request.session_id, request_id=request.request_id,
                 reply=reason, provider=provider.name, emotion="neutral",
                 requires_approval=True, approval_reason=reason, approval_scope=scope,
                 approval_kind=result.kind, approval_id=result.token,
+                approval_image=view.url if view else None, approval_lasting=bool(view and view.lasting),
             )
         reply, emotion, source = result
         return ChatResponse(session_id=request.session_id, request_id=request.request_id, reply=reply, provider=source, emotion=emotion,

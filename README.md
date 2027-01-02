@@ -8,6 +8,7 @@ con «Oye Kore» puede:
 - conversar mediante la API que elijas, [con el estilo que prefieras](#personalidad), y [recordar lo que le pidas](#memoria);
 - [abrir programas](#abrir-programas-localmente), [mover ventanas y ejecutar rutinas](#hyprland-y-rutinas-con-permiso-persistente);
 - [cambiar de modo](#modos): abrir y colocar tus programas y ajustar el sistema de una vez;
+- [mirar tu pantalla](#mirar-tu-pantalla) cuando se lo pides y explicarte lo que ve;
 - [controlar el volumen, la música, el brillo, las redes y end-4](#controlar-el-equipo-y-end-4);
 - [abrir sitios web](#abrir-sitios-web) y [controlar las páginas](#controlar-las-páginas) de Chrome;
 - [cambiar archivos](#cambios-de-archivos-con-autorización) y [ejecutar comandos](#comandos-del-sistema), con tu autorización, y encadenar [varios pasos](#tareas-de-varios-pasos);
@@ -82,6 +83,9 @@ ejecuta `~/.local/bin/kore-panel --greet` con el chat vacío. Si instalaste Kore
   varias consultas. Viene desactivado y eliges cada fuente en **⚙ → Permisos**.
 - **[Tareas de varios pasos](#tareas-de-varios-pasos):** Kore encadena programas, ventanas, rutinas, archivos y comandos en una sola petición, y usa
   el resultado de cada paso para el siguiente. Viene desactivado y mantiene los permisos.
+- **[Mirar tu pantalla](#mirar-tu-pantalla):** «¿qué error es este?» o «mira esta ventana». Ves la imagen antes de enviarla y puedes dar permiso por programa.
+- **Más permisos tras leer datos ajenos:** si la conversación usó correo, WhatsApp, ventanas, internet o la pantalla, Kore pregunta antes de un comando o un
+  cambio de archivo también con «solo para sudo» y sin las tareas de varios pasos.
 - **Todo en una petición:** Kore puede combinar tu correo, WhatsApp, internet y recordatorios en una sola respuesta o tarea. Cada fuente tiene su
   permiso en **⚙ → Permisos** y viene desactivada.
 - **[Control del equipo](#controlar-el-equipo-y-end-4):** volumen, música, brillo, luz nocturna, wifi, Bluetooth y paneles de end-4, por texto
@@ -395,6 +399,32 @@ El modelo debe admitir herramientas (*function calling*). Si la API rechaza la p
 usan en las órdenes que Kore reconoce por sí misma, en las búsquedas web ni en lo que va a una API avanzada distinta de la del chat. El correo y
 WhatsApp necesitan su cuenta conectada; al desconectarla, las respuestas que los usaron dejan de enviarse como contexto. Los ajustes se guardan en `$XDG_CONFIG_HOME/kore/tools.toml`; si no se puede leer, no se consulta nada.
 
+### Mirar tu pantalla
+
+Kore mira la pantalla solo cuando se lo pides, por texto o voz, y nunca por su cuenta.
+
+- **Todo el monitor** que estás usando: `mira mi pantalla`, `¿qué ves?`, `mira esto` o `¿qué error es este?`. También está en **+ → Mirar mi pantalla**.
+- **Una ventana:** `mira esta ventana` o `lee la ventana de Firefox y dime qué falta`. Es lo mejor para no enviar lo demás.
+
+Antes de enviarla ves la imagen, los programas que aparecen y la API que la recibe:
+
+- **Solo esta vez** la envía y vuelve a preguntar la próxima.
+- **Siempre en estos programas** la recuerda. Kore deja de preguntar cuando todos los programas del escritorio visible están permitidos. Se elige con el
+  botón, no por voz, y se quita en **⚙ → Permisos**. Los gestores de contraseñas que Kore reconoce preguntan siempre.
+- **Solo para sudo** no evita esta pregunta.
+
+Ten en cuenta:
+
+- **El permiso es por programa, no por contenido.** Permitir Chrome incluye cualquier pestaña, también las privadas.
+- **La captura del monitor incluye la barra, las notificaciones y el panel de Kore.** No cuentan como programas, y con todo permitido no hay vista previa.
+- **Qué sale de tu equipo:** la imagen y la conversación van a tu API de chat, que aplica su propia política de retención. Kore no guarda la imagen: queda en memoria
+  hasta que decides, cinco minutos como máximo. En el chat solo queda el texto, que sí se guarda si el chat tiene nombre.
+- **Lo que se lee en la pantalla no ejecuta nada.** Después de mirarla, Kore pide permiso para comandos y archivos en esa conversación.
+- **En voz alta** solo lee la respuesta si permites leer datos privados.
+- **Requisitos:** Hyprland, `grim` y un modelo que admita imágenes, como `deepseek-flash`. Si Kore está a pantalla completa, mira la última ventana que usaste.
+
+Los permisos se guardan en `$XDG_CONFIG_HOME/kore/screen.json`; si no se puede leer, Kore pregunta siempre.
+
 ### Tareas de varios pasos
 
 Marca **Hacer tareas de varios pasos** en **⚙ → Permisos** para pedir cosas como «abre kitty, pásala al escritorio 2 y baja el volumen».
@@ -420,7 +450,7 @@ En **⚙ → Permisos** marca **Pedir autorización solo para sudo** y pulsa **G
 Viene desactivado. Al activarlo, Kore abre, cierra y mueve programas, cambia archivos y ejecuta
 comandos **sin preguntar, también por voz**, aunque la voz no identifica a quien habla. Solo
 pregunta antes de un comando con `sudo` (o `pkexec`, `doas`, `su`, `run0`) y al guardar o borrar rutinas y modos,
-al enviar un WhatsApp y en los casos que indican las [tareas de varios pasos](#tareas-de-varios-pasos).
+al enviar un WhatsApp, al [mirar tu pantalla](#mirar-tu-pantalla) y en los casos que indican las [tareas de varios pasos](#tareas-de-varios-pasos).
 
 Un comando sin sudo puede borrar tus archivos personales: el modelo tiene la instrucción de
 preguntar antes de algo difícil de revertir que no pediste, pero eso no es una garantía.
@@ -898,7 +928,8 @@ Estas operaciones no incluyen borrado recursivo ni elevación de privilegios.
 
 El puente sigue usando `chat`. Si responde `requires_approval: true`, reenvía el mismo
 `session_id`, `request_id` y `message` con el `approval_id` devuelto y `decision` igual
-a `approval_kind` (`apply`, `launch`, `desktop`, `command`, `routine`, `message` o `agent`) o `cancel`.
+a `approval_kind` (`apply`, `launch`, `desktop`, `command`, `routine`, `message`, `agent`, `reminder`, `search` o `view`) o `cancel`. Con `view`, `approval_image` trae la imagen y, si
+`approval_lasting` es `true`, también se admite `view_always`.
 No se admite `external_approved: true`. El origen `source` es `text` por defecto y
 `voice` para un dictado; no concede permisos. Las operaciones de archivos usan `apply`,
 la apertura de aplicaciones `launch`, los comandos `command`, los envíos de WhatsApp `message`, y los cambios de escritorio y las rutinas dictadas

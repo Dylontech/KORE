@@ -38,6 +38,7 @@ Popup {
         ListElement { group: "Internet"; label: "Buscar en la web"; text: "/web "; send: false }
         ListElement { group: "Escritorio"; label: "Abrir un programa"; text: "abre "; send: false }
         ListElement { group: "Escritorio"; label: "Ejecutar un comando"; text: "ejecuta el comando "; send: false }
+        ListElement { group: "Escritorio"; label: "Mirar mi pantalla"; text: "mira mi pantalla"; send: false }
         ListElement { group: "Escritorio"; label: "Modos"; text: ""; send: false }
         ListElement { group: "Escritorio"; label: "Ver mis rutinas"; text: "mis rutinas"; send: true }
         ListElement { group: "Organización"; label: "Crear un recordatorio"; text: "recuérdame "; send: false }

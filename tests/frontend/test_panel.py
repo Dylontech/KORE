@@ -431,6 +431,8 @@ def test_lookups_and_stop_with_real_bridge():
                    KORE_EXTERNAL_MODEL="modelo", KORE_EXTERNAL_API_KEY="dummy", KORE_VOICE_MODEL=str(directory / "no-vosk"),
                    KORE_WHATSAPP_BRIDGE=temp, KORE_STT_URL="", KORE_STT_MODEL="", KORE_STT_API_KEY="",
                    PATH=os.pathsep.join([str(Path(sys.executable).parent), os.environ["PATH"]]))
+        (directory / "kore").mkdir(mode=0o700, exist_ok=True)
+        (directory / "kore/screen.json").write_text('{"kitty": "Kitty"}')
         subprocess.run([sys.executable, "-c", FINISHED_TASK, str(directory / "Videos")], env=env, check=True)
         with subprocess.Popen([sys.executable, "-m", "kore.kored"], env=env) as server:
             try:
@@ -441,6 +443,7 @@ def test_lookups_and_stop_with_real_bridge():
                 run_panel(directory, "agent_checks.qmlpart", env)
                 assert (directory / "Videos/guion.md").read_text() == "uno\ndos\n"
                 assert (directory / "notas/a.txt").read_text() == "hola"
+                assert json.loads((directory / "kore/screen.json").read_text()) == {}
             finally:
                 release.set()
                 server.terminate()

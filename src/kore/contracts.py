@@ -20,7 +20,7 @@ class ChatRequest(StrictModel):
     desktop_session: dict[str, StrictStr] = Field(default_factory=dict, max_length=16)
     external_approved: StrictBool = False  # Legacy clients get a conflict, never permission.
     approval_id: str | None = Field(None, min_length=1, max_length=128)
-    decision: Capability | Literal["cancel"] | None = None
+    decision: Capability | Literal["cancel", "view_always"] | None = None
     # Both together answer a question with one of the options it offered.
     question_id: str | None = Field(None, min_length=1, max_length=128)
     answer: str | None = Field(None, min_length=1, max_length=255)
@@ -69,9 +69,11 @@ class ChatResponse(StrictModel):
     approval_scope: str | None = None
     approval_id: str | None = None
     approval_kind: Capability | None = None
+    approval_image: str | None = Field(None, repr=False)  # What would be sent.
+    approval_lasting: bool = False  # Whether «view_always» is accepted.
     question: Question | None = None
     memories: list[int] = []  # Sent to the API with this message.
-    consulted: list[Literal["reminders", "memories", "routines", "windows", "mail", "whatsapp", "web"]] = []  # Looked up by the API.
+    consulted: list[Literal["reminders", "memories", "routines", "windows", "mail", "whatsapp", "web", "screen"]] = []  # Looked up by the API.
     speak_volume: float | None = None  # Set only when the panel should read the reply aloud.
 
 
@@ -274,6 +276,12 @@ class TasksRequest(StrictModel):
     id: int | None = Field(None, ge=1)
     digest: str = Field("", max_length=64)
     command: str = Field("", max_length=4000)
+
+
+class ScreenRequest(StrictModel):
+    """The programs Kore may look at without asking."""
+    action: Literal["list", "revoke"]
+    program: str = Field("", max_length=255)
 
 
 class ModeRow(StrictModel):

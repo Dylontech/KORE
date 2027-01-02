@@ -23,7 +23,7 @@ También incluyen funciones que no estaban en el plan: control de Hyprland y rut
 | 0.4.0 | Avatar | Comparar 3D y 2D, expresiones y labios. Ocultar detiene el renderizado. Publicar mediciones. | Implementada |
 | 0.5.0 | Memoria y personalidad | Recuperar un recuerdo autorizado por relación, corregirlo y borrarlo con sus derivados. Separar proyectos. | Implementada |
 | **0.6.0** | **Desarrollo y herramientas** | Primer flujo autorizado con Claude Code y VS Code, revisión de cambios y pruebas. Documentar funciones reales de Copilot y alternativa manual. | **Siguiente** |
-| 0.7.0 | Visión y presencia | Captura puntual y permisos por aplicación, revocación efectiva, ventanas emergentes sin foco y libre solo al activarlo. | Sin empezar |
+| 0.7.0 | Visión y presencia | Captura puntual y permisos por aplicación, revocación efectiva, ventanas emergentes sin foco y libre solo al activarlo. | Parcial |
 | 0.8.0 | Habitación y tienda | Expandir y volver al panel, comprar un dulce y equipar ropa sin perder el inventario al reiniciar. | Parcial |
 | 0.9.0 | Android | Emparejar, recibir un aviso y revocar el dispositivo. Sin acceso público por defecto. | Sin empezar |
 | 1.0.0 | Distribución | Instalación y desinstalación reproducibles en otro equipo, licencias revisadas, documentación, migración y copia de seguridad. | Parcial |
@@ -45,6 +45,12 @@ También incluyen funciones que no estaban en el plan: control de Hyprland y rut
 - [x] Sincronizar los labios con el audio.
 - [x] Comparar con un avatar 3D. Se mantienen [los dos](../ui/quickshell/README.md#consumo-3d-o-2d).
 - [x] Publicar mediciones de consumo con el panel visible y oculto.
+
+**0.7.0, visión.** Kore mira el monitor o una ventana cuando se lo piden, muestra la imagen antes de enviarla y recuerda el permiso por programa.
+
+- [x] Captura puntual con permiso por aplicación y revocación.
+- [ ] Ventanas emergentes sin foco.
+- [ ] Modo libre, solo al activarlo.
 
 **0.8.0, habitación.** Funcionan expandir el panel a pantalla completa y volver sin perder el chat, y una habitación con cuatro zonas: clóset, librero, escritorio y cama.
 

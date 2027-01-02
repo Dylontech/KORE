@@ -136,6 +136,41 @@
             case 19:
                 check(!modesDialog.editing && modesDialog.items.length === 1 && modesDialog.items[0].name === "calma")
                 check(modesDialog.items[0].steps[0].summary === "Poner el volumen al 50 %.")
+                modesDialog.close()
+                submitMessage("mira mi pantalla", null, "text")
+                break
+            case 20:  // There is no graphical session here, so nothing was captured.
+                check(!approvalToken && errorMessage && messages.get(messages.count - 1).error)
+                pending = true
+                cli.approvalRequired(sessionId, pendingRequestId, "¿Envío esta imagen?", "Programas:\n- Kitty", "view", "vencido",
+                                     "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAJABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAwX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCQAya//9k=", true)
+                break
+            case 21: {
+                const shot = find(approvalDialog.contentItem, item => item.objectName === "approvalImage")
+                if (shot.status === Image.Loading) { step--; return }
+                check(approvalDialog.opened && shot.visible && shot.status === Image.Ready && shot.sourceSize.width === 16)
+                check(approvalDialog.standardButton(Dialog.Ok).text === "Solo esta vez")
+                const always = find(approvalDialog.contentItem, item => item.objectName === "viewAlways")
+                check(always.visible)
+                approvalLasting = false
+                check(!always.visible)
+                approvalLasting = true
+                always.click()
+                check(!approvalImage)
+                break
+            }
+            case 22:  // The service knows the decision, but not that token.
+                check(errorMessage.includes("Autorización inválida") && !approvalDialog.visible)
+                settingsDialog.open()
+                break
+            case 23:
+                if (!screenForm.programs.length) { step--; return }
+                check(screenForm.programs.length === 1 && screenForm.programs[0].label === "Kitty")
+                find(screenForm, item => item.objectName === "revoke-kitty").click()
+                break
+            case 24:
+                if (screenForm.programs.length) { step--; return }
+                check(!screenForm.failure)
                 console.log("PANEL_OK")
                 Qt.quit()
             }

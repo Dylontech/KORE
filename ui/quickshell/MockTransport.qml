@@ -6,7 +6,7 @@ QtObject {
     signal speechSaved(var speech)
     signal chatFinished(string sessionId, string requestId, string reply, string provider, var speakVolume, var memories, var consulted, string emotion)
     signal chatFailed(string requestId, string message)
-    signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
+    signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token, string image, bool lasting)
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
     signal chatsFinished(var data)

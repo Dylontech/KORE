@@ -5,7 +5,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import browser, delegate, history, memory, pages, personality, tools
+from . import browser, delegate, history, memory, pages, personality, screen, tools
 from .apps import (
     AppError,
     Launch,
@@ -30,6 +30,7 @@ from .observability import execution_event
 from .policy import Capability
 from .providers import (
     ADVANCED_PROMPT,
+    SCREEN_PROMPT,
     SYSTEM_PROMPT,
     ExternalProvider,
     OnEvent,
@@ -85,12 +86,13 @@ class Approval:
     model: str = ""  # Who wrote the proposal.
     local_action: (Launch | LaunchGroup | LaunchAt | DesktopStep | WindowStep | ControlStep | RoutineChange | Workflow
                    | Mode | ModeChange | LeaveMode | pages.PageStep | CommandAction | SendMessage | delegate.AgentOrder
-                   | Draft | WebSearch | None) = None
+                   | Draft | WebSearch | screen.ScreenView | None) = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
     desktop_session: dict[str, str] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)  # Learned only after approval.
     job: Job | None = field(default=None, repr=False, compare=False)  # Continues after the decision.
+    untrusted: bool = False  # Proposed after reading what others may have written.
 
     def __post_init__(self):
         if (self.local_action is None) == (self.proposal is None):
@@ -110,6 +112,8 @@ class Approval:
             return "reminder"
         if isinstance(self.local_action, WebSearch):
             return "search"
+        if isinstance(self.local_action, screen.ScreenView):
+            return "view"
         if isinstance(self.local_action, (DesktopStep, WindowStep, ControlStep, pages.PageStep, Workflow, Mode, LeaveMode)):
             return "desktop"
         if self.local_action:
@@ -118,19 +122,23 @@ class Approval:
 
     @property
     def needs_consent(self) -> bool:
-        """What still asks in sudo-only mode: root, speaking for the user, serious buttons, other agents, and lasting permissions."""
+        """What still asks in sudo-only mode: root, speaking for the user, serious buttons, other agents,
+        the screen, lasting permissions, and what someone else may have suggested."""
+        if self.untrusted:
+            return True
         if isinstance(self.local_action, CommandAction):
             return self.local_action.elevated
         if isinstance(self.local_action, pages.PageStep):
             return self.local_action.serious
-        return isinstance(self.local_action, (RoutineChange, ModeChange, SendMessage, delegate.AgentOrder))
+        return isinstance(self.local_action, (RoutineChange, ModeChange, SendMessage, delegate.AgentOrder, screen.ScreenView))
 
     def matches(self, request_id, message, decision, token):
         if message != self.message:
             return False
         return (
             self.request_id == request_id and token == self.token
-            and decision in {self.kind, "cancel"}
+            and (decision in {self.kind, "cancel"}
+                 or (decision == "view_always" and self.kind == "view" and self.local_action.lasting))
         )
 
     def describe(self) -> tuple[str, str]:
@@ -139,6 +147,8 @@ class Approval:
         else:
             assert self.proposal is not None
             reason, scope = f"Propuesta de {self.model}. ¿Autorizas este cambio local?", self.proposal.preview()
+        if self.kind == "view":
+            scope += f"\n\nSe enviará a {self.model}. Kore no guarda la imagen."
         if self.job:
             scope += f"\n\nPaso {len(self.job.task.done) + 1} de una tarea que propone {self.model}."
             if self.kind == "command":
@@ -379,6 +389,18 @@ class ConversationStore:
                         session.pending = turn
                         return turn
                     result = turn.result
+                elif decision != "cancel" and pending.kind == "view":
+                    if decision == "view_always":
+                        try:
+                            await asyncio.to_thread(screen.allow, pending.local_action)
+                        except AppError as exc:
+                            raise ProviderError("app_error", str(exc)) from exc
+                    context = (self._saved_turns(session_id, session.resume_after)
+                               if session_id.startswith("saved-") and session.resume_after is not None else session.results)
+                    turn = await self._see(session, request_id, message, context, pending.local_action)
+                    if self.sessions.get(session_id) is not session:
+                        raise ProviderError("approval_invalid", "La sesión cambió.")
+                    result = turn.result
                 elif decision == "cancel":
                     result = ("Solicitud cancelada. No hice cambios.", "neutral", self.provider.name)
                 else:
@@ -411,6 +433,9 @@ class ConversationStore:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
                     if not self.sudo_only or result.needs_consent or result.job:  # A task already decided to ask.
                         session.pending = result
+                        if result.kind == "view":  # The picture does not wait longer than its permission.
+                            asyncio.get_running_loop().call_later(
+                                max(0, result.expires - time.monotonic()), self._forget_view, session, result)
                         return result
                     with execution_event(request_id, result.kind):
                         result = Turn(message, await self._approved(result), False, result.kind == "command")
@@ -441,6 +466,26 @@ class ConversationStore:
         if pending and pending.job and pending.job.task.done:
             self._record(session_id, session, pending.request_id,
                          self._partial(pending.message, pending.job, "El siguiente paso se quedó sin autorizar."))
+
+    @staticmethod
+    def _forget_view(session, approval) -> None:
+        if session.pending is approval:
+            session.pending = None
+
+    async def _see(self, session, request_id, message, context, view: screen.ScreenView) -> Turn:
+        """Answer about the picture without tools: nothing written on the screen can act."""
+        api = self.provider.chat
+        turns, used, sources = await asyncio.to_thread(self._turns, context)
+        try:
+            with execution_event(request_id, "view"):
+                reply, emotion = await self._wait(session, request_id, api.complete(
+                    [*turns, {"role": "user", "content": message}], image=view.image,
+                    prompt=SCREEN_PROMPT + personality.load().prompt(name=True), **self._live(session, lambda: True)))
+        except RejectedError as exc:
+            raise ProviderError(exc.code, f"La API rechazó la imagen. Puede que {api.model} no admita imágenes: "
+                                "prueba otro modelo en ⚙ → Chat.") from exc
+        return Turn(message, (reply, emotion, api.name), True, True, memories=used,
+                    sources=sources | {"screen"}, consulted=("screen",))
 
     @staticmethod
     def _ask_app(term, message, desktop_session, request_id, catalog, aliases=None) -> AliasQuestion:
@@ -513,6 +558,18 @@ class ConversationStore:
         api = getattr(self.provider, "chat", None)
         allowed = await asyncio.to_thread(tools.enabled) if isinstance(api, ExternalProvider) else ()
         if isinstance(self.provider, RoutedProvider):
+            if target := screen.parse(message):
+                if not isinstance(api, ExternalProvider):
+                    raise ProviderError("external_not_configured", "Para mirar la pantalla, configura una API en ⚙ → Chat.")
+                try:
+                    view = await asyncio.to_thread(screen.capture, target, desktop_session)
+                    free = await asyncio.to_thread(lambda: bool(view and view.allowed))
+                except AppError as exc:
+                    raise ProviderError("app_error", str(exc)) from exc
+                if free:
+                    return await self._see(session, request_id, message, context, view)
+                if view:
+                    return Approval(request_id, message, local_action=view, model=f"{api.name} · {api.model}")
             try:
                 if (reply := await asyncio.to_thread(browser.obey, message)) is not None:
                     return Turn(message, (reply, "neutral", self.provider.name), False)
@@ -711,7 +768,8 @@ class ConversationStore:
     def _turns(context) -> tuple[list[dict[str, str]], frozenset, frozenset]:
         """What the API may see again, and the memories and lookups behind it."""
         turns, used, sources = [], frozenset(), frozenset()
-        allowed = set(tools.enabled()) if any(turn.sources for turn in context.values()) else set()
+        # A look at the screen was allowed on its own: no setting takes it back.
+        allowed = {"screen", *tools.enabled()} if any(turn.sources for turn in context.values()) else set()
         known = frozenset().union(*(turn.memories for turn in context.values()))
         valid = memory.current(known) if known and load_memory_sharing() else set()
         for turn in context.values():
@@ -732,19 +790,20 @@ class ConversationStore:
                                 else ([], frozenset(), frozenset()))
         reply, emotion = await self._wait(session, request_id, planner.complete(
             [*turns, {"role": "user", "content": message}], prompt=ADVANCED_PROMPT + personality.load().prompt()))
+        untrusted = not tools.UNTRUSTED.isdisjoint(sources)
         try:
             command = parse_command(reply)
         except AppError as exc:
             raise ProviderError("app_error", str(exc)) from exc
         if command:
-            return Approval(request_id, message, local_action=command, desktop_session=desktop_session)
+            return Approval(request_id, message, local_action=command, desktop_session=desktop_session, untrusted=untrusted)
         with file_errors():
             action = parse_action(reply)
             if not action:
                 return Turn(message, (reply, emotion, planner.name), shared, bool(sources - {"web"}),
                             memories=used, sources=sources)
             proposal = await asyncio.to_thread(Proposal.prepare, action)
-        return Approval(request_id, message, proposal, f"{planner.name} · {planner.model}")
+        return Approval(request_id, message, proposal, f"{planner.name} · {planner.model}", untrusted=untrusted)
 
     async def _apply_local(self, action, desktop_session=None, wait=False):
         try:
