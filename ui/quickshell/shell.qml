@@ -282,6 +282,14 @@ Window {
         }
     }
     Korectl { id: roomService; onFinished: (request, data) => window.showRoom(request.payload, data) }
+    Korectl {
+        id: screenService
+        onFinished: (_request, data) => {
+            if (data.ok) screenForm.programs = data.programs || []
+            screenForm.failure = data.ok ? "" : data.error?.message || "No pude consultar los permisos de la pantalla."
+        }
+    }
+    function askScreen(payload) { if (!useMock) screenService.call("screen", payload) }
     SystemClock { id: wallClock; precision: SystemClock.Minutes }
     Timer {  // The rest can end by itself.
         running: window.visible && window.roomInfo.resting
@@ -379,7 +387,8 @@ Window {
     readonly property string sessionId: savedId || temporaryId
     property var sharedMemories: ({})  // By request, for this panel only.
     property var consultedSources: ({})  // The same, for what the API looked up.
-    readonly property var sourceNames: ({reminders: "recordatorios", memories: "recuerdos", routines: "rutinas", windows: "ventanas"})
+    readonly property var sourceNames: ({reminders: "recordatorios", memories: "recuerdos", routines: "rutinas", windows: "ventanas",
+        mail: "correo", whatsapp: "WhatsApp", web: "internet", screen: "pantalla"})
     property var views: ({})
     property var dismissedChats: null
     property string provider: useMock ? "fake" : "desconocido"
@@ -446,6 +455,8 @@ Window {
     property string approvalReason: ""
     property string approvalKind: ""
     property string approvalToken: ""
+    property string approvalImage: ""  // What would be sent. Gone with the decision.
+    property bool approvalLasting: false
     property var advanced: ({})
     property var speechSettings: ({})
     property var mailSettings: ({})
@@ -483,6 +494,7 @@ Window {
         question = null
         pendingAnswer = null
         approvalToken = ""
+        approvalImage = ""
         approvalReason = ""
         approvalScope = ""
         approvalKind = ""
@@ -706,6 +718,7 @@ Window {
         const token = approvalToken
         const last = messages.get(messages.count - 1)
         approvalToken = ""
+        approvalImage = ""
         if (decision === "cancel") {
             approvalKind = ""
         }
@@ -798,6 +811,7 @@ Window {
         }
         function onPermissionsFinished(sudoOnly, tools, saved) {
             toolForm.fill(tools)
+            if (!saved) askScreen({action: "list"})
             sudoOnlyBox.checked = sudoOnly
             if (!saved) return
             savingSettings = false
@@ -913,7 +927,7 @@ Window {
                 switchChat(data.chat_id, data.title, data.entries, false)
             }
         }
-        function onApprovalRequired(session, requestId, reason, scope, kind, token) {
+        function onApprovalRequired(session, requestId, reason, scope, kind, token, image, lasting) {
             if (session !== sessionId || requestId !== pendingRequestId || !pending) return
             messages.setProperty(messages.count - 1, "pending", false)
             endLive()
@@ -922,6 +936,8 @@ Window {
             approvalReason = reason
             approvalScope = scope
             approvalKind = kind
+            approvalImage = /^data:image\/jpeg;base64,/.test(image || "") ? image : ""
+            approvalLasting = lasting === true
             approvalToken = token
             pending = false
         }
@@ -1888,6 +1904,12 @@ Window {
                         Layout.fillWidth: true
                         colors: theme
                     }
+                    ScreenSettingsForm {
+                        id: screenForm
+                        Layout.fillWidth: true
+                        colors: theme
+                        onRevoked: program => window.askScreen({action: "revoke", program})
+                    }
                 }
                 MailSettingsForm {
                     id: mailForm
@@ -2129,17 +2151,22 @@ Window {
         readonly property bool command: window.approvalKind === "command"
         readonly property bool message: window.approvalKind === "message"
         readonly property bool agent: window.approvalKind === "agent"
+        readonly property bool reminder: window.approvalKind === "reminder"
+        readonly property bool search: window.approvalKind === "search"
+        readonly property bool view: window.approvalKind === "view"
         readonly property bool buttonsOnly: routine || agent  // The voice does not identify the speaker.
         title: routine ? "Permiso persistente" : desktop ? "Confirmar cambio de escritorio"
-            : launching ? "Confirmar apertura" : command ? "Confirmar comando" : message ? "Confirmar WhatsApp" : agent ? "Tarea para Claude Code" : "Revisar cambio en el sistema"
+            : launching ? "Confirmar apertura" : command ? "Confirmar comando" : message ? "Confirmar WhatsApp" : agent ? "Tarea para Claude Code"
+            : reminder ? "Confirmar aviso" : search ? "Confirmar búsqueda" : view ? "Mirar la pantalla" : "Revisar cambio en el sistema"
         modal: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         width: Math.min(400, window.width - 24)
-        height: Math.min((launching ? 350 : 500) + (voice.listening ? 60 : 0), window.height - 36)
+        height: Math.min((launching || reminder || search ? 350 : 500) + (voice.listening ? 60 : 0), window.height - 36)
         standardButtons: Dialog.Cancel | Dialog.Ok
         onOpened: {
             standardButton(Dialog.Ok).text = routine ? "Confirmar permiso" : desktop ? "Aplicar"
-                : launching ? "Abrir" : command ? "Ejecutar" : message ? "Enviar" : agent ? "Confirmar" : "Aplicar cambio"
+                : launching ? "Abrir" : command ? "Ejecutar" : message ? "Enviar" : agent ? "Confirmar"
+                : reminder ? "Crear" : search ? "Buscar" : view ? "Solo esta vez" : "Aplicar cambio"
             standardButton(Dialog.Cancel).text = "Cancelar"
             standardButton(Dialog.Cancel).forceActiveFocus()
             reviewScroll.contentItem.contentY = 0
@@ -2152,6 +2179,17 @@ Window {
                 color: window.approvalKind === "apply" || approvalDialog.command ? theme.danger : theme.accent
                 font.bold: true
                 wrapMode: Text.Wrap
+            }
+            Image {
+                objectName: "approvalImage"
+                visible: approvalDialog.view
+                Layout.fillWidth: true
+                Layout.preferredHeight: 190
+                source: window.approvalImage
+                cache: false
+                asynchronous: true
+                fillMode: Image.PreserveAspectFit
+                Accessible.name: "Imagen que se enviaría"
             }
             ScrollView {
                 id: reviewScroll
@@ -2177,9 +2215,21 @@ Window {
                     : approvalDialog.launching ? "Permiso de una sola vez. La apertura se resuelve localmente."
                     : approvalDialog.message ? "Se enviará una sola vez con tu cuenta. Revisa el destinatario y el texto."
                     : approvalDialog.agent ? "Se confirma con los botones del panel, no por voz."
+                    : approvalDialog.view ? "Revisa la imagen: se envía tal como la ves."
                     : "Autorizas solo esta operación."
                 color: theme.muted
                 wrapMode: Text.Wrap
+            }
+            NeonButton {
+                objectName: "viewAlways"
+                visible: approvalDialog.view && window.approvalLasting
+                Layout.fillWidth: true
+                text: "Siempre en estos programas"
+                // Never by voice, which does not identify the speaker.
+                onClicked: {
+                    window.decideApproval("view_always")
+                    approvalDialog.close()
+                }
             }
             RowLayout {
                 visible: voice.listening && !approvalDialog.buttonsOnly

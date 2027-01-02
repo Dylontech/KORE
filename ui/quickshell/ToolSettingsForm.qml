@@ -10,7 +10,8 @@ ColumnLayout {
     property var values: ({})
     readonly property var sources: [
         ["reminders", "Recordatorios y alarmas"], ["memories", "Recuerdos"],
-        ["routines", "Rutinas"], ["windows", "Ventanas abiertas y sus títulos"]
+        ["routines", "Rutinas"], ["windows", "Ventanas abiertas y sus títulos"],
+        ["mail", "Correo, con su texto"], ["whatsapp", "Mensajes de WhatsApp"], ["web", "Internet, sin que lo pidas"]
     ]
 
     function fill(saved) {
@@ -35,8 +36,9 @@ ColumnLayout {
     }
     Label {
         Layout.fillWidth: true
-        text: "Lo que marques puede enviarse a tu API de chat cuando lo necesite para responder. Los títulos de las ventanas "
-            + "pueden incluir datos privados. Solo consulta: no cambia nada. Los recuerdos requieren además "
+        text: "Lo que marques puede enviarse a tu API de chat cuando lo necesite para responder. Las ventanas, el correo "
+            + "y WhatsApp incluyen datos privados, tuyos y de otras personas. Solo consulta: no cambia nada. Buscar en internet "
+            + "usa la API avanzada, si tienes una, y puede tener costo. Los recuerdos requieren además "
             + "«Enviar a la API los relacionados», en Memoria."
         textFormat: Text.PlainText
         color: toolForm.colors.muted
@@ -53,8 +55,8 @@ ColumnLayout {
     }
     Label {
         Layout.fillWidth: true
-        text: "Kore podrá encadenar programas, ventanas, rutinas, archivos y comandos en una petición. Cada paso sigue el permiso "
-            + "de arriba. El resultado de cada paso y la salida de los comandos se envían a la API que hace la tarea."
+        text: "Kore podrá encadenar programas, ventanas, rutinas, recordatorios, archivos y comandos en una petición. Cada paso sigue el "
+            + "permiso de arriba. Con WhatsApp marcado también prepara mensajes, y siempre pregunta antes de enviarlos. El resultado de cada paso y la salida de los comandos se envían a la API que hace la tarea."
         textFormat: Text.PlainText
         color: toolForm.colors.muted
         wrapMode: Text.Wrap

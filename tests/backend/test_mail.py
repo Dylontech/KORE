@@ -277,3 +277,10 @@ async def test_rejections_explain_what_to_fix(world, server):
                          ("[AUTHENTICATIONFAILED] Invalid credentials " + PASSWORD, "misma cuenta")):
         error = mail.Rejected(reason)
         assert hint in error.message and PASSWORD not in error.message
+
+
+def test_search_by_sender_among_the_unread(server):
+    mail.connect(ADDRESS, PASSWORD, True)
+    server.deliver("Peña <p@example.com>", "Cita", "Mañana")
+    server.unseen = {2}
+    assert [item.subject for item in mail.latest(unread=True, about=("FROM", "Peña"))[2]] == ["Cita"]

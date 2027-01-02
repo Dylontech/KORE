@@ -225,6 +225,9 @@ class ToolSources:
     routines: bool = False
     windows: bool = False
     actions: bool = False
+    mail: bool = False
+    whatsapp: bool = False
+    web: bool = False
 
 
 def save_tool_sources(sources: ToolSources) -> None:

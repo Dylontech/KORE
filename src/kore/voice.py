@@ -59,8 +59,8 @@ def _child_environment() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.startswith("KORE_")}
 
 
-def _session_active() -> bool:
-    session = os.environ.get("XDG_SESSION_ID")
+def _session_active(session: str | None = None) -> bool:
+    session = session or os.environ.get("XDG_SESSION_ID")
     if not session:
         raise RuntimeError(
             "No pude identificar la sesión gráfica para comprobar si está bloqueada."

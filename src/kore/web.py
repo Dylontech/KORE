@@ -1,6 +1,7 @@
 """One stateless web search through the configured model API."""
 import asyncio
 import re
+from dataclasses import dataclass
 from datetime import date
 from urllib.parse import urlsplit
 
@@ -9,6 +10,24 @@ import httpx
 from . import personality
 from .config import API_TIMEOUT
 from .providers import ExternalProvider, ProviderError, _visible_reply
+
+MAX_QUERY = 300
+SOURCES = "\n\nFuentes web:\n"  # The panel turns what follows into links.
+
+
+@dataclass(frozen=True)
+class WebSearch:
+    """A search that the model proposes while it answers."""
+    query: str
+
+    def __post_init__(self):
+        if not self.query.strip() or len(self.query) > MAX_QUERY or not self.query.isprintable():
+            raise ValueError("query")
+
+    def describe(self) -> tuple[str, str]:
+        return "¿Busco esto en internet?", (f"«{self.query}»\n\nKore ya leyó datos privados para responderte. "
+                                            "Revisa que la búsqueda no los incluya.")
+
 
 _COMMAND = re.compile(r"^/(?:web|buscar)(?=$|[\s:])[\s:]*", re.IGNORECASE)
 _REQUEST = re.compile(
@@ -139,7 +158,7 @@ def _format(answer, sources):
         refs = "".join(f"[{i}]" for i in sorted(markers[pos]))
         answer = answer[:pos] + refs + answer[pos:]
     references = "\n".join(f"[{i}] {title}\n{url}" for url, (i, title) in links.items())
-    return _visible_reply(answer) + "\n\nFuentes web:\n" + references
+    return _visible_reply(answer) + SOURCES + references
 
 
 async def web_search(api: ExternalProvider, query: str) -> str:

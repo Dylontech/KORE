@@ -5,7 +5,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import browser, delegate, history, memory, pages, personality, tools
+from . import browser, delegate, history, memory, pages, personality, screen, tools
 from .apps import (
     AppError,
     Launch,
@@ -30,6 +30,7 @@ from .observability import execution_event
 from .policy import Capability
 from .providers import (
     ADVANCED_PROMPT,
+    SCREEN_PROMPT,
     SYSTEM_PROMPT,
     ExternalProvider,
     OnEvent,
@@ -37,7 +38,8 @@ from .providers import (
     RejectedError,
     RoutedProvider,
 )
-from .web import search_query, web_search
+from .reminders import Draft
+from .web import SOURCES, WebSearch, search_query, web_search
 from .whatsapp import SendMessage
 from .whatsapp_commands import Compose
 from .workflows import RoutineChange, Workflow, parse_workflow
@@ -57,7 +59,12 @@ class Job:
     @property
     def untrusted(self) -> bool:
         """The API has read text that others may have written: it must not run a command alone."""
-        return self.task.untrusted or bool(self.sources & {"windows", "actions"})
+        return self.task.untrusted or not tools.UNTRUSTED.isdisjoint(self.sources)
+
+    @property
+    def sensitive(self) -> bool:
+        """It may also be private, so a web search could take it out. A page that was found is not."""
+        return self.task.output or not (tools.UNTRUSTED - {"web"}).isdisjoint(self.sources | set(self.task.consulted))
 
     @property
     def looked_up(self) -> frozenset:
@@ -68,7 +75,7 @@ class Job:
 
     @property
     def private(self) -> bool:
-        return bool(self.found or self.task.memories or self.looked_up)
+        return bool(self.found or self.task.memories or self.looked_up - {"web"})
 
 
 @dataclass(frozen=True)
@@ -78,12 +85,14 @@ class Approval:
     proposal: Proposal | None = None
     model: str = ""  # Who wrote the proposal.
     local_action: (Launch | LaunchGroup | LaunchAt | DesktopStep | WindowStep | ControlStep | RoutineChange | Workflow
-                   | Mode | ModeChange | LeaveMode | pages.PageStep | CommandAction | SendMessage | delegate.AgentOrder | None) = None
+                   | Mode | ModeChange | LeaveMode | pages.PageStep | CommandAction | SendMessage | delegate.AgentOrder
+                   | Draft | WebSearch | screen.ScreenView | None) = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
     desktop_session: dict[str, str] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)  # Learned only after approval.
     job: Job | None = field(default=None, repr=False, compare=False)  # Continues after the decision.
+    untrusted: bool = False  # Proposed after reading what others may have written.
 
     def __post_init__(self):
         if (self.local_action is None) == (self.proposal is None):
@@ -99,6 +108,12 @@ class Approval:
             return "message"
         if isinstance(self.local_action, delegate.AgentOrder):
             return "agent"
+        if isinstance(self.local_action, Draft):
+            return "reminder"
+        if isinstance(self.local_action, WebSearch):
+            return "search"
+        if isinstance(self.local_action, screen.ScreenView):
+            return "view"
         if isinstance(self.local_action, (DesktopStep, WindowStep, ControlStep, pages.PageStep, Workflow, Mode, LeaveMode)):
             return "desktop"
         if self.local_action:
@@ -107,19 +122,23 @@ class Approval:
 
     @property
     def needs_consent(self) -> bool:
-        """What still asks in sudo-only mode: root, speaking for the user, serious buttons, other agents, and lasting permissions."""
+        """What still asks in sudo-only mode: root, speaking for the user, serious buttons, other agents,
+        the screen, lasting permissions, and what someone else may have suggested."""
+        if self.untrusted:
+            return True
         if isinstance(self.local_action, CommandAction):
             return self.local_action.elevated
         if isinstance(self.local_action, pages.PageStep):
             return self.local_action.serious
-        return isinstance(self.local_action, (RoutineChange, ModeChange, SendMessage, delegate.AgentOrder))
+        return isinstance(self.local_action, (RoutineChange, ModeChange, SendMessage, delegate.AgentOrder, screen.ScreenView))
 
     def matches(self, request_id, message, decision, token):
         if message != self.message:
             return False
         return (
             self.request_id == request_id and token == self.token
-            and decision in {self.kind, "cancel"}
+            and (decision in {self.kind, "cancel"}
+                 or (decision == "view_always" and self.kind == "view" and self.local_action.lasting))
         )
 
     def describe(self) -> tuple[str, str]:
@@ -128,6 +147,8 @@ class Approval:
         else:
             assert self.proposal is not None
             reason, scope = f"Propuesta de {self.model}. ¿Autorizas este cambio local?", self.proposal.preview()
+        if self.kind == "view":
+            scope += f"\n\nSe enviará a {self.model}. Kore no guarda la imagen."
         if self.job:
             scope += f"\n\nPaso {len(self.job.task.done) + 1} de una tarea que propone {self.model}."
             if self.kind == "command":
@@ -197,12 +218,12 @@ class ConversationStore:
         self.assistant.notices.clear()
         self.assistant.windows.clear()
         self.assistant.voice.stop()
-        for session in self.sessions.values():
+        for session_id, session in self.sessions.items():
             session.memo.pop("whatsapp", None)
             session.memo.pop("whatsapp_ask", None)
             session.memo.pop("whatsapp_text", None)
             if session.pending and session.pending.kind == "message":
-                session.pending = None
+                self._drop(session_id, session)
 
     def manage_chats(self, request: ChatsRequest) -> dict:
         if request.action == "list":
@@ -354,16 +375,31 @@ class ConversationStore:
                     turn = self._partial(message, pending.job, "Cancelaste el siguiente paso.")
                     result = turn.result
                 elif decision != "cancel" and pending.job:
-                    await self._perform(pending)
+                    try:
+                        await self._perform(session, pending, deadline)
+                    except ProviderError as exc:
+                        turn = self._failed(message, pending.job, exc)
                     if self.sessions.get(session_id) is not session:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
-                    turn = await self._continue(session, request_id, message, pending.job,
-                                                pending.desktop_session, deadline)
+                    turn = turn or await self._continue(session, request_id, message, pending.job,
+                                                        pending.desktop_session, deadline)
                     if self.sessions.get(session_id) is not session:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
                     if isinstance(turn, Approval):
                         session.pending = turn
                         return turn
+                    result = turn.result
+                elif decision != "cancel" and pending.kind == "view":
+                    if decision == "view_always":
+                        try:
+                            await asyncio.to_thread(screen.allow, pending.local_action)
+                        except AppError as exc:
+                            raise ProviderError("app_error", str(exc)) from exc
+                    context = (self._saved_turns(session_id, session.resume_after)
+                               if session_id.startswith("saved-") and session.resume_after is not None else session.results)
+                    turn = await self._see(session, request_id, message, context, pending.local_action)
+                    if self.sessions.get(session_id) is not session:
+                        raise ProviderError("approval_invalid", "La sesión cambió.")
                     result = turn.result
                 elif decision == "cancel":
                     result = ("Solicitud cancelada. No hice cambios.", "neutral", self.provider.name)
@@ -397,6 +433,9 @@ class ConversationStore:
                         raise ProviderError("approval_invalid", "La sesión cambió.")
                     if not self.sudo_only or result.needs_consent or result.job:  # A task already decided to ask.
                         session.pending = result
+                        if result.kind == "view":  # The picture does not wait longer than its permission.
+                            asyncio.get_running_loop().call_later(
+                                max(0, result.expires - time.monotonic()), self._forget_view, session, result)
                         return result
                     with execution_event(request_id, result.kind):
                         result = Turn(message, await self._approved(result), False, result.kind == "command")
@@ -427,6 +466,26 @@ class ConversationStore:
         if pending and pending.job and pending.job.task.done:
             self._record(session_id, session, pending.request_id,
                          self._partial(pending.message, pending.job, "El siguiente paso se quedó sin autorizar."))
+
+    @staticmethod
+    def _forget_view(session, approval) -> None:
+        if session.pending is approval:
+            session.pending = None
+
+    async def _see(self, session, request_id, message, context, view: screen.ScreenView) -> Turn:
+        """Answer about the picture without tools: nothing written on the screen can act."""
+        api = self.provider.chat
+        turns, used, sources = await asyncio.to_thread(self._turns, context)
+        try:
+            with execution_event(request_id, "view"):
+                reply, emotion = await self._wait(session, request_id, api.complete(
+                    [*turns, {"role": "user", "content": message}], image=view.image,
+                    prompt=SCREEN_PROMPT + personality.load().prompt(name=True), **self._live(session, lambda: True)))
+        except RejectedError as exc:
+            raise ProviderError(exc.code, f"La API rechazó la imagen. Puede que {api.model} no admita imágenes: "
+                                "prueba otro modelo en ⚙ → Chat.") from exc
+        return Turn(message, (reply, emotion, api.name), True, True, memories=used,
+                    sources=sources | {"screen"}, consulted=("screen",))
 
     @staticmethod
     def _ask_app(term, message, desktop_session, request_id, catalog, aliases=None) -> AliasQuestion:
@@ -499,6 +558,18 @@ class ConversationStore:
         api = getattr(self.provider, "chat", None)
         allowed = await asyncio.to_thread(tools.enabled) if isinstance(api, ExternalProvider) else ()
         if isinstance(self.provider, RoutedProvider):
+            if target := screen.parse(message):
+                if not isinstance(api, ExternalProvider):
+                    raise ProviderError("external_not_configured", "Para mirar la pantalla, configura una API en ⚙ → Chat.")
+                try:
+                    view = await asyncio.to_thread(screen.capture, target, desktop_session)
+                    free = await asyncio.to_thread(lambda: bool(view and view.allowed))
+                except AppError as exc:
+                    raise ProviderError("app_error", str(exc)) from exc
+                if free:
+                    return await self._see(session, request_id, message, context, view)
+                if view:
+                    return Approval(request_id, message, local_action=view, model=f"{api.name} · {api.model}")
             try:
                 if (reply := await asyncio.to_thread(browser.obey, message)) is not None:
                     return Turn(message, (reply, "neutral", self.provider.name), False)
@@ -578,10 +649,10 @@ class ConversationStore:
         turns, used, sources = await asyncio.to_thread(self._turns, context)
         extra = {"prompt": SYSTEM_PROMPT + added} if added else {}
         if isinstance(api, ExternalProvider):
-            extra |= self._live(session, lambda: bool(found or sources))
+            extra |= self._live(session, lambda: bool(found or sources - {"web"}))
         reply, emotion = await self._wait(session, request_id, self.provider.complete(
             [*turns, {"role": "user", "content": message}], **extra))
-        return Turn(message, (reply, emotion, self.provider.name), True, bool(found or sources),
+        return Turn(message, (reply, emotion, self.provider.name), True, bool(found or sources - {"web"}),
                     memories=used | {(item.id, item.updated) for item in found},
                     shared=tuple(item.id for item in found), sources=sources)
 
@@ -595,11 +666,11 @@ class ConversationStore:
         if shared:
             turns, used, sources = await asyncio.to_thread(self._turns, context)
         else:
-            allowed = ("actions",)
+            allowed = tuple(source for source in allowed if source in {"actions", "web"})
         if added is None:
             added = personality.load().prompt()
         task = tools.Task(api, [*turns, {"role": "user", "content": message}], allowed, added,
-                          request_id, desktop_session)
+                          request_id, desktop_session, self.assistant.whatsapp.state == "open")
         return await self._continue(session, request_id, message, Job(task, shared, used, sources, list(found)),
                                     desktop_session, deadline)
 
@@ -611,24 +682,38 @@ class ConversationStore:
                 step = await self._wait(session, request_id, task.advance(**self._live(session, lambda: job.private)),
                                         limit=min(API_TIMEOUT, deadline - clock()))
             except ProviderError as exc:
-                if not task.done:
-                    raise
-                # Steps already ran. An error would offer to retry them.
-                return self._partial(message, job, "Detuviste la tarea." if exc.code == "cancelled" else exc.message)
+                return self._failed(message, job, exc)
             if isinstance(step, str):
                 return self._answered(message, job, step)
             local = {"proposal": step} if isinstance(step, Proposal) else {"local_action": step}
             approval = Approval(request_id, message, model=f"{task.api.name} · {task.api.model}",
                                 desktop_session=desktop_session, job=job, **local)
-            if (not self.sudo_only or approval.needs_consent
-                    # A search also sends text out.
-                    or (job.untrusted and (approval.kind in {"command", "apply"} or isinstance(step, SiteLaunch)))):
+            if self._must_ask(approval):
                 return approval
             if deadline - clock() < _ACTION_TIME:
                 if not task.done:
                     raise ProviderError("timeout", "Se agotó el tiempo de respuesta. Vuelve a intentarlo.")
                 return self._partial(message, job, "Se agotó el tiempo de esta tarea.")
-            await self._perform(approval)
+            try:
+                await self._perform(session, approval, deadline)
+            except ProviderError as exc:
+                return self._failed(message, job, exc)
+
+    def _must_ask(self, approval: Approval) -> bool:
+        job, step = approval.job, approval.local_action
+        if isinstance(step, WebSearch):  # Allowed beforehand, unless it may carry private data.
+            return job.sensitive
+        if isinstance(step, Draft):  # As when the user says it, unless someone else may have suggested it.
+            return job.untrusted
+        return (not self.sudo_only or approval.needs_consent
+                # A search also sends text out.
+                or (job.untrusted and (approval.kind in {"command", "apply"} or isinstance(step, SiteLaunch))))
+
+    def _failed(self, message, job, exc: ProviderError) -> Turn:
+        """Once a step ran, an error would offer to repeat it."""
+        if not job.task.done:
+            raise exc
+        return self._partial(message, job, "Detuviste la tarea." if exc.code == "cancelled" else exc.message)
 
     @staticmethod
     def _live(session, private) -> dict:
@@ -636,13 +721,20 @@ class ConversationStore:
         on_event = session.on_event
         return {"on_event": lambda event: on_event({**event, "private": private()})} if on_event else {}
 
-    async def _perform(self, approval: Approval) -> None:
-        """Run one step. The API learns the result, also when it fails."""
-        task = approval.job.task
+    async def _perform(self, session, approval: Approval, deadline) -> None:
+        """Run one step. The API learns the result, also when it fails. Only a search can be stopped."""
+        task, step = approval.job.task, approval.local_action
         try:
             with execution_event(approval.request_id, approval.kind):
-                reply = (await self._approved(approval, wait=task.launched))[0]
+                if isinstance(step, WebSearch):
+                    left = deadline - asyncio.get_running_loop().time()
+                    reply = await self._wait(session, approval.request_id, web_search(
+                        self.provider.require_external(), step.query), limit=min(API_TIMEOUT, left))
+                else:
+                    reply = (await self._approved(approval, wait=task.launched))[0]
         except ProviderError as exc:
+            if exc.code == "cancelled":
+                raise
             task.finish(approval.kind, exc.message, failed=True)
         else:
             command = approval.local_action.command if approval.kind == "command" else ""
@@ -652,6 +744,8 @@ class ConversationStore:
         task = job.task
         if task.done:  # From the results, not from what the model says it did.
             text += "\n\nPasos realizados:\n" + "\n".join(f"- {line}" for line in task.done)
+        if task.references:
+            text += SOURCES + "\n".join(f"[{i}] {title}\n{url}" for i, (title, url) in enumerate(task.references, 1))
         found = [*job.found, *(item for item in task.memories.values() if item not in job.found)]
         return Turn(message, (text, task.emotion, task.api.name), job.shared and conversational, job.private,
                     memories=job.used | {(item.id, item.updated) for item in found},
@@ -674,7 +768,8 @@ class ConversationStore:
     def _turns(context) -> tuple[list[dict[str, str]], frozenset, frozenset]:
         """What the API may see again, and the memories and lookups behind it."""
         turns, used, sources = [], frozenset(), frozenset()
-        allowed = set(tools.enabled()) if any(turn.sources for turn in context.values()) else set()
+        # A look at the screen was allowed on its own: no setting takes it back.
+        allowed = {"screen", *tools.enabled()} if any(turn.sources for turn in context.values()) else set()
         known = frozenset().union(*(turn.memories for turn in context.values()))
         valid = memory.current(known) if known and load_memory_sharing() else set()
         for turn in context.values():
@@ -695,19 +790,20 @@ class ConversationStore:
                                 else ([], frozenset(), frozenset()))
         reply, emotion = await self._wait(session, request_id, planner.complete(
             [*turns, {"role": "user", "content": message}], prompt=ADVANCED_PROMPT + personality.load().prompt()))
+        untrusted = not tools.UNTRUSTED.isdisjoint(sources)
         try:
             command = parse_command(reply)
         except AppError as exc:
             raise ProviderError("app_error", str(exc)) from exc
         if command:
-            return Approval(request_id, message, local_action=command, desktop_session=desktop_session)
+            return Approval(request_id, message, local_action=command, desktop_session=desktop_session, untrusted=untrusted)
         with file_errors():
             action = parse_action(reply)
             if not action:
-                return Turn(message, (reply, emotion, planner.name), shared, bool(sources),
+                return Turn(message, (reply, emotion, planner.name), shared, bool(sources - {"web"}),
                             memories=used, sources=sources)
             proposal = await asyncio.to_thread(Proposal.prepare, action)
-        return Approval(request_id, message, proposal, f"{planner.name} · {planner.model}")
+        return Approval(request_id, message, proposal, f"{planner.name} · {planner.model}", untrusted=untrusted)
 
     async def _apply_local(self, action, desktop_session=None, wait=False):
         try:
@@ -744,6 +840,8 @@ class ConversationStore:
         if isinstance(pending.local_action, SendMessage):
             reply = await self.assistant.whatsapp.send(pending.local_action)
             return reply, "neutral", self.provider.name
+        if isinstance(pending.local_action, Draft):
+            return await self.assistant.create(pending.local_action), "neutral", self.provider.name
         if isinstance(pending.local_action, delegate.AgentOrder):
             try:
                 reply = await self.assistant.agents.approve(pending.local_action)

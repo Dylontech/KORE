@@ -8,6 +8,7 @@ con «Oye Kore» puede:
 - conversar mediante la API que elijas, [con el estilo que prefieras](#personalidad), y [recordar lo que le pidas](#memoria);
 - [abrir programas](#abrir-programas-localmente), [mover ventanas y ejecutar rutinas](#hyprland-y-rutinas-con-permiso-persistente);
 - [cambiar de modo](#modos): abrir y colocar tus programas y ajustar el sistema de una vez;
+- [mirar tu pantalla](#mirar-tu-pantalla) cuando se lo pides y explicarte lo que ve;
 - [controlar el volumen, la música, el brillo, las redes y end-4](#controlar-el-equipo-y-end-4);
 - [abrir sitios web](#abrir-sitios-web) y [controlar las páginas](#controlar-las-páginas) de Chrome;
 - [cambiar archivos](#cambios-de-archivos-con-autorización) y [ejecutar comandos](#comandos-del-sistema), con tu autorización, y encadenar [varios pasos](#tareas-de-varios-pasos);
@@ -82,6 +83,11 @@ ejecuta `~/.local/bin/kore-panel --greet` con el chat vacío. Si instalaste Kore
   varias consultas. Viene desactivado y eliges cada fuente en **⚙ → Permisos**.
 - **[Tareas de varios pasos](#tareas-de-varios-pasos):** Kore encadena programas, ventanas, rutinas, archivos y comandos en una sola petición, y usa
   el resultado de cada paso para el siguiente. Viene desactivado y mantiene los permisos.
+- **[Mirar tu pantalla](#mirar-tu-pantalla):** «¿qué error es este?» o «mira esta ventana». Ves la imagen antes de enviarla y puedes dar permiso por programa.
+- **Más permisos tras leer datos ajenos:** si la conversación usó correo, WhatsApp, ventanas, internet o la pantalla, Kore pregunta antes de un comando o un
+  cambio de archivo también con «solo para sudo» y sin las tareas de varios pasos.
+- **Todo en una petición:** Kore puede combinar tu correo, WhatsApp, internet y recordatorios en una sola respuesta o tarea. Cada fuente tiene su
+  permiso en **⚙ → Permisos** y viene desactivada.
 - **[Control del equipo](#controlar-el-equipo-y-end-4):** volumen, música, brillo, luz nocturna, wifi, Bluetooth y paneles de end-4, por texto
   o voz, sin usar la API. También sirven como pasos de una rutina.
 - **[Baja el audio mientras te escucha](#baja-el-audio-mientras-te-escucha):** la música, los videos y los juegos bajan mientras hablas y después
@@ -375,7 +381,14 @@ En **⚙ → Permisos** eliges qué puede consultar Kore por su cuenta para cont
 | Recuerdos | Los que coinciden con lo que busca, o los más recientes. Necesita también **Enviar a la API los relacionados**, en [Memoria](#memoria). |
 | Rutinas | Sus nombres y pasos. |
 | Ventanas abiertas | Programa, título y escritorio. **Los títulos pueden incluir datos privados**, como el asunto de un correo o el nombre de un archivo. |
+| Correo | Remitente, asunto y fecha de hasta 10 correos por consulta, y hasta 1500 caracteres del texto de tres. Nunca los adjuntos. |
+| WhatsApp | Los nombres de hasta 10 chats por consulta, o los últimos 20 mensajes de uno. **También son datos de otras personas.** |
+| Internet | Nada de tu equipo: la consulta que escribe el modelo va a la API que [busca en la web](#buscar-en-internet), hasta tres veces por mensaje. Puede tener costo. |
 
+- **Combínalas:** «mira si Ana me escribió y, si la cita es mañana, recuérdamelo una hora antes». Crear el recordatorio necesita además las
+  [tareas de varios pasos](#tareas-de-varios-pasos).
+- **Búsquedas con datos privados:** si Kore ya leyó correo, WhatsApp, ventanas o la salida de un comando, te muestra la consulta y pide permiso antes de
+  buscar en internet.
 - **Solo lee.** No abre, cambia ni envía nada. Para actuar están las [tareas de varios pasos](#tareas-de-varios-pasos).
 - **Tiene límites:** cuatro peticiones a la API (diez en una tarea) y ocho consultas por mensaje, con 6000 caracteres por consulta.
 - **Lo ves:** debajo de la respuesta aparece qué consultó. Esas respuestas solo se leen en voz alta si permites leer datos privados.
@@ -384,16 +397,46 @@ En **⚙ → Permisos** eliges qué puede consultar Kore por su cuenta para cont
 
 El modelo debe admitir herramientas (*function calling*). Si la API rechaza la petición, Kore repite el mensaje sin ellas. No se
 usan en las órdenes que Kore reconoce por sí misma, en las búsquedas web ni en lo que va a una API avanzada distinta de la del chat. El correo y
-WhatsApp no se pueden consultar así. Los ajustes se guardan en `$XDG_CONFIG_HOME/kore/tools.toml`; si no se puede leer, no se consulta nada.
+WhatsApp necesitan su cuenta conectada; al desconectarla, las respuestas que los usaron dejan de enviarse como contexto. Los ajustes se guardan en `$XDG_CONFIG_HOME/kore/tools.toml`; si no se puede leer, no se consulta nada.
+
+### Mirar tu pantalla
+
+Kore mira la pantalla solo cuando se lo pides, por texto o voz, y nunca por su cuenta.
+
+- **Todo el monitor** que estás usando: `mira mi pantalla`, `¿qué ves?`, `mira esto` o `¿qué error es este?`. También está en **+ → Mirar mi pantalla**.
+- **Una ventana:** `mira esta ventana` o `lee la ventana de Firefox y dime qué falta`. Es lo mejor para no enviar lo demás.
+
+Antes de enviarla ves la imagen, los programas que aparecen y la API que la recibe:
+
+- **Solo esta vez** la envía y vuelve a preguntar la próxima.
+- **Siempre en estos programas** la recuerda. Kore deja de preguntar cuando todos los programas del escritorio visible están permitidos. Se elige con el
+  botón, no por voz, y se quita en **⚙ → Permisos**. Los gestores de contraseñas que Kore reconoce preguntan siempre.
+- **Solo para sudo** no evita esta pregunta.
+
+Ten en cuenta:
+
+- **El permiso es por programa, no por contenido.** Permitir Chrome incluye cualquier pestaña, también las privadas.
+- **El panel de Kore no sale en la captura del monitor.** Se vuelve transparente alrededor de medio segundo para no tapar lo demás. Si Hyprland no lo
+  permite, sale en la imagen.
+- **La barra y las notificaciones sí salen.** No cuentan como programas, y con todo permitido no hay vista previa.
+- **Qué sale de tu equipo:** la imagen y la conversación van a tu API de chat, que aplica su propia política de retención. Kore no guarda la imagen: queda en memoria
+  hasta que decides, cinco minutos como máximo. En el chat solo queda el texto, que sí se guarda si el chat tiene nombre.
+- **Lo que se lee en la pantalla no ejecuta nada.** Después de mirarla, Kore pide permiso para comandos y archivos en esa conversación.
+- **En voz alta** solo lee la respuesta si permites leer datos privados.
+- **Requisitos:** Hyprland, `grim` y un modelo que admita imágenes, como `deepseek-flash`. Si Kore está a pantalla completa, mira la última ventana que usaste.
+
+Los permisos se guardan en `$XDG_CONFIG_HOME/kore/screen.json`; si no se puede leer, Kore pregunta siempre.
 
 ### Tareas de varios pasos
 
 Marca **Hacer tareas de varios pasos** en **⚙ → Permisos** para pedir cosas como «abre kitty, pásala al escritorio 2 y baja el volumen».
-Kore puede abrir programas y [sitios conocidos](#abrir-sitios-web), cerrar y mover ventanas, [controlar el equipo](#controlar-el-equipo-y-end-4), ejecutar tus rutinas, cambiar archivos y ejecutar comandos, hasta seis acciones por
-petición. No puede enviar mensajes, leer correo, crear recordatorios ni guardar rutinas de esta forma.
+Kore puede abrir programas y [sitios conocidos](#abrir-sitios-web), cerrar y mover ventanas, [controlar el equipo](#controlar-el-equipo-y-end-4), ejecutar tus rutinas, crear recordatorios y alarmas, cambiar archivos y ejecutar comandos, hasta seis acciones por
+petición. Si permites consultar WhatsApp, también prepara mensajes. No puede guardar rutinas ni enviar correos.
 
 - **Permisos:** cada paso pide autorización por separado e indica qué se hizo antes. Si cancelas uno, la tarea termina ahí.
-- **Con «solo para sudo»**, los pasos se ejecutan sin preguntar. Pero si el modelo ya leyó títulos de ventanas o la salida de un comando, Kore
+- **Recordatorios:** se crean sin preguntar, como cuando los pides tú. Si el modelo ya leyó texto de otras personas, Kore te muestra el aviso antes.
+- **WhatsApp:** siempre ves el destinatario y el texto, y decides si se envía, también con «solo para sudo».
+- **Con «solo para sudo»**, los pasos se ejecutan sin preguntar. Pero si el modelo ya leyó correo, WhatsApp, páginas web, títulos de ventanas o la salida de un comando, Kore
   vuelve a pedir permiso para comandos y archivos: ese texto puede ser de otra persona y contener órdenes.
 - **Qué sale de tu equipo:** el resultado de cada paso y **la salida de los comandos**, hasta 4000 caracteres, van a la API que hace la tarea.
   Es la avanzada para archivos, código y sistema, si configuraste una, y la del chat para lo demás.
@@ -408,7 +451,8 @@ combine otra cosa todavía puede hacer que Kore pregunte a qué aplicación te r
 En **⚙ → Permisos** marca **Pedir autorización solo para sudo** y pulsa **Guardar permisos**.
 Viene desactivado. Al activarlo, Kore abre, cierra y mueve programas, cambia archivos y ejecuta
 comandos **sin preguntar, también por voz**, aunque la voz no identifica a quien habla. Solo
-pregunta antes de un comando con `sudo` (o `pkexec`, `doas`, `su`, `run0`) y al guardar o borrar rutinas y modos.
+pregunta antes de un comando con `sudo` (o `pkexec`, `doas`, `su`, `run0`) y al guardar o borrar rutinas y modos,
+al enviar un WhatsApp, al [mirar tu pantalla](#mirar-tu-pantalla) y en los casos que indican las [tareas de varios pasos](#tareas-de-varios-pasos).
 
 Un comando sin sudo puede borrar tus archivos personales: el modelo tiene la instrucción de
 preguntar antes de algo difícil de revertir que no pediste, pero eso no es una garantía.
@@ -503,7 +547,8 @@ Para lo demás, pide el cambio con tus palabras: «ejecuta el comando df -h» o
 
 En el panel real pulsa **+ → Buscar en la web**, escribe tu consulta y pulsa **Enviar**. También puedes
 escribir `/web últimas noticias de Arch Linux` o «Kore, busca en internet las últimas
-noticias de Arch Linux». Una pregunta normal no activa la búsqueda automáticamente.
+noticias de Arch Linux». Una pregunta normal no activa la búsqueda, salvo que permitas **Internet** en las
+[consultas al responder](#consultas-al-responder); lo que sigue describe la búsqueda que pides tú.
 
 1. Kore usa la API para tareas avanzadas de ⚙ o, si no hay una separada, la del chat.
    Por ejemplo, [DeepSeek con búsqueda web](https://api-docs.deepseek.com/guides/web_tools/)
@@ -640,8 +685,8 @@ aproximadas: escribir cinco minutos sin mover el ratón ni cambiar de ventana cu
 
 Kore no envía, borra ni marca correos. Ese límite lo impone Kore, no Google: quien obtenga la
 contraseña de aplicación tendría un acceso amplio al correo. Puedes revocarla en tu cuenta de Google.
-**Desconectar** la borra del llavero. El contenido de un correo no ejecuta acciones, no pasa a mensajes
-posteriores y se muestra sin enlaces. Un recordatorio sugerido solo se crea si envías `crea el recordatorio 1`.
+**Desconectar** la borra del llavero. Con estas órdenes, el contenido de un correo no ejecuta acciones, no pasa a mensajes
+posteriores y se muestra sin enlaces. Si permites **Correo** en las [consultas al responder](#consultas-al-responder), sí forma parte de la conversación. Un recordatorio sugerido solo se crea si envías `crea el recordatorio 1`.
 Si consultas correos en un chat guardado, la respuesta queda en el historial local sin cifrar.
 
 ### WhatsApp
@@ -885,7 +930,8 @@ Estas operaciones no incluyen borrado recursivo ni elevación de privilegios.
 
 El puente sigue usando `chat`. Si responde `requires_approval: true`, reenvía el mismo
 `session_id`, `request_id` y `message` con el `approval_id` devuelto y `decision` igual
-a `approval_kind` (`apply`, `launch`, `desktop`, `command`, `routine`, `message` o `agent`) o `cancel`.
+a `approval_kind` (`apply`, `launch`, `desktop`, `command`, `routine`, `message`, `agent`, `reminder`, `search` o `view`) o `cancel`. Con `view`, `approval_image` trae la imagen y, si
+`approval_lasting` es `true`, también se admite `view_always`.
 No se admite `external_approved: true`. El origen `source` es `text` por defecto y
 `voice` para un dictado; no concede permisos. Las operaciones de archivos usan `apply`,
 la apertura de aplicaciones `launch`, los comandos `command`, los envíos de WhatsApp `message`, y los cambios de escritorio y las rutinas dictadas

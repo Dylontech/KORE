@@ -259,12 +259,13 @@ async def test_settings_api():
     transport = httpx.ASGITransport(app=create_app(RoutedProvider(FakeProvider(), None, Settings())))
     async with _client(transport=transport, base_url="http://kore") as client:
         assert not any((await client.get("/v1/settings")).json()["tools"].values())
-        chosen = {"reminders": True, "memories": False, "routines": False, "windows": True, "actions": False}
+        chosen = {"reminders": True, "memories": False, "routines": False, "windows": True, "actions": False,
+                  "mail": False, "whatsapp": True, "web": False}
         saved = await client.put("/v1/permissions", json={"sudo_only": False, "tools": chosen})
         assert saved.json()["tools"] == chosen
         # An older panel does not send them.
         assert (await client.put("/v1/permissions", json={"sudo_only": False})).json()["tools"] == chosen
-        assert load_tool_sources() == ToolSources(reminders=True, windows=True)
-        assert (await client.put("/v1/permissions", json={"sudo_only": False, "tools": {"mail": True}})).status_code == 422
+        assert load_tool_sources() == ToolSources(reminders=True, windows=True, whatsapp=True)
+        assert (await client.put("/v1/permissions", json={"sudo_only": False, "tools": {"camera": True}})).status_code == 422
         stopped = await client.post("/v1/stop", json={"session_id": "panel-1", "request_id": "r"})
         assert stopped.json() == {"ok": True, "stopped": False}

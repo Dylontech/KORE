@@ -9,7 +9,7 @@ Item {
     signal chatProgress(string sessionId, string requestId, var data)  // The answer while it is written.
     signal speechSaved(var speech)
     signal chatFailed(string requestId, string message)
-    signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token)
+    signal approvalRequired(string sessionId, string requestId, string reason, string scope, string kind, string token, string image, bool lasting)
     signal operationFailed(string operation, string requestId, string message)
     signal clearFinished(string sessionId)
     signal chatsFinished(var data)
@@ -124,12 +124,13 @@ Item {
                     else if (bridge.operation === "modes") bridge.modesFinished(data)
                     else if (bridge.operation === "chat") {
                         if (data.requires_approval === true) {
-                            if (!["apply", "launch", "desktop", "routine", "command", "message", "agent"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
+                            if (!["apply", "launch", "desktop", "routine", "command", "message", "agent", "reminder", "search", "view"].includes(data.approval_kind) || !data.approval_id || !data.approval_scope) {
                                 bridge.operationFailed("chat", data.request_id, "Solicitud de autorización incompleta. Actualiza kored.")
                                 return
                             }
                             bridge.approvalRequired(data.session_id, data.request_id, data.approval_reason || data.reply,
-                                                    data.approval_scope, data.approval_kind, data.approval_id)
+                                                    data.approval_scope, data.approval_kind, data.approval_id,
+                                                    data.approval_image || "", data.approval_lasting === true)
                         } else {
                             bridge.chatFinished(data.session_id, data.request_id, data.reply, data.provider,
                                                 data.speak_volume ?? null, data.memories || [], data.consulted || [], data.emotion || "neutral")
