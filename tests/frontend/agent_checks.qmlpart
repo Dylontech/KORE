@@ -32,6 +32,7 @@
             }
             if (liveText && seen[seen.length - 1] !== liveText) seen.push(liveText)
             if (tasksDialog.visible && (!tasksDialog.loaded || tasksDialog.trying)) return
+            if (modesDialog.visible && !modesDialog.loaded && !modesDialog.failure) return
             if (window.busy || (approvalDialog.visible && !approvalDialog.opened)) return
             switch (step++) {
             case 0:
@@ -118,6 +119,21 @@
             case 17:
                 check(tasksDialog.notice.includes("Acepté la tarea 1") && !tasksDialog.task && !tasksDialog.failure)
                 check(tasksDialog.items[0].state === "accepted")
+                tasksDialog.close()
+                actionsMenu.modesRequested()
+                break
+            case 18:
+                check(!modesDialog.items.length && modesDialog.controls.length > 10 && !modesDialog.failure)
+                find(modesDialog.contentItem, item => item.text === "Modo nuevo" && item.click).click()
+                modesDialog.nameField.text = "calma"
+                find(modesDialog.contentItem, item => item.objectName === "stepKind").currentIndex = 3
+                find(modesDialog.contentItem, item => item.objectName === "stepAdd").click()
+                check(modesDialog.steps.length === 1 && modesDialog.steps[0].value === 50)
+                find(modesDialog.contentItem, item => item.text === "Guardar" && item.click).click()
+                break
+            case 19:
+                check(!modesDialog.editing && modesDialog.items.length === 1 && modesDialog.items[0].name === "calma")
+                check(modesDialog.items[0].steps[0].summary === "Poner el volumen al 50 %.")
                 console.log("PANEL_OK")
                 Qt.quit()
             }

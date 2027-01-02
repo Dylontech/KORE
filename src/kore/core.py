@@ -25,6 +25,7 @@ from .contracts import ChatsRequest
 from .controls import ControlQuery, ControlStep, parse_control
 from .files import Proposal, file_errors, parse_action
 from .hyprland import DesktopStep, LaunchAt, WindowStep, parse_desktop, parse_open
+from .modes import LeaveMode, Mode, ModeChange, parse_mode
 from .observability import execution_event
 from .policy import Capability
 from .providers import (
@@ -77,7 +78,7 @@ class Approval:
     proposal: Proposal | None = None
     model: str = ""  # Who wrote the proposal.
     local_action: (Launch | LaunchGroup | LaunchAt | DesktopStep | WindowStep | ControlStep | RoutineChange | Workflow
-                   | pages.PageStep | CommandAction | SendMessage | delegate.AgentOrder | None) = None
+                   | Mode | ModeChange | LeaveMode | pages.PageStep | CommandAction | SendMessage | delegate.AgentOrder | None) = None
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     expires: float = field(default_factory=lambda: time.monotonic() + 300)
     desktop_session: dict[str, str] = field(default_factory=dict)
@@ -90,7 +91,7 @@ class Approval:
 
     @property
     def kind(self) -> Capability:
-        if isinstance(self.local_action, RoutineChange):
+        if isinstance(self.local_action, (RoutineChange, ModeChange)):
             return "routine"
         if isinstance(self.local_action, CommandAction):
             return "command"
@@ -98,7 +99,7 @@ class Approval:
             return "message"
         if isinstance(self.local_action, delegate.AgentOrder):
             return "agent"
-        if isinstance(self.local_action, (DesktopStep, WindowStep, ControlStep, pages.PageStep, Workflow)):
+        if isinstance(self.local_action, (DesktopStep, WindowStep, ControlStep, pages.PageStep, Workflow, Mode, LeaveMode)):
             return "desktop"
         if self.local_action:
             return "launch"
@@ -111,7 +112,7 @@ class Approval:
             return self.local_action.elevated
         if isinstance(self.local_action, pages.PageStep):
             return self.local_action.serious
-        return isinstance(self.local_action, (RoutineChange, SendMessage, delegate.AgentOrder))
+        return isinstance(self.local_action, (RoutineChange, ModeChange, SendMessage, delegate.AgentOrder))
 
     def matches(self, request_id, message, decision, token):
         if message != self.message:
@@ -516,7 +517,7 @@ class ConversationStore:
                     answer = await self._wait(session, request_id, web_search(searcher, query))
                 return Turn(message, (answer, "neutral", searcher.name), False)
             try:
-                action = await parse_workflow(message, voice=voice)
+                action = await parse_mode(message, voice=voice) or await parse_workflow(message, voice=voice)
             except AppError as exc:
                 raise ProviderError("app_error", str(exc)) from exc
             try:
@@ -544,9 +545,9 @@ class ConversationStore:
                 except AppError as exc:
                     raise ProviderError("app_error", str(exc)) from exc
                 return Turn(message, (reply, "neutral", self.provider.name), False)
-            # Voice does not identify the speaker, so a dictated routine asks each time.
-            if isinstance(action, Workflow) and not voice:
-                # Only the local registry returns a previously authorized Workflow.
+            # Voice does not identify the speaker, so a dictated routine or mode asks each time.
+            if isinstance(action, (Workflow, Mode, LeaveMode)) and not voice:
+                # Only the local registries return a previously authorized one.
                 with execution_event(request_id, "routine"):
                     result = await self._apply_local(action, desktop_session)
                 return Turn(message, result, False)
@@ -713,7 +714,7 @@ class ConversationStore:
             if wait and isinstance(action, (DesktopStep, WindowStep)):  # For the window of a program just opened.
                 reply = await asyncio.to_thread(action.apply, wait=True, session_environment=desktop_session or {})
             elif isinstance(action, (Launch, LaunchGroup, LaunchAt, DesktopStep, WindowStep, ControlStep,
-                                     pages.PageStep, Workflow, CommandAction)):
+                                     pages.PageStep, Workflow, Mode, LeaveMode, CommandAction)):
                 reply = await asyncio.to_thread(
                     action.apply, session_environment=desktop_session or {},
                 )

@@ -7,6 +7,7 @@ con «Oye Kore» puede:
 
 - conversar mediante la API que elijas, [con el estilo que prefieras](#personalidad), y [recordar lo que le pidas](#memoria);
 - [abrir programas](#abrir-programas-localmente), [mover ventanas y ejecutar rutinas](#hyprland-y-rutinas-con-permiso-persistente);
+- [cambiar de modo](#modos): abrir y colocar tus programas y ajustar el sistema de una vez;
 - [controlar el volumen, la música, el brillo, las redes y end-4](#controlar-el-equipo-y-end-4);
 - [abrir sitios web](#abrir-sitios-web) y [controlar las páginas](#controlar-las-páginas) de Chrome;
 - [cambiar archivos](#cambios-de-archivos-con-autorización) y [ejecutar comandos](#comandos-del-sistema), con tu autorización, y encadenar [varios pasos](#tareas-de-varios-pasos);
@@ -14,7 +15,7 @@ con «Oye Kore» puede:
 
 El servicio, tus datos y la voz de Kore están en tu equipo. El chat y el dictado usan API externas: consulta
 [Proveedores y privacidad](#proveedores-y-privacidad). El contrato v1 admite fake, DeepSeek, Gemini, GPT y Grok.
-No escribe en la configuración activa de Hyprland y solo modifica end-4 si instalas el
+Solo escribe en la configuración de Hyprland al usar el modo juego de end-4, que cambia el mismo archivo que su botón, y solo modifica end-4 si instalas el
 [dock de notificaciones](integrations/end4/README.md#dock-de-notificaciones), que se puede revertir.
 
 ## Instalar
@@ -407,7 +408,7 @@ combine otra cosa todavía puede hacer que Kore pregunte a qué aplicación te r
 En **⚙ → Permisos** marca **Pedir autorización solo para sudo** y pulsa **Guardar permisos**.
 Viene desactivado. Al activarlo, Kore abre, cierra y mueve programas, cambia archivos y ejecuta
 comandos **sin preguntar, también por voz**, aunque la voz no identifica a quien habla. Solo
-pregunta antes de un comando con `sudo` (o `pkexec`, `doas`, `su`, `run0`) y al guardar o revocar rutinas.
+pregunta antes de un comando con `sudo` (o `pkexec`, `doas`, `su`, `run0`) y al guardar o borrar rutinas y modos.
 
 Un comando sin sudo puede borrar tus archivos personales: el modelo tiene la instrucción de
 preguntar antes de algo difícil de revertir que no pediste, pero eso no es una garantía.
@@ -475,6 +476,7 @@ Kore reconoce estas órdenes en tu equipo, por texto o por voz, sin usar la API.
 | Wifi | «apaga el wifi», «¿qué redes hay?», «¿a qué red estoy conectado?», «conéctate a la red Casa» | `nmcli` |
 | Bluetooth | «enciende el bluetooth», «conecta WH-1000XM4 por bluetooth», «desconecta WH-1000XM4 del bluetooth» | `bluetoothctl` |
 | end-4 | «abre el panel derecho», «abre el buscador», «cierra la barra», «abre el menú de sesión», «pon el modo oscuro», «haz una captura», «bloquea la pantalla» | `qs -c ii ipc` |
+| Juego, energía e IA local | «activa el modo juego de end-4», «modo rendimiento», «activa el ahorro de batería», «para la IA local» | script de end-4, `powerprofilesctl`, `systemctl` |
 
 - **Permisos:** cada cambio pide autorización, salvo con [solo para sudo](#pedir-autorización-solo-para-sudo). Las preguntas solo leen y no la piden.
 - **Rutinas:** sirven como pasos: «guarda rutina estudio: volumen al 20; activa la luz nocturna; abre la terminal».
@@ -823,6 +825,32 @@ Las rutinas son locales a la cuenta, no a una conversación. Se guardan en
 modo `0600`). Una huella por plan permite detectar cambios accidentales. Es un
 registro de confianza de tu usuario, no protege frente a otros
 procesos con acceso a esa cuenta. La enseñanza es explícita: no se graban hábitos.
+
+### Modos
+
+Un modo encadena varios pasos bajo un nombre. Créalo en **+ → Modos** o por chat:
+
+```
+crea modo programador: abre vscode en los escritorios 1 y 2; abre chrome en el escritorio 3; abre dolphin y spotify en el escritorio 4
+crea modo juego: cierra chrome y vscode; para la ia local; activa el modo juego; modo rendimiento; abre steam y epic games en el escritorio 1
+```
+
+Después usa `activa el modo juego`, `sal del modo juego`, `mis modos`, `edita el modo juego: …` y `borra el modo juego`.
+
+- **Pasos:** hasta 24, separados con `;`, «y luego» o líneas. Abren programas y [sitios](#abrir-sitios-web), cierran programas y usan
+  [controles del equipo](#controlar-el-equipo-y-end-4). No admiten comandos, archivos ni mensajes.
+- **Orden:** primero cierra programas, después ajusta el sistema y al final abre y coloca las ventanas.
+- **Ventanas:** reutiliza las que ya tienes y abre solo las que faltan. Los sitios se abren siempre en una ventana nueva.
+  Kore contesta en unos 20 segundos y sigue hasta 90 colocando las que tarden, como Steam.
+- **Fallos:** un paso que falla no detiene el resto; la respuesta dice cuál fue.
+- **Salir** repone el modo juego de end-4, la energía y la IA local. No cierra programas ni repone volumen, brillo o tema.
+- **Permisos:** se confirma al guardar. Al escribir «activa el modo…» no vuelve a preguntar; al dictarlo, sí. Con las
+  [tareas de varios pasos](#tareas-de-varios-pasos), la API puede activar un modo o salir de él, pero no crearlo.
+- **Si un programa se actualiza,** su lanzador cambia y ese paso se omite. Edita el modo y guárdalo para autorizarlo de nuevo.
+- **Energía:** necesita `power-profiles-daemon`. **IA local:** detiene el servicio `ollama`, y el sistema pide tu contraseña.
+
+Se guardan en `~/.config/kore/modes.json`, y los valores por reponer, en `~/.local/share/kore/mode_state.json` (ambos `0600`).
+«Modo oscuro», «modo nocturno» y «modo rendimiento» ya son controles, así que no sirven como nombre.
 
 ### Cambios de archivos con autorización
 

@@ -273,6 +273,29 @@ class TasksRequest(StrictModel):
     command: str = Field("", max_length=4000)
 
 
+class ModeRow(StrictModel):
+    """A step as the editor of the panel shows it."""
+    kind: Literal["open", "site", "close", "control"]
+    app: str | None = Field(None, max_length=255)
+    apps: list[str] = Field([], max_length=8)
+    every: StrictBool = True
+    label: str | None = Field(None, max_length=250)
+    url: str | None = Field(None, max_length=2000)
+    account: str | None = Field(None, max_length=80)
+    workspace: int | None = Field(None, ge=1, le=999)
+    monitor: str | None = Field(None, max_length=48)
+    operation: str | None = Field(None, max_length=40)
+    value: int | None = Field(None, ge=0, le=100)
+    name: str | None = Field(None, max_length=64)
+
+
+class ModesRequest(StrictModel):
+    action: Literal["list", "save", "remove"]
+    name: str = Field("", max_length=40)
+    replaces: str = Field("", max_length=40)
+    steps: list[ModeRow] = Field([], max_length=24)
+
+
 class ChatEntry(StrictModel):
     turn_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     question: str = Field(min_length=1, max_length=4000)

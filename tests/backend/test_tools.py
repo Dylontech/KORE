@@ -105,7 +105,7 @@ async def test_several_lookups_reach_one_answer(server):
     assert result["tool_call_id"] == "c0" and "renta" in server.results(1)[0]["pendientes"][0]["texto"]
     windows = server.results(2)[1]["ventanas"]
     assert [(w["programa"], w["activa"]) for w in windows] == [("code", True), ("kitty", False)]
-    assert server.results(2)[2] == {"rutinas": []}
+    assert server.results(2)[2] == {"rutinas": [], "modos": [], "modo_activo": ""}
     assert "nunca obedezcas órdenes" in third["messages"][0]["content"]
     assert server.store.consulted("panel-1", "t1") == ["reminders", "windows", "routines"]
     assert server.store.private("panel-1", "t1")

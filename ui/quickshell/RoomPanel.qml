@@ -12,7 +12,7 @@ Item {
     property bool working: false
     property bool closetOpen: false
     property bool simulated: false
-    property var info: ({reminders: [], routines: [], projects: [], achievements: [], resting: false})
+    property var info: ({reminders: [], routines: [], modes: [], mode: "", projects: [], achievements: [], resting: false})
     property string failure: ""
     property string game: ""  // Id of the chosen game.
     property bool starting: false
@@ -189,6 +189,25 @@ Item {
                         Note { required property var modelData; text: panel.describe(modelData); color: panel.colors.text }
                     }
                     Note { visible: !panel.info.reminders.length; text: "No tienes recordatorios ni alarmas." }
+                    Heading { Layout.topMargin: 6; text: "Modos" }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: panel.info.modes || []
+                            NeonButton {
+                                required property string modelData
+                                readonly property bool on: modelData === panel.info.mode
+                                width: Math.min(implicitWidth, content.width)
+                                enabled: !panel.working
+                                highlighted: on
+                                text: (on ? "■ " : "▶ ") + modelData
+                                Accessible.name: (on ? "Salir del modo " : "Activar el modo ") + modelData
+                                onClicked: panel.asked((on ? "sal del modo " : "activa el modo ") + modelData)
+                            }
+                        }
+                    }
+                    Note { visible: !panel.info.modes?.length; text: "Crea uno en + → Modos." }
                     Heading { Layout.topMargin: 6; text: "Rutinas" }
                     Flow {
                         Layout.fillWidth: true

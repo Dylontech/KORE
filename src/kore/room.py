@@ -2,7 +2,7 @@
 import sqlite3
 import time
 
-from . import games, history, mail, memory, reminders, whatsapp, workflows
+from . import games, history, mail, memory, modes, reminders, whatsapp, workflows
 from .catalog import AppError
 from .providers import ProviderError
 from .storage import data_path, private_database
@@ -38,6 +38,8 @@ def state() -> dict:
     return {
         "reminders": [{key: row[key] for key in ("id", "kind", "text", "due", "repeat")} for row in pending],
         "routines": routines,
+        "modes": sorted(_read(modes._load, {})),
+        "mode": _read(modes.active, ""),
         "projects": sorted({item.project for item in memories if item.project}, key=str.casefold),
         "games": [title.public() for title in _read(games.installed, [])],
         "achievements": _achievements({

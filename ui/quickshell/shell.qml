@@ -224,12 +224,12 @@ Window {
     readonly property real koreWidth: beside ? width - replyWidth : width
     readonly property bool split: (wide || environment) && koreWidth >= 720
     readonly property real chatWidth: split ? Math.min(560, koreWidth / 2) : koreWidth
-    readonly property bool dialogOpen: settingsDialog.visible || chatsDialog.visible || memoryDialog.visible || tasksDialog.visible
+    readonly property bool dialogOpen: settingsDialog.visible || chatsDialog.visible || memoryDialog.visible || tasksDialog.visible || modesDialog.visible
         || clearDialog.visible || sourceDialog.visible || editDialog.visible || deleteDialog.visible
     property string spot: "room"
     property bool spotOpen: false  // The card of that spot.
     property bool closetOpen: false
-    property var roomInfo: ({reminders: [], routines: [], projects: [], achievements: [], resting: false})
+    property var roomInfo: ({reminders: [], routines: [], modes: [], mode: "", projects: [], achievements: [], resting: false})
     property string roomFailure: ""
     property string game: ""  // The one taken from the shelf.
     property bool startingGame: false
@@ -501,6 +501,7 @@ Window {
         chatsDialog.items = []
         memoryDialog.forget()
         tasksDialog.forget()
+        modesDialog.forget()
         sharedMemories = {}
         consultedSources = {}
         chatName.clear()
@@ -875,6 +876,7 @@ Window {
         }
         function onMemoriesFinished(data) { if (memoryDialog.visible) memoryDialog.finish(data) }
         function onTasksFinished(data) { if (tasksDialog.visible) tasksDialog.finish(data) }
+        function onModesFinished(data) { if (modesDialog.visible) modesDialog.finish(data) }
         function onQuestionAsked(session, requestId, asked) {
             if (session !== sessionId || requestId !== pendingRequestId) return
             question = {id: asked.id, requestId, options: asked.options, suggested: asked.suggested}
@@ -932,6 +934,8 @@ Window {
                 errorMessage = message
             } else if (operation === "tasks") {
                 if (tasksDialog.visible) tasksDialog.failure = message
+            } else if (operation === "modes") {
+                if (modesDialog.visible) modesDialog.failure = message
             } else if (operation === "memories") {
                 if (memoryDialog.visible) memoryDialog.failure = message
             } else if (operation === "chats") {
@@ -1460,6 +1464,7 @@ Window {
                             height: Math.min(implicitHeight, window.height * 0.6)
                             onChosen: (text, send) => window.runAction(text, send)
                             onTasksRequested: tasksDialog.open()
+                            onModesRequested: modesDialog.open()
                         }
                     }
                     NeonButton { text: "Limpiar"; enabled: !busy && messages.count > 0; Accessible.name: "Limpiar conversación"; onClicked: clearConversation() }
@@ -1499,6 +1504,17 @@ Window {
         width: Math.min(760, window.width - 24)
         height: Math.min(680, window.height - 32)
         onRequested: payload => window.transport().tasks(payload)
+        onSaid: text => window.runAction(text, true)
+    }
+
+    ModesDialog {
+        id: modesDialog
+        colors: theme
+        working: window.busy
+        anchors.centerIn: parent
+        width: Math.min(680, window.width - 24)
+        height: Math.min(680, window.height - 32)
+        onRequested: payload => window.transport().modes(payload)
         onSaid: text => window.runAction(text, true)
     }
 
